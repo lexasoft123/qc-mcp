@@ -537,6 +537,51 @@ class QuadCortex:
                     return obj.preset
         return None
 
+    @_serialized
+    def set_preset_midi_out_value(self, preset_name, source, slot, expected, value):
+        """Change param3 of one existing Preset MIDI Out slot and verify readback."""
+        if self.device_type != "ATMA" or P.parse_version(self.firmware) != (4, 1, 1):
+            raise QCError("MIDI Out writes are validated on Quad Cortex Mini with CorOS 4.1.1")
+        if not (preset_name and -1 <= source <= 9 and 0 <= slot < 12 and 0 <= value <= 127):
+            raise QCError("Expected a preset name, source -1–9, slot 0–11 and value 0–127")
+
+        bp = self.get_current_preset()
+        if (bp is None or bp.name != preset_name or len(bp.midi_messages) != 12
+                or len(bp.midi_messages_general_v2) != 120):
+            raise QCError("The loaded preset or its MIDI layout differs from the requested state")
+
+        on_load = source == -1
+        slots = bp.midi_messages if on_load else bp.midi_messages_general_v2
+        start = 0 if on_load else 12 * source
+        msg = slots[start + slot]
+        previous = {field.name: getattr(msg, field.name) for field in msg.DESCRIPTOR.fields}
+        if expected != previous:
+            raise QCError("The current MIDI slot differs from the expected fields")
+        allowed_types = (1, 3) if on_load else (1,) if source >= 8 else (1, 2, 3)
+        if msg.type not in allowed_types:
+            raise QCError("The slot must contain a supported MIDI message")
+        if (msg.type == 2 or source >= 8) and value < msg.param2:
+            raise QCError("The requested maximum is below the current minimum")
+        if value == msg.param3:
+            return {"previous": previous, "current": previous, "changed": False}
+
+        msg.param3 = value
+        update = P.message_class("MIDISettings")(
+            action=P.ACTION["UPDATE"], request_id=self.next_request_id())
+        if on_load:
+            group = update.preset_load_messages.messages.add()
+        else:
+            group = update.general_midi_messages.messages.add(source=source)
+        group.msg.extend(slots[start:start + 12])
+        self.send("MIDISettings", update)
+
+        verified = self.get_current_preset()
+        if (verified is None or verified.name != preset_name
+                or verified.midi_messages != bp.midi_messages
+                or verified.midi_messages_general_v2 != bp.midi_messages_general_v2):
+            raise QCError("MIDI write readback differed from the requested state; inspect before retrying")
+        return {"previous": previous, "current": {**previous, "param3": value}, "changed": True}
+
     def reconnect(self):
         """Recover a stale connection in place. In bridge mode this reopens the
         FIFO reader/writer (fixing a dead reader thread after the app restarted or

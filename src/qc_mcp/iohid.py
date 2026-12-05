@@ -17,6 +17,8 @@ VoidP = ctypes.c_void_p
 CFIndex = ctypes.c_long
 
 # CoreFoundation
+CF.CFRetain.argtypes = [VoidP]
+CF.CFRetain.restype = VoidP
 CF.CFRelease.argtypes = [VoidP]
 CF.CFStringCreateWithCString.restype = VoidP
 CF.CFStringCreateWithCString.argtypes = [VoidP, ctypes.c_char_p, ctypes.c_uint32]
@@ -30,8 +32,6 @@ CF.CFSetGetCount.restype = CFIndex
 CF.CFSetGetCount.argtypes = [VoidP]
 CF.CFSetGetValues.argtypes = [VoidP, VoidP]
 CF.CFRunLoopGetCurrent.restype = VoidP
-CF.CFRunLoopRun.argtypes = []
-CF.CFRunLoopStop.argtypes = [VoidP]
 CF.CFRunLoopRunInMode.restype = ctypes.c_int32
 CF.CFRunLoopRunInMode.argtypes = [VoidP, ctypes.c_double, ctypes.c_bool]
 
@@ -40,6 +40,7 @@ kCFNumberSInt32Type = 3
 kCFTypeDictionaryKeyCallBacks = VoidP.in_dll(CF, "kCFTypeDictionaryKeyCallBacks")
 kCFTypeDictionaryValueCallBacks = VoidP.in_dll(CF, "kCFTypeDictionaryValueCallBacks")
 kCFRunLoopDefaultMode = VoidP.in_dll(CF, "kCFRunLoopDefaultMode")
+kCFRunLoopRunFinished = 1
 
 # IOKit HID
 IOKit.IOHIDManagerCreate.restype = VoidP
@@ -47,6 +48,8 @@ IOKit.IOHIDManagerCreate.argtypes = [VoidP, ctypes.c_uint32]
 IOKit.IOHIDManagerSetDeviceMatching.argtypes = [VoidP, VoidP]
 IOKit.IOHIDManagerOpen.restype = ctypes.c_int
 IOKit.IOHIDManagerOpen.argtypes = [VoidP, ctypes.c_uint32]
+IOKit.IOHIDManagerClose.restype = ctypes.c_int
+IOKit.IOHIDManagerClose.argtypes = [VoidP, ctypes.c_uint32]
 IOKit.IOHIDManagerCopyDevices.restype = VoidP
 IOKit.IOHIDManagerCopyDevices.argtypes = [VoidP]
 IOKit.IOHIDDeviceGetProperty.restype = VoidP
@@ -59,6 +62,7 @@ IOKit.IOHIDDeviceSetReport.restype = ctypes.c_int
 IOKit.IOHIDDeviceSetReport.argtypes = [VoidP, ctypes.c_int, CFIndex,
                                        ctypes.c_char_p, CFIndex]
 IOKit.IOHIDDeviceScheduleWithRunLoop.argtypes = [VoidP, VoidP, VoidP]
+IOKit.IOHIDDeviceUnscheduleFromRunLoop.argtypes = [VoidP, VoidP, VoidP]
 IOKit.IOHIDDeviceRegisterInputReportCallback.argtypes = [
     VoidP, ctypes.c_char_p, CFIndex, VoidP, VoidP]
 
@@ -115,8 +119,8 @@ class IOHIDTransport:
         self._cb_ref = None
         self._rx = HIDReportBuffer()
         self._thread = None
-        self._runloop = None
         self._ready = threading.Event()
+        self._stop = threading.Event()
 
     def open(self):
         self.mgr = IOKit.IOHIDManagerCreate(None, 0)
@@ -129,32 +133,32 @@ class IOHIDTransport:
             ctypes.byref(kCFTypeDictionaryKeyCallBacks),
             ctypes.byref(kCFTypeDictionaryValueCallBacks))
         IOKit.IOHIDManagerSetDeviceMatching(self.mgr, match)
+        CF.CFRelease(match)
+        CF.CFRelease(keys[0])
+        CF.CFRelease(vals[0])
         if IOKit.IOHIDManagerOpen(self.mgr, 0) != 0:
             raise RuntimeError("IOHIDManagerOpen failed")
         devset = IOKit.IOHIDManagerCopyDevices(self.mgr)
         if not devset:
             raise RuntimeError(not_found_error(self.vid, self.pids))
-        n = CF.CFSetGetCount(devset)
-        arr = (VoidP * n)()
-        CF.CFSetGetValues(devset, ctypes.cast(arr, VoidP))
-        # The vendor id belongs to a USB-audio middleware house, not to Neural
-        # DSP alone, so drop anything whose product id isn't one of ours. Read
-        # the id ONCE and keep it beside its device, so self.dev and self.pid
-        # cannot describe two different units.
-        ours = [(p, d) for p, d in ((_dev_int(d, "ProductID"), d)
-                                    for d in (arr[i] for i in range(n)))
-                if p in self.pids]
-        if not ours:
-            raise RuntimeError(not_found_error(self.vid, self.pids))
-        # A CFSet has no order, so with two models attached the winner would
-        # otherwise vary run to run. Pick by self.pids order instead, which is
-        # what winhid and the launcher's probe also do.
-        ours.sort(key=lambda t: self.pids.index(t[0]))
-        self.pid, self.dev = ours[0]
-        opts = kIOHIDOptionsTypeSeizeDevice if self.seize else kIOHIDOptionsTypeNone
-        r = IOKit.IOHIDDeviceOpen(self.dev, opts)
-        if r != 0:
-            raise RuntimeError(f"IOHIDDeviceOpen failed 0x{r & 0xffffffff:08x}")
+        try:
+            n = CF.CFSetGetCount(devset)
+            arr = (VoidP * n)()
+            CF.CFSetGetValues(devset, ctypes.cast(arr, VoidP))
+            # The vendor id also matches unrelated USB audio hardware. Pick
+            # our device by PID order, like winhid and the launcher probe.
+            ours = [(p, d) for p, d in ((_dev_int(d, "ProductID"), d) for d in arr)
+                    if p in self.pids]
+            if not ours:
+                raise RuntimeError(not_found_error(self.vid, self.pids))
+            pid, dev = min(ours, key=lambda t: self.pids.index(t[0]))
+            opts = kIOHIDOptionsTypeSeizeDevice if self.seize else kIOHIDOptionsTypeNone
+            r = IOKit.IOHIDDeviceOpen(dev, opts)
+            if r != 0:
+                raise RuntimeError(f"IOHIDDeviceOpen failed 0x{r & 0xffffffff:08x}")
+            self.pid, self.dev = pid, CF.CFRetain(dev)
+        finally:
+            CF.CFRelease(devset)
 
         def _cb(context, result, sender, rtype, report_id, report_ptr, length):
             data = bytes(bytearray(report_ptr[i] for i in range(length)))
@@ -162,20 +166,31 @@ class IOHIDTransport:
         self._cb_ref = INPUT_CB(_cb)
 
         # A dedicated CFRunLoop drains USB input during large device streams.
+        self._ready.clear()
+        self._stop.clear()
+
         def _reader():
-            self._runloop = CF.CFRunLoopGetCurrent()
+            runloop = CF.CFRunLoopGetCurrent()
             # buffer must hold the full input report INCLUDING the report-id
             # byte (129 = report id + 128 data); a short buffer truncates chunks.
             IOKit.IOHIDDeviceRegisterInputReportCallback(
                 self.dev, ctypes.cast(self._in_buf, ctypes.c_char_p),
                 self.report_size + 1, self._cb_ref, None)
             IOKit.IOHIDDeviceScheduleWithRunLoop(
-                self.dev, self._runloop, kCFRunLoopDefaultMode)
+                self.dev, runloop, kCFRunLoopDefaultMode)
             self._ready.set()
-            CF.CFRunLoopRun()
+            try:
+                while not self._stop.is_set():
+                    result = CF.CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, False)
+                    if result == kCFRunLoopRunFinished:
+                        break
+            finally:
+                IOKit.IOHIDDeviceUnscheduleFromRunLoop(
+                    self.dev, runloop, kCFRunLoopDefaultMode)
         self._thread = threading.Thread(target=_reader, daemon=True)
         self._thread.start()
-        self._ready.wait(2.0)
+        if not self._ready.wait(2.0):
+            raise RuntimeError("IOHID input reader did not start")
         return self
 
     def set_report(self, report_id, data, include_id=False):
@@ -195,7 +210,7 @@ class IOHIDTransport:
             buf = bytes([report_id]) + buf
         r = IOKit.IOHIDDeviceSetReport(self.dev, kIOHIDReportTypeOutput,
                                        report_id, buf, len(buf))
-        return r
+        return r & 0xffffffff  # IOReturn is signed, but BENIGN_WRITE_CODES uses hex status bits.
 
     def read_reports(self, timeout=0.1):
         """Return (and clear) reports captured by the reader thread. `timeout`
@@ -206,12 +221,18 @@ class IOHIDTransport:
         # Stop the reader and WAIT for it, like the Windows backend does: it
         # touches self.dev, so releasing the device under a live thread is the
         # same NULL dereference by another route.
-        if self._runloop:
-            CF.CFRunLoopStop(self._runloop)
-            self._runloop = None
+        self._stop.set()
         if self._thread:
             self._thread.join(timeout=1.5)
+            if self._thread.is_alive():
+                raise RuntimeError("IOHID input reader is still stopping")
             self._thread = None
         if self.dev:
-            IOKit.IOHIDDeviceClose(self.dev, 0)
+            opts = kIOHIDOptionsTypeSeizeDevice if self.seize else kIOHIDOptionsTypeNone
+            IOKit.IOHIDDeviceClose(self.dev, opts)
+            CF.CFRelease(self.dev)
             self.dev = None
+        if self.mgr:
+            IOKit.IOHIDManagerClose(self.mgr, 0)
+            CF.CFRelease(self.mgr)
+            self.mgr = None

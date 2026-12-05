@@ -518,6 +518,46 @@ def get_current_preset() -> dict:
 
 
 @mcp.tool()
+def get_preset_midi_out() -> dict:
+    """Read Preset MIDI Out for the currently loaded preset. Read-only.
+
+    Returns the preset-load slots and raw MIDI fields, including empty slots.
+    Recognized footswitch groups use numeric wire sources. Unmapped slots and
+    layouts are returned as raw lists.
+    """
+    from .preset import describe_midi_out
+
+    qc = _conn()
+    position = qc.get_setlist_position()
+    bp = qc.get_current_preset()
+    if bp is None:
+        return {"note": "no preset returned; device may be mid-load — retry."}
+    if qc.get_setlist_position() != position:
+        return {"error": "The active preset changed during the MIDI Out read; retry."}
+    return {**describe_midi_out(bp), "preset_position": position}
+
+
+@mcp.tool()
+def set_preset_midi_out_value(preset_name: str, source: int, slot: int,
+                              expected: dict[str, int], value: int,
+                              preset_position: dict, confirm: bool = False) -> dict:
+    """WRITE: change the value of one existing MIDI Out slot in the working preset.
+
+    Pass preset_position and the expected raw fields from get_preset_midi_out. Source -1 is preset load,
+    0–7 are footswitches, and 8–9 are expression pedals. Slot is zero-based.
+    Changes the PC number, CC value or maximum of a toggle or expression message.
+    Verifies by readback. Does not switch or save the preset.
+    """
+    if not confirm:
+        return {"error": "Set confirm=True to apply the MIDI Out edit."}
+    try:
+        return _conn().set_preset_midi_out_value(
+            preset_name, source, slot, expected, value, preset_position)
+    except QCError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
 def recall_preset(position: int, setlist_key: str = "", is_factory: bool = False,
                   capture_seconds: float = 3.0) -> dict:
     """WRITE: load a preset by setlist position (0-based). Changes the active

@@ -83,6 +83,38 @@ def _describe_stomps(bp):
     return out
 
 
+def describe_midi_out(bp):
+    """Decode the MIDI lists from a working preset without changing it."""
+    def slots(messages):
+        return [
+            {"type": msg.type, "channel": msg.channel, "param1": msg.param1,
+             "param2": msg.param2, "param3": msg.param3}
+            for msg in messages
+        ]
+
+    general_v2 = slots(bp.midi_messages_general_v2)
+    out = {
+        "preset_name": bp.name,
+        "on_preset_load": slots(bp.midi_messages),
+        "midi_messages_general": slots(bp.midi_messages_general),
+    }
+    if len(general_v2) != 120:
+        # A partial or different layout does not establish source boundaries.
+        out["midi_messages_general_v2"] = general_v2
+        return out
+
+    out["footswitches"] = [
+        {"source": source, "messages": general_v2[source * 12:(source + 1) * 12]}
+        for source in range(8)
+    ]
+    out["expression_pedals"] = [
+        {"source": source, "pedal": source - 7,
+         "messages": general_v2[source * 12:(source + 1) * 12]}
+        for source in (8, 9)
+    ]
+    return out
+
+
 def describe(bp):
     return {
         "name": bp.name, "tempo": bp.tempo,

@@ -207,6 +207,8 @@ starting and stopping the daemon.
 | tool | type | description |
 |------|------|-------------|
 | `get_current_preset` | read | full preset: blocks, positions, routing, params (display units) |
+| `get_preset_midi_out` | read | preset-load, footswitch and expression MIDI Out slots |
+| `set_preset_midi_out_value` | write | edit and verify an existing slot value on Quad Cortex Mini with CorOS 4.1.1 |
 | `get_io_settings` | read | hardware inputs/outputs, headphones, USB |
 | `output_meter` | read | live output meters + limiter flags (IOMeter telemetry) |
 | `audio_devices` | read | CoreAudio devices, flagging the Quad Cortex |
@@ -232,6 +234,31 @@ starting and stopping the daemon.
 
 The Python API (`qc_mcp.transport.QuadCortex`, `qc_mcp.preset.PresetBuilder`) exposes
 lower‑level building blocks (splitters, per‑lane params, routing, etc.).
+
+### Preset MIDI Out
+
+`get_preset_midi_out` reads the working preset and returns raw slot fields in
+order. Sources 0–7 are footswitch groups and sources 8 and 9 are EXP 1 and EXP 2
+on the Quad Cortex Mini. In write requests, source -1 selects the preset-load
+group and slots are numbered from 0 to 11.
+
+`set_preset_midi_out_value` takes the preset name, `preset_position`, source, slot, the five raw
+fields from the previous read as `expected`, and the new `value`. Set
+`confirm=true` to apply the edit. The write updates the working preset and
+verifies both MIDI lists by reading them back. Use the existing save tool
+separately to persist changes.
+
+| Wire type | Message | Field changed by the tool |
+|-----------|---------|---------------------------|
+| 1 | CC | Value, or maximum for an expression pedal |
+| 2 | CC Toggle | Maximum |
+| 3 | PC | Program number |
+
+Verified on a Quad Cortex Mini running CorOS 4.1.1 over a direct USB-HID
+session. The hardware tests changed and restored a footswitch CC, a CC
+Toggle, a preset-load CC and PC, and the maximum for both expression pedals.
+USB MIDI was observed for preset load, footswitch CC and CC Toggle, and
+EXP 1. Saving and reloading the test preset preserved all six assignments.
 
 ## Example: build a preset from a prompt
 

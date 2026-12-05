@@ -122,6 +122,16 @@ def test_set_semitones():
         assert w == [], text
 
 
+def test_scene_mode_with_shared_pedal():
+    bp = preset(mode_norm=0.5)
+    model = bp.chains[0].models[1]
+    model.params[11].param_values.add().float_value = 1.0
+    assert server._semitones_of(model)["scene_semitones"] == [6.0, 0.0]
+    text, writes = with_fake(bp, lambda: server.set_semitones(0, 1, 6, scenes=[6, 6]))
+    assert "MODE is assigned to scenes" in text
+    assert not writes
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

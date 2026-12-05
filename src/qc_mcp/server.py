@@ -1608,7 +1608,10 @@ def set_semitones(row: int, column: int, semitones: float = 0.0, mode: str = "",
     fits it, else takes the first that fits. `scenes`: up to 8 shifts for scenes A-H
     instead of one (one MODE for all). In FATSO, FATSO MIX 100 % plays the shifted note
     alone (a transpose) and 50 % the note with it: left as it is, its value is reported.
-    Verify with get_current_preset (each such block reports `semitones`)."""
+    Requires MODE to be shared across scenes. Verify with get_current_preset.
+    """
+    if row < 0 or column < 0:
+        return "Row and column must be non-negative."
     qc = _conn()
     bp = qc.get_current_preset()
     model = None
@@ -1619,6 +1622,11 @@ def set_semitones(row: int, column: int, semitones: float = 0.0, mode: str = "",
         what = catalog.name_of(model.hash) if model is not None else "(empty)"
         return (f"row{row} col{column} holds {what}: set_semitones knows the PEDAL of "
                 f"{', '.join(catalog.name_of(h) for h in catalog.PEDAL_SEMITONES)} only.")
+    mode_index = sp["mode"]
+    if mode_index < len(model.params):
+        mode_param = model.params[mode_index]
+        if mode_param.scene_mode or len(mode_param.param_values) > 1:
+            return "MODE is assigned to scenes. Set a shared MODE before using set_semitones."
     shifts = [float(s) for s in (list(scenes)[:8] if scenes else [semitones])]
     modes = sp["modes"]
     fits = lambda k: all(catalog.pedal_from_semitones(model.hash, k, s) is not None for s in shifts)
@@ -1775,13 +1783,17 @@ def _semitones_of(model):
 
     def shift(scene):
         step = _mode_step(model, sp, scene)
-        pct = catalog.to_display(model.hash, sp["pedal"], vals[scene].float_value)
+        value = vals[scene] if scene < len(vals) else vals[0]
+        pct = catalog.to_display(model.hash, sp["pedal"], value.float_value)
         st = catalog.semitones_from_pedal(model.hash, step, pct)
         return step, (None if st is None else round(st, 2))
     step, st = shift(0)
     out = {"mode": sp["modes"].get(step, ("?",))[0], "semitones": st}
-    if len(vals) > 1:
-        out["scene_semitones"] = [shift(s)[1] for s in range(len(vals))]
+    mode_count = (len(model.params[sp["mode"]].param_values)
+                  if sp["mode"] < len(model.params) else 0)
+    scene_count = max(len(vals), mode_count)
+    if scene_count > 1:
+        out["scene_semitones"] = [shift(s)[1] for s in range(scene_count)]
     return out
 
 

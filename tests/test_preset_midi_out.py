@@ -62,7 +62,10 @@ class PresetMidiOutTests(unittest.TestCase):
         bp.midi_messages.add(type=1, param1=20)
         with patch.object(server, "_conn") as conn:
             conn.return_value.get_current_preset.return_value = bp
-            self.assertEqual(server.get_preset_midi_out(), describe_midi_out(bp))
+            position = {"folder_key": "Test", "position": 3}
+            conn.return_value.get_setlist_position.return_value = position
+            self.assertEqual(server.get_preset_midi_out(),
+                             {**describe_midi_out(bp), "preset_position": position})
             conn.return_value.get_current_preset.assert_called_once_with()
             conn.return_value.get_current_preset.return_value = None
             self.assertIn("note", server.get_preset_midi_out())
@@ -103,7 +106,9 @@ class PresetMidiOutTests(unittest.TestCase):
                 replies.clear()
                 return result
 
-        with patch.object(server, "_conn", return_value=QuadCortex(io=SimulatedHID())):
+        qc = QuadCortex(io=SimulatedHID())
+        with patch.object(qc, "get_setlist_position", return_value=None), \
+             patch.object(server, "_conn", return_value=qc):
             result = asyncio.run(server.mcp.call_tool("get_preset_midi_out", {}))
 
         if hasattr(result, "content"):

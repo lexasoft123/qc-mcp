@@ -10,6 +10,8 @@ class MidiOutWriteTests(unittest.TestCase):
         self.qc = QuadCortex(io=Mock())
         self.qc.device_type = "ATMA"
         self.qc.firmware = "4.1.1"
+        self.position = {"folder_key": "Test", "position": 3}
+        self.qc.get_setlist_position = Mock(return_value=self.position)
         self.preset_class = protocol.message_class("RecallPreset", "4.1")
         self.response = self.preset_class()
         bp = self.response.preset
@@ -39,7 +41,7 @@ class MidiOutWriteTests(unittest.TestCase):
                                   side_effect=[snapshot.preset, changed.preset]), \
                      patch.object(self.qc, "send") as send:
                     result = self.qc.set_preset_midi_out_value(
-                        "Synthetic", source, 2, expected, 100)
+                        "Synthetic", source, 2, expected, 100, self.position)
 
                 command, update = send.call_args.args
                 self.assertEqual(command, "MIDISettings")
@@ -54,12 +56,25 @@ class MidiOutWriteTests(unittest.TestCase):
         with patch.object(self.qc, "get_current_preset", return_value=self.response.preset), \
              patch.object(self.qc, "send") as send:
             with self.assertRaisesRegex(QCError, "differs from the expected fields"):
-                self.qc.set_preset_midi_out_value("Synthetic", 0, 0, {}, 100)
+                self.qc.set_preset_midi_out_value("Synthetic", 0, 0, {}, 100, self.position)
+            send.assert_not_called()
+
+    def test_refuses_a_switch_to_a_same_named_preset(self):
+        target = self.response.preset.midi_messages[0]
+        target.type = 1
+        expected = dict(type=1, channel=0, param1=0, param2=0, param3=0)
+        self.qc.get_setlist_position.side_effect = [
+            self.position, {**self.position, "position": 4}]
+        with patch.object(self.qc, "get_current_preset", return_value=self.response.preset), \
+             patch.object(self.qc, "send") as send:
+            with self.assertRaisesRegex(QCError, "changed during"):
+                self.qc.set_preset_midi_out_value(
+                    "Synthetic", -1, 0, expected, 100, self.position)
             send.assert_not_called()
 
     def test_requires_mcp_confirmation(self):
         with patch.object(server, "_conn") as conn:
-            result = server.set_preset_midi_out_value("Synthetic", 0, 0, {}, 100)
+            result = server.set_preset_midi_out_value("Synthetic", 0, 0, {}, 100, self.position)
             self.assertIn("error", result)
             conn.assert_not_called()
 

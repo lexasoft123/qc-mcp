@@ -242,7 +242,7 @@ order. Sources 0–7 are footswitch groups and sources 8 and 9 are EXP 1 and EXP
 on the Quad Cortex Mini. In write requests, source -1 selects the preset-load
 group and slots are numbered from 0 to 11.
 
-`set_preset_midi_out_value` takes the preset name, source, slot, the five raw
+`set_preset_midi_out_value` takes the preset name, `preset_position`, source, slot, the five raw
 fields from the previous read as `expected`, and the new `value`. Set
 `confirm=true` to apply the edit. The write updates the working preset and
 verifies both MIDI lists by reading them back. Use the existing save tool

@@ -1,19 +1,24 @@
 """High-level Quad Cortex transport over the platform HID backend (see
 `backend.open_hid`: IOKit on macOS, hid.dll on Windows).
 
-Requires exclusive HID access (opens with seize), so Cortex Control must be
-quit while connected. Note: IOHIDDeviceSetReport returns a benign 0xe0005000 on
-this device (the official app ignores it too) — it is NOT an error; the Windows
-backend returns 0 there. Nothing upstream inspects the value either way.
+Direct mode requires exclusive HID access, so Cortex Control must be quit.
+The macOS and Windows backends specify which report statuses are benign for
+the Quad Cortex.
 """
 from __future__ import annotations
 import functools
+import itertools
 import math
 import threading
 import time
+from contextlib import nullcontext
 
 from . import protocol as P
 from .backend import open_bridge, open_hid
+from .directhid import DirectHID
+
+
+_DIRECT_REQUEST_IDS = itertools.count(0x51C_00001)
 
 
 class QCError(Exception):
@@ -37,8 +42,10 @@ def _serialized(method):
 
 
 class QuadCortex:
+    managed_direct = False
+
     def __init__(self, session_id="claudemcp0000000000000000000000", bridge=False,
-                 share=False, io=None, require_riding=False):
+                 share=False, io=None, require_riding=False, managed_direct=False):
         # Three ways in, all behind the same backend API:
         #   bridge=True  share Cortex Control's session through the interposer
         #                (macOS: the app seizes the device, so this is the only way)
@@ -55,12 +62,15 @@ class QuadCortex:
         #: (no handshake/heartbeat of our own) - set by open().
         self.riding = False
         self.attached = io is not None
+        self.managed_direct = managed_direct and not (bridge or share or self.attached)
         if io is not None:
             self.io = io
         elif bridge:
             self.io = open_bridge()
         else:
             self.io = open_hid(seize=not share)
+            if self.managed_direct:
+                self.io = DirectHID(self.io)
         self._rx = P.Reassembler()
         # High, distinctive base so our request_ids never collide with Cortex
         # Control's (small, incrementing) ids when sharing its session in bridge mode.
@@ -74,6 +84,10 @@ class QuadCortex:
         self._io_lock = threading.RLock()
         self._hb_stop = None
         self._hb_thread = None
+        self._closed = False
+        self._direct_needs_probe = False
+        self._direct_failed = False
+        self.direct_serial = ""
         # Filled in by detect_version() once the device answers a Version READ.
         self._version_info = b""
         self.firmware = None          # CorOS version, e.g. "4.1.0"
@@ -87,7 +101,8 @@ class QuadCortex:
         self.last_write_error = None
 
     # -- lifecycle --
-    def open(self, handshake=True):
+    def open(self, handshake=True, *, verify_direct=False, expected_serial=""):
+        self.direct_serial = expected_serial
         try:
             self.io.open()
             self.riding = bool(handshake and self.shared and self._session_live())
@@ -107,11 +122,18 @@ class QuadCortex:
                 self._start_heartbeat()
                 self._handshake()
                 self.detect_version()
+            if self.managed_direct:
+                serial = self._cached_version().device_serial_number
+                if expected_serial and serial != expected_serial:
+                    raise QCError("reopened USB-HID handle does not identify the original Quad Cortex")
+                self.direct_serial = serial
+            if verify_direct and not self.check_direct():
+                raise QCError("reopened direct USB-HID session did not answer a liveness check")
             return self
         except Exception:
             # Do not leave a report reader behind when negotiation fails.
             try:
-                self.close()
+                self.close(stale=self.managed_direct)
             except Exception:
                 pass
             raise
@@ -181,6 +203,8 @@ class QuadCortex:
                 try:
                     v = self.read_state("Version", timeout_ms=3000)
                 except QCError:
+                    if self.managed_direct and self._direct_failed:
+                        raise
                     time.sleep(0.5)
 
         self.firmware = None
@@ -222,7 +246,61 @@ class QuadCortex:
         v.ClearField("comms_version")
         return v
 
-    def close(self):
+    @property
+    def direct_needs_check(self):
+        return self.managed_direct and (self._closed or self._direct_failed or self._direct_needs_probe)
+
+    @property
+    def direct_released(self):
+        return self.io.released
+
+    def _note_timeout(self):
+        if self.managed_direct:
+            self._direct_needs_probe = True
+
+    def check_direct(self):
+        """Check a standalone direct session with a fresh, correlated pointer read."""
+        if not self._io_lock.acquire(blocking=False):
+            raise QCError("Direct USB-HID is busy with another device operation")
+        try:
+            if self._closed or self._direct_failed:
+                return False
+            try:
+                rid = self.next_request_id()
+                pointer = P.message_class("SetlistPosition")(action=P.ACTION["READ"], request_id=rid)
+                self.send("SetlistPosition", pointer)
+                live = self._read_pointer_reply(rid, timeout_s=0.8, require_state=True) is not None
+            except QCError:
+                live = False
+            if not live:
+                self._direct_failed = True
+            self._direct_needs_probe = False
+            return not self._direct_failed
+        finally:
+            self._io_lock.release()
+
+    def close(self, *, stale=False):
+        if self.managed_direct:
+            if not self._io_lock.acquire(timeout=0.25):
+                raise QCError("Direct USB-HID is busy with another device operation")
+            try:
+                if not self._closed:
+                    self._stop_heartbeat()
+                    if not stale and not self.direct_needs_check:
+                        self._end_session()
+                    self._closed = True
+                # Wait until any heartbeat write has left send(). The native
+                # worker sequences close after any call that exceeded its deadline.
+                with self._send_lock:
+                    try:
+                        self.io.close()
+                    except Exception as exc:
+                        raise QCError("Could not release the direct USB-HID handle; "
+                                      "reconnect after it is released or replug the device") from exc
+            finally:
+                self._io_lock.release()
+            return
+
         # Idempotent. The daemon closes twice on every SIGTERM — the handler
         # calls close() and then sys.exit(), and the SystemExit unwinds
         # serve_forever()'s `finally: self.close()`. With a send inside close()
@@ -232,6 +310,10 @@ class QuadCortex:
             return
         self._closed = True
         self._stop_heartbeat()
+        self._end_session()
+        self.io.close()
+
+    def _end_session(self):
         if self._owns_session():
             # End our session now. Without this the device keeps it alive ~10 s
             # after the last KeepAlive (still streaming GlobalTempo), and a
@@ -244,7 +326,6 @@ class QuadCortex:
                 time.sleep(0.2)
             except Exception:
                 pass
-        self.io.close()
 
     def _owns_session(self):
         """Did this object run the handshake, i.e. is the device session ours
@@ -268,7 +349,8 @@ class QuadCortex:
                 try:
                     self.send("KeepAlive", ka)
                 except Exception:
-                    pass
+                    if self.managed_direct and self._direct_failed:
+                        return
                 self._hb_stop.wait(interval)
         self._hb_thread = threading.Thread(target=loop, daemon=True)
         self._hb_thread.start()
@@ -358,6 +440,9 @@ class QuadCortex:
             pass
 
     def next_request_id(self):
+        if self.managed_direct:
+            # A late reply from the retired handle must not match the new session.
+            return next(_DIRECT_REQUEST_IDS)
         self._req_id += 1
         return self._req_id
 
@@ -372,24 +457,49 @@ class QuadCortex:
         reports = P.message_to_reports(full)
         # serialize against the heartbeat thread so frames don't interleave.
         benign = getattr(self.io, "BENIGN_WRITE_CODES", frozenset({0}))
-        with self._send_lock:
+        heartbeat = command in ("KeepAlive", P.NAME_TO_CMD["KeepAlive"])
+        exchange = self._io_lock if self.managed_direct and not heartbeat else nullcontext()
+        with exchange, self._send_lock:
+            self._require_direct_handle()
             for rpt in reports:
-                rc = self.io.set_report(P.REPORT_HOST_TO_QC, rpt[1:], include_id=True)
+                try:
+                    rc = self.io.set_report(P.REPORT_HOST_TO_QC, rpt[1:], include_id=True)
+                except Exception as exc:
+                    if not self.managed_direct:
+                        raise
+                    self._direct_failed = True
+                    raise self._write_failure(command, str(exc)) from exc
                 if rc is not None and rc not in benign:
-                    # NOT fatal: on Windows ERROR_GEN_FAILURE(31) comes back even
-                    # on an exclusive handle whose writes plainly do land (the
-                    # full preset build/save e2e runs through it), so raising here
-                    # breaks a working path. But it is also exactly what a write
-                    # that never reaches the device returns, which is how a shared
-                    # handle can look like it is controlling the QC while every
-                    # write is dropped. So: count it, expose it, don't guess.
+                    # Preserve the shared/legacy diagnostics. Managed direct
+                    # stops here because delivery of this frame is uncertain.
                     self.write_errors += 1
                     self.last_write_error = rc
+                    if self.managed_direct:
+                        self._direct_failed = True
+                        raise self._write_failure(command, f"HID status {rc:#x}")
+
+    @staticmethod
+    def _write_failure(command, reason):
+        return QCError(f"Direct USB-HID send of {command} failed ({reason}); "
+                       "the device may have received it. Inspect the device before retrying an edit.")
+
+    def _require_direct_handle(self):
+        if self.managed_direct and (self._closed or self._direct_failed):
+            raise QCError("Direct USB-HID session became unavailable; inspect the device before "
+                          "retrying an edit")
 
     @_serialized
     def _collect(self, seconds):
         """Pump input, decode any complete messages into self._pending."""
-        for report_id, data in self.io.read_reports(seconds):
+        self._require_direct_handle()
+        try:
+            reports = self.io.read_reports(seconds)
+        except Exception as exc:
+            if not self.managed_direct:
+                raise
+            self._direct_failed = True
+            raise QCError(f"Direct USB-HID read failed ({exc})") from exc
+        for report_id, data in reports:
             # the IOKit input callback delivers [reportId][chunkLen][flags][payload]
             for raw in self._rx.feed(data, has_report_id=True):
                 cmd, pb, h = P.decode_message(raw)
@@ -460,6 +570,7 @@ class QuadCortex:
                 else:
                     keep.append((cmd, obj, raw, pb))
             self._pending = keep
+        self._note_timeout()
         if best and not strict:
             return best
         raise QCError(f"no response to {command} within {timeout_ms}ms")
@@ -535,6 +646,7 @@ class QuadCortex:
                         and (rid is None or int(getattr(obj, "request_id", 0) or 0) == rid):
                     self._pending.remove((cmd, obj, raw, pb))
                     return obj.preset
+        self._note_timeout()
         return None
 
     @_serialized
@@ -840,6 +952,7 @@ class QuadCortex:
                         and (not strict or (rid and obj.request_id == rid))):
                     self._pending.remove((cmd, obj, raw, pb))
                     return obj
+        self._note_timeout()
         return None
 
     def set_param_typed(self, row, column, param_index, valspecs, scene_mode=False):
@@ -1003,6 +1116,8 @@ class QuadCortex:
             try:
                 st = self.read_state("Scene", timeout_ms=800, strict=True)
             except QCError:
+                if self.managed_direct and (self._closed or self._direct_failed):
+                    raise
                 st = None
             if (st is not None and st.HasField("selected_scene")
                     and st.selected_scene == int(scene)):
@@ -1264,6 +1379,7 @@ class QuadCortex:
                             [[0] * 256, list(range(256))])):
                     raise QCError(f"cannot verify a complete writable setlist {folder_key!r}")
                 return [_file_dict(f, i) for i, f in enumerate(folder.files)]
+        self._note_timeout()
         raise QCError(f"no complete live directory readback for {folder_key!r}")
 
     @_serialized
@@ -1323,6 +1439,7 @@ class QuadCortex:
                     if (f.HasField("index") and f.index == index and f.name == name
                             and f.key and f.date_ms_since_epoch):
                         return f
+        self._note_timeout()
         raise QCError(f"device did not confirm saving slot {index} in {folder!r}")
 
     def get_setlist_position(self):
@@ -1388,16 +1505,24 @@ class QuadCortex:
                           "preset file in that folder (take the key from the catalog)")
         return bp, current
 
-    def _read_pointer_reply(self, rid, timeout_s):
+    def _read_pointer_reply(self, rid, timeout_s, *, require_state=False):
         want = P.NAME_TO_CMD["SetlistPosition"]
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            self._collect(0.1)
+        while (remaining := deadline - time.monotonic()) > 0:
+            self._collect(min(0.1, remaining))
             for frame in self._pending:
                 cmd, obj, _raw, _pb = frame
                 if cmd == want and obj is not None and obj.request_id == rid:
+                    # A probe requires device state, so even an echo of the
+                    # outgoing READ with the correct ID cannot prove liveness.
+                    if require_state and not any(
+                        obj.HasField(field) for field in
+                        ("folder_key", "position", "key_in_downloads", "key_in_plugin_folder")
+                    ):
+                        continue
                     self._pending.remove(frame)
                     return self._pointer(obj)
+        self._note_timeout()
         return None
 
     FAVORITE_KINDS = {"preset": 0, "ir": 1, "capture": 2}
@@ -1674,6 +1799,7 @@ class QuadCortex:
         time.sleep(settle_s)
 
     def read_state(self, command, timeout_ms=2500, strict=False):
+        self._require_direct_handle()
         if command in ("Version", P.NAME_TO_CMD["Version"]):
             if getattr(self, "_version_info", b"") or self.bridge or self.attached:
                 return self._cached_version()

@@ -102,6 +102,8 @@ _attach_socket = None
 def _conn():
     global _qc
     with _lock:
+        if _qc is not None and _qc.direct_needs_check:
+            return _recover_direct(_qc)
         if _qc is None:
             if _attach_socket:
                 from .daemon import attach
@@ -113,10 +115,53 @@ def _conn():
             share = os.environ.get("QC_SHARE") == "1"
             bridge = (not share and _bridge_endpoints()
                       and os.environ.get("QC_BRIDGE") != "0")
-            _qc = QuadCortex(bridge=bridge, share=share,
-                             require_riding=share).open(handshake=True)
-            _claim(bridge, share)
+            return _open_connection(bridge, share)
         return _qc
+
+
+def _open_connection(bridge, share, *, retired=None):
+    # Called with _lock held. Publish a new handle only after negotiation, or
+    # retain a failed direct handle solely to finish releasing it on the next call.
+    global _qc
+    qc = None
+    try:
+        qc = QuadCortex(bridge=bridge, share=share, require_riding=share,
+                        managed_direct=not (bridge or share))
+        if getattr(retired, "_reamp_incomplete", False):
+            qc._reamp_incomplete = True
+        qc.open(handshake=True, verify_direct=retired is not None,
+                expected_serial=retired.direct_serial if retired is not None else "")
+    except Exception as exc:
+        if bridge or share:
+            raise
+        _qc = qc if qc is not None and not qc.direct_released else retired
+        raise QCError(f"Direct USB-HID connection failed: {exc}") from exc
+    _qc = qc
+    _claim(bridge, share)
+    return qc
+
+
+def _recover_direct(qc):
+    from subprocess import TimeoutExpired
+    from . import lockfile
+
+    global _qc
+    # Check first: a single slow exchange can time out on an otherwise live unit.
+    if qc.check_direct():
+        return qc
+    _drop_connection(stale=True)
+    # Keep the retired session's write guard while the replacement is unavailable.
+    _qc = qc
+    try:
+        app_running = _bridge_running() or _cortex_running()
+    except TimeoutExpired as exc:
+        raise QCError("Could not check whether Cortex Control is running") from exc
+    if app_running:
+        raise QCError("Cortex Control is running. Quit it before reopening direct USB-HID.")
+    owner = lockfile.read()
+    if owner and owner.get("pid") != os.getpid():
+        raise QCError(str(lockfile.Held(owner)))
+    return _open_connection(False, False, retired=qc)
 
 
 def _claim(bridge, share):
@@ -138,16 +183,23 @@ def _claim(bridge, share):
 
 
 def _disconnect():
-    global _qc
     with _lock:
-        if _qc is not None:
+        _drop_connection()
+
+
+def _drop_connection(*, stale=False):
+    global _qc
+    if _qc is not None:
+        if stale:
+            _qc.close(stale=True)
+        else:
             _qc.close()
-            _qc = None
-            from . import lockfile
-            try:
-                lockfile.release()
-            except Exception:
-                pass
+        _qc = None
+        from . import lockfile
+        try:
+            lockfile.release()
+        except Exception:
+            pass
 
 
 def _repo_root():
@@ -162,12 +214,12 @@ def _app_running(pattern):
         # so "Cortex Control.exe" and "CortexControl.exe" both hit.
         try:
             out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
-                                 capture_output=True, text=True).stdout
+                                 capture_output=True, text=True, timeout=2).stdout
         except OSError:
             return False
         needle = pattern.lower().replace(" ", "").removesuffix(".app")
         return any(needle in line.lower().replace(" ", "") for line in out.splitlines())
-    return subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0
+    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, timeout=2).returncode == 0
 
 
 def _cortex_running():
@@ -400,13 +452,21 @@ def connect(mode: str = "auto", quit_app: bool = False) -> dict:
           Windows opens a second NON-exclusive handle beside the stock app. The
                   HID stack copies input reports to every handle and takes output
                   reports from ours, so no interposer is involved.
-      * 'direct' — exclusive USB-HID, on macOS and Windows alike. If any Cortex
+      * 'direct' — exclusive USB-HID. If any Cortex
         Control is running it holds the device: refuses unless quit_app=True
-        (then quits the app first).
+        (then quits the app first). Checks an existing direct connection and
+        reopens it once if it has stopped responding.
     """
-    global _qc
-    if _qc is not None:
-        return {"status": f"already connected ({'bridge' if _qc.bridge else 'direct'} mode)"}
+    with _lock:
+        if _qc is not None:
+            existing = _qc
+            try:
+                qc = _recover_direct(existing) if existing.managed_direct else existing
+            except QCError as exc:
+                return {"error": f"Connect failed: {exc}"}
+            if qc is not existing:
+                return _connected_status(qc, "direct", reconnected=True)
+            return {"status": f"already connected ({'bridge' if qc.bridge else 'direct'} mode)"}
     if mode == "auto":
         if _bridge_running():
             mode = "bridge"
@@ -452,33 +512,35 @@ def connect(mode: str = "auto", quit_app: bool = False) -> dict:
         return {"error": f"unknown mode {mode!r} — use 'auto', 'bridge' or 'direct'."}
     try:
         qc = _conn()
-        name = f" [{qc.custom_name}]" if qc.custom_name else ""
-        riding = qc.shared and getattr(qc, "riding", False)
-        if qc.shared:
-            # A shared handle either rides the app's live session (no handshake
-            # of our own - ours would knock the app off the device) or, with the
-            # app shut, runs its own.
-            how = ("shared handle, riding Cortex Control's session" if riding
-                   else "shared handle, own session (Cortex Control not connected)")
-        else:
-            how = "interposer" if qc.bridge else "exclusive"
-        out = {"status": f"Connected ({mode}, {how}). CorOS {qc.firmware or '?'}"
-                         f"{name}, protocol generation {qc.protocol_version}."}
-        if riding:
-            # Two independent writers on one HID endpoint. Single-report messages
-            # (~97% of the app's traffic, and most of ours) are atomic, but a
-            # multi-report message from each side can interleave and corrupt both.
-            out["caution"] = (
-                "Sharing the device with a running Cortex Control. Reads and "
-                "writes both work, but the two of you are independent writers on "
-                "one endpoint: a multi-report message from each side can "
-                "interleave (~97% of the app's traffic is single-report, so this "
-                "is narrow but real). For preset building/saving, prefer "
-                "connect(mode='direct', quit_app=True). If Cortex Control quits, "
-                "its heartbeat goes with it: disconnect() then connect() again.")
-        return out
+        return _connected_status(qc, mode)
     except (QCError, backend.BridgeError) as e:
         return {"error": f"Connect failed: {e}"}
+
+
+def _connected_status(qc, mode, *, reconnected=False):
+    name = f" [{qc.custom_name}]" if qc.custom_name else ""
+    riding = qc.shared and getattr(qc, "riding", False)
+    if qc.shared:
+        # A shared handle either rides the app's live session or, with the app
+        # shut, runs its own.
+        how = ("shared handle, riding Cortex Control's session" if riding
+               else "shared handle, own session (Cortex Control not connected)")
+    else:
+        how = "interposer" if qc.bridge else "exclusive"
+    status = "Reconnected" if reconnected else "Connected"
+    out = {"status": f"{status} ({mode}, {how}). CorOS {qc.firmware or '?'}"
+                     f"{name}, protocol generation {qc.protocol_version}."}
+    if riding:
+        # Two independent writers on one HID endpoint can interleave reports.
+        out["caution"] = (
+            "Sharing the device with a running Cortex Control. Reads and "
+            "writes both work, but the two of you are independent writers on "
+            "one endpoint: a multi-report message from each side can "
+            "interleave (~97% of the app's traffic is single-report, so this "
+            "is narrow but real). For preset building/saving, prefer "
+            "connect(mode='direct', quit_app=True). If Cortex Control quits, "
+            "its heartbeat goes with it: disconnect() then connect() again.")
+    return out
 
 
 @mcp.tool()

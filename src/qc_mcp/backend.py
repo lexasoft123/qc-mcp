@@ -102,14 +102,14 @@ def open_bridge(**kwargs):
         "Use direct mode.")
 
 
-def open_hid(**kwargs):
+def open_hid(*, finish_cancellation=False, **kwargs):
     """Construct (don't open) the direct HID transport for this platform."""
     if sys.platform == "darwin":
         from .iohid import IOHIDTransport
         return IOHIDTransport(**kwargs)
     if sys.platform == "win32":
         from .winhid import WinHIDTransport
-        return WinHIDTransport(**kwargs)
+        return WinHIDTransport(finish_cancellation=finish_cancellation, **kwargs)
     if sys.platform.startswith("linux"):
         from .linuxhid import LinuxHIDTransport
         return LinuxHIDTransport(**kwargs)

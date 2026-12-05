@@ -181,7 +181,7 @@ class DirectRecoveryTest(unittest.TestCase):
         qc = self.connect()
         old = self.devices[0]
         old.block_fragments = True
-        with patch.object(T.DirectHID, "TIMEOUT", 0.1):
+        with patch.object(T.DirectHID, "TIMEOUT", 0.3):
             with self.assertRaisesRegex(T.QCError, "native HID set_report timed out"):
                 qc.send("Grid", proto_bytes=random.Random(51).randbytes(512))
             self.assertTrue(old.blocked_write.is_set())
@@ -239,7 +239,7 @@ class DirectRecoveryTest(unittest.TestCase):
             self.assertIn("Cortex Control is running", S.connect("direct").get("error", ""))
         self.assertIs(S._qc, qc)
         self.assertTrue(self.devices[0].closed.is_set())
-        self.open_hid.assert_called_once_with(seize=True)
+        self.open_hid.assert_called_once_with(seize=True, finish_cancellation=True)
 
     def test_recovery_refuses_to_open_if_another_process_claimed_the_device(self):
         self.connect()
@@ -247,7 +247,7 @@ class DirectRecoveryTest(unittest.TestCase):
         owner = {"owner": "daemon", "mode": "direct", "pid": os.getpid() + 1}
         with patch.object(lockfile, "read", return_value=owner):
             self.assertIn("already held by daemon", S.connect("direct").get("error", ""))
-        self.open_hid.assert_called_once_with(seize=True)
+        self.open_hid.assert_called_once_with(seize=True, finish_cancellation=True)
 
     def test_other_unit_cannot_receive_an_edit_during_automatic_recovery(self):
         self.connect()
@@ -307,6 +307,59 @@ class IOKitRecoveryTest(unittest.TestCase):
         close_device.assert_called_once_with(1, iohid.kIOHIDOptionsTypeSeizeDevice)
         close_manager.assert_called_once_with(2, 0)
         self.assertEqual([call.args for call in release.call_args_list], [(1,), (2,)])
+
+
+class WindowsRecoveryTest(unittest.TestCase):
+    def test_write_timeout_waits_for_cancellation_before_releasing_event(self):
+        from qc_mcp import winhid
+
+        hid = winhid.WinHIDTransport(finish_cancellation=True)
+        hid._h = 1
+        driver = Mock()
+        driver.CreateEventW.return_value = 2
+        driver.WriteFile.return_value = 0
+        driver.WaitForSingleObject.return_value = winhid.WAIT_TIMEOUT
+        with patch.object(winhid, "_k32", driver), \
+             patch.object(winhid, "_err", return_value=winhid.ERROR_IO_PENDING):
+            self.assertEqual(hid.set_report(2, b"payload"), winhid.WAIT_TIMEOUT)
+        self.assertEqual([call[0] for call in driver.method_calls], [
+            "CreateEventW", "WriteFile", "WaitForSingleObject", "CancelIoEx",
+            "GetOverlappedResult", "CloseHandle",
+        ])
+        self.assertEqual(driver.GetOverlappedResult.call_args.args[-1], 1)
+
+    def test_close_retains_windows_handle_until_reader_finishes(self):
+        from qc_mcp import winhid
+
+        hid = winhid.WinHIDTransport(finish_cancellation=True)
+        hid._h = 1
+        hid._thread = Mock()
+        hid._thread.is_alive.side_effect = [True, False]
+        driver = Mock()
+        with patch.object(winhid, "_k32", driver):
+            with self.assertRaisesRegex(RuntimeError, "input cancellation is still pending"):
+                hid.close()
+            self.assertEqual(hid._h, 1)
+            driver.CloseHandle.assert_not_called()
+            hid.close()
+        driver.CloseHandle.assert_called_once_with(1)
+
+
+class LinuxRecoveryTest(unittest.TestCase):
+    def test_close_retains_hidraw_fd_until_reader_finishes(self):
+        from qc_mcp import linuxhid
+
+        hid = linuxhid.LinuxHIDTransport()
+        hid._fd = 1
+        hid._thread = Mock()
+        hid._thread.is_alive.side_effect = [True, False]
+        with patch.object(linuxhid.os, "close") as close_fd:
+            with self.assertRaisesRegex(RuntimeError, "input reader is still stopping"):
+                hid.close()
+            self.assertEqual(hid._fd, 1)
+            close_fd.assert_not_called()
+            hid.close()
+        close_fd.assert_called_once_with(1)
 
 
 if __name__ == "__main__":

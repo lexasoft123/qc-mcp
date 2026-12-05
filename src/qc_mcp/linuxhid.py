@@ -210,7 +210,7 @@ class LinuxHIDTransport:
                 continue
             # Drain everything queued before going back to select: a directory
             # listing arrives as thousands of back-to-back reports.
-            while True:
+            while not self._stop.is_set():
                 try:
                     data = os.read(fd, self._in_len)
                 except BlockingIOError:
@@ -263,6 +263,9 @@ class LinuxHIDTransport:
         fd, self._fd = self._fd, None
         if self._thread:
             self._thread.join(timeout=1.5)
+            if self._thread.is_alive():
+                self._fd = fd
+                raise RuntimeError("hidraw input reader is still stopping")
             self._thread = None
         if fd is not None:
             try:

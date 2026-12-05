@@ -307,7 +307,8 @@ class WinHIDTransport:
     #: reported 60 of them. Treat it as sent; judge writes by reading back.
     BENIGN_WRITE_CODES = frozenset({0, 31})
 
-    def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False):
+    def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False, *,
+                 finish_cancellation=False):
         self.vid = vid
         #: product ids to accept - the whole family unless the caller pinned one
         self.pids = device_ids(pid)
@@ -324,6 +325,7 @@ class WinHIDTransport:
         self._rx = []          # (report_id, data) captured by the reader thread
         self._thread = None
         self._stop = threading.Event()
+        self._finish_cancellation = finish_cancellation
 
     # -- lifecycle --
     def open(self):
@@ -403,16 +405,25 @@ class WinHIDTransport:
                 return bool(_k32.GetOverlappedResult(
                     h, ctypes.byref(ovl), ctypes.byref(nread), 0))
             if w != WAIT_TIMEOUT:
-                return False
-        _k32.CancelIoEx(h, ctypes.byref(ovl))
+                if not self._finish_cancellation:
+                    return False
+                break
+        self._cancel_pending(h, ovl, nread)
         return False
+
+    def _cancel_pending(self, h, ovl, transferred):
+        _k32.CancelIoEx(h, ctypes.byref(ovl))
+        if self._finish_cancellation:
+            # CancelIoEx only requests cancellation. Keep the event, buffer
+            # and OVERLAPPED alive until Windows completes it. The standalone
+            # direct worker bounds the caller's wait independently.
+            _k32.GetOverlappedResult(h, ctypes.byref(ovl), ctypes.byref(transferred), 1)
 
     # -- io --
     def set_report(self, report_id, data, include_id=False):
         """data = the chunk bytes [chunkLen][flags][payload] (report_size long).
 
-        Returns 0 on success, else the Win32 error — like IOKit's IOReturn, and
-        like it, nothing upstream treats a non-zero as fatal.
+        Returns 0 on success, else the Win32 error, like IOKit's IOReturn.
         """
         if self._h is None:
             raise RuntimeError("write on a closed device")
@@ -432,7 +443,7 @@ class WinHIDTransport:
                 if code != ERROR_IO_PENDING:
                     return code
                 if _k32.WaitForSingleObject(ovl.hEvent, 2000) != WAIT_OBJECT_0:
-                    _k32.CancelIoEx(self._h, ctypes.byref(ovl))
+                    self._cancel_pending(self._h, ovl, written)
                     return WAIT_TIMEOUT
                 if not _k32.GetOverlappedResult(self._h, ctypes.byref(ovl),
                                                 ctypes.byref(written), 0):
@@ -458,5 +469,8 @@ class WinHIDTransport:
             _k32.CancelIoEx(h, None)        # unblock the reader's pending read
             if self._thread:
                 self._thread.join(timeout=1.5)
+                if self._finish_cancellation and self._thread.is_alive():
+                    self._h = h
+                    raise RuntimeError("Windows HID input cancellation is still pending")
             _k32.CloseHandle(h)
         self._thread = None

@@ -67,10 +67,10 @@ class QuadCortex:
             self.io = io
         elif bridge:
             self.io = open_bridge()
+        elif self.managed_direct:
+            self.io = DirectHID(open_hid(seize=True, finish_cancellation=True))
         else:
             self.io = open_hid(seize=not share)
-            if self.managed_direct:
-                self.io = DirectHID(self.io)
         self._rx = P.Reassembler()
         # High, distinctive base so our request_ids never collide with Cortex
         # Control's (small, incrementing) ids when sharing its session in bridge mode.

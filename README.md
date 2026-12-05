@@ -220,7 +220,7 @@ starting and stopping the daemon.
 | `find_devices` | read | search the catalog by name / emulated gear / category |
 | `build_preset` | **write** | build a whole preset from a spec (chains, routing, splitters, blocks, params) |
 | `add_block` / `remove_block` | **write** | place / delete a block at (row, col) |
-| `set_parameter` | **write** | set a parameter in display units (taper‑aware) |
+| `set_parameter` | **write** | use the block's `model_hash` as `device_hash` for display units, or `device_hash=0` for wire values |
 | `clear_grid` | **write** | reset the grid to a clean single chain |
 | `switch_preset` / `switch_scene` / `switch_mode` | **write** | navigate presets, scenes A–H, modes |
 | `list_device_presets` / `load_device_preset` | read / **write** | a device's saved settings (CorOS 4.1+), recalled onto a block |
@@ -231,6 +231,11 @@ starting and stopping the daemon.
 | `set_io_port` | **write** | hardware input/output level, impedance, type, ground lift, mute |
 | `get_tempo` | read | preset tempo + external MIDI-clock BPM and out-of-range flag |
 | `set_master_volume`, `save_preset`, `connect`/`disconnect`, `device_info`, `cpu_load` | | |
+
+For Parametric-8 band gain, `display_value=9` with `device_hash=4000` sends
+the same wire value (`0.875`) as `display_value=0.875` with `device_hash=0`.
+`get_current_preset` uses the block's model to convert the stored value, so
+both writes read back as +9 dB. A wire Q value of `0.25` reads back as `1.082`.
 
 The Python API (`qc_mcp.transport.QuadCortex`, `qc_mcp.preset.PresetBuilder`) exposes
 lower‑level building blocks (splitters, per‑lane params, routing, etc.).

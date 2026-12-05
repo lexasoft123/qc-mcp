@@ -244,7 +244,12 @@ Params repeat for **Mic A** (positions 0–7) and **Mic B** (8–15), then share
 **distance** (4/12), **angle/phi** (6/14) and **type** (`ir selector` 1/9) are set with
 `set_parameter(row, column, param_index, display_value, device_hash=hash)`
 for display units, or omit the hash when supplying a wire value. Set the mic
-type using its typed string binding. IR-loader block (29xxx) params:
+type using its typed string binding. Cabinet variants inherit the full schema
+from model 12000 (mono) or 32000 (stereo). HPF (16, 20–500 Hz) and LPF
+(17, 500–20000 Hz) inherit a skew of 0.3. See the [conversion
+vectors](../PROTOCOL.md#parameter-values-and-display-conversion).
+
+IR-loader block (29xxx) params:
 `MUTE, INVERT, IR PATH, LEVEL, HI PASS, LOW PASS, PAN, DELAY` ×2, then `ROOM MIX, PRE
 DELAY, REV HI/LOW PASS, SIZE, GLOBAL OUTPUT`.
 

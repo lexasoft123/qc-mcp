@@ -58,51 +58,16 @@ def test_out_of_range_values_clamp_rather_than_explode():
         assert -60.0 <= v <= 12.0, "display %.3f escaped the range" % v
 
 
-def test_symbolic_skew_is_ignored():
-    """LIN_SKEW / LOG_SKEW are not numbers; _skew must fall through, not raise."""
-    found = False
-    for mid, m in catalog._catalog().items():
-        for i, p in enumerate(m["params"]):
-            sk = p.get("skew")
-            if sk in ("LIN_SKEW", "LOG_SKEW"):
-                assert catalog._skew(mid, i) is None, (mid, i, sk)
-                catalog.to_norm(mid, i, 0.0)          # must not raise
-                found = True
-                break
-        if found:
-            break
-    assert found, "no symbolic skew found in ModelRepo — test needs updating"
-
-
-def test_params_without_skew_keep_the_old_heuristic():
-    """A param with no skew attribute must behave exactly as before."""
-    for mid, m in catalog._catalog().items():
-        for i, p in enumerate(m["params"]):
-            if p.get("skew") is not None:
-                continue
-            rng = catalog._prange(mid, i)
-            if not rng:
-                continue
-            lo, hi = rng
-            if hi <= lo:
-                continue
-            assert catalog._skew(mid, i) is None
-            mid_val = lo + (hi - lo) * 0.5
-            nv = catalog.to_norm(mid, i, mid_val)
-            expect = 0.5 ** (1.0 / catalog.LOG_TAPER) if catalog._is_log(lo, hi) else 0.5
-            assert abs(nv - expect) < 1e-9, (mid, i, nv, expect)
-            return
-    raise AssertionError("no skew-less numeric param found")
-
-
 def test_every_numeric_skew_in_the_catalog_round_trips():
     """Sweep the whole catalog: no skew value may produce a broken conversion."""
     checked = 0
     for mid, m in catalog._catalog().items():
         for i, p in enumerate(m["params"]):
-            if catalog._skew(mid, i) is None:
+            try:
+                float(p.get("skew"))
+            except (TypeError, ValueError):
                 continue
-            rng = catalog._prange(mid, i)
+            rng = catalog.display_range(mid, i)
             if not rng:
                 continue
             lo, hi = rng

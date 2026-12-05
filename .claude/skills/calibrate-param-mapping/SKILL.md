@@ -23,9 +23,10 @@ real app setting known display values and fitting the curve.
    or just `p = ln(r2)/ln(nv2)` where `r=(d-min)/(max-min)`. Check it holds across all
    points.
 4. **Check the specific parameter's metadata and wire values.** A declared JUCE
-   XML skew uses `norm = fraction ** skew`; cabinet HPF/LPF use skew 0.3. The
-   historical positive-range heuristic is a fallback and must be checked against
-   observations. Symbolic bounds (`MIN_EQ_DB`, `MIN_MIXER_DB`...) are normalized
+   XML skew uses `norm = fraction ** skew`. Resolve inherited model parameters
+   first. Cabinet HPF/LPF inherit skew 0.3. Missing skew and `LIN_SKEW` are linear.
+   Use verified wire values until you measure an unresolved symbolic skew.
+   Symbolic bounds (`MIN_EQ_DB`, `MIN_MIXER_DB`...) are normalized
    like the rest once `catalog.SYMBOLIC` knows them; a value that reads back as
    written proves only that the device keeps it, not what it means.
 5. **Implement both directions** and use them everywhere (write *and* read), so you

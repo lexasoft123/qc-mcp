@@ -309,8 +309,9 @@ def _fields(msg):
 def _summary_params(model, info):
     cparams = info.get("params", [])
     params, scenes, expression, indices = {}, {}, {}, {}
+    raw_params = {}
     for pos, p in enumerate(model.params):
-        name = cparams[pos]["name"] if pos < len(cparams) else f"param_{pos}"
+        name = (cparams[pos]["name"] if pos < len(cparams) else None) or f"param_{pos}"
         if name in indices:
             name = f"{name} ({pos})"
         indices[name] = pos
@@ -322,13 +323,19 @@ def _summary_params(model, info):
             member = pv.WhichOneof("value")
             value = getattr(pv, member) if member else None
             if member == "float_value" and pos < len(cparams):
-                value = round(catalog.to_display(model.hash, pos, value), 3)
+                try:
+                    value = round(catalog.to_display(model.hash, pos, value), 3)
+                except catalog.ParameterConversionError as exc:
+                    raw_params[name] = str(exc)
+                    value = value if math.isfinite(value) else None
             vals.append(value)
         if vals:
             params[name] = vals[0]
         if p.scene_mode or len(vals) > 1:
             scenes[name] = vals
     out = {"params": params, "param_indices": indices}
+    if raw_params:
+        out["raw_params"] = raw_params
     pitch = _semitones_of(model)
     if pitch:
         out["semitones"] = pitch
@@ -514,7 +521,8 @@ def device_info() -> dict:
 def get_current_preset() -> dict:
     """Read the currently loaded preset and its full signal chain (blocks, grid
     positions, and tweaked parameters) directly from the device — the same full
-    state Cortex Control loads on boot. Read-only."""
+    state Cortex Control loads on boot. A block's raw_params lists parameters
+    returned as wire values when display conversion fails. Read-only."""
     qc = _conn()
     bp = qc.get_current_preset()
     if bp is None:
@@ -1332,6 +1340,14 @@ def _norm(model_hash, param_index, display_value):
     return catalog.to_norm(model_hash, param_index, display_value)
 
 
+def _wire_parameters(model_hash, params):
+    wire = []
+    for key, value in (params or {}).items():
+        index = int(key)
+        wire.append((index, _norm(model_hash, index, value)))
+    return wire
+
+
 @mcp.tool()
 def build_preset(spec: dict, clear: bool = True) -> dict:
     """Build a whole preset from a spec (the way to create multiamp-class presets
@@ -1353,13 +1369,19 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
     WRITE. Does not persist until you save; spec `name` is NOT applied to the live
     grid (preset names live on the preset FILE) — pass it to save_preset /
     save_preset_as, which is what actually names the preset."""
+    # Resolve display values before clearing the grid or adding any blocks.
+    chains = []
+    for chain in spec.get("chains", []):
+        blocks = [(block, _wire_parameters(block["hash"], block.get("params")))
+                  for block in chain.get("blocks", [])]
+        chains.append((chain, blocks))
     qc = _conn()
     if clear:
         qc.clear_grid()
         import time
         time.sleep(0.3)
     import time
-    for ch in spec.get("chains", []):
+    for ch, blocks in chains:
         row = ch.get("row", 0)
         if ch.get("in_port") is not None or ch.get("out_port") is not None:
             qc.set_routing(row, ch.get("in_port"), ch.get("out_port")); time.sleep(0.06)
@@ -1367,11 +1389,11 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
         if sp:
             qc.set_split_points(row, sp.get("split_col", -1),
                                 sp.get("mix_col", -1)); time.sleep(0.06)
-        for blk in ch.get("blocks", []):
+        for blk, params in blocks:
             qc.add_block(blk["hash"], row=row, column=blk["col"]); time.sleep(0.06)
-            for pidx, disp in (blk.get("params") or {}).items():
-                qc.set_param(row, blk["col"], int(pidx),
-                             _norm(blk["hash"], int(pidx), disp)); time.sleep(0.03)
+            for index, value in params:
+                qc.set_param(row, blk["col"], index, value)
+                time.sleep(0.03)
     time.sleep(0.5)
     bp = qc.get_current_preset()
     return _preset_summary(bp) if bp else {"note": "built; read-back pending"}
@@ -1381,12 +1403,13 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
 def add_block(row: int, column: int, device_hash: int, params: dict = None) -> str:
     """WRITE: place a device block at grid (row 0-3, column 0-7). params = {param
     index: DISPLAY value}. Use find_devices for hashes."""
+    wire = _wire_parameters(device_hash, params)
     qc = _conn()
     qc.add_block(device_hash, row=row, column=column)
     import time
-    for pidx, disp in (params or {}).items():
+    for index, value in wire:
         time.sleep(0.05)
-        qc.set_param(row, column, int(pidx), _norm(device_hash, int(pidx), disp))
+        qc.set_param(row, column, index, value)
     return f"Added {catalog.name_of(device_hash)} at row{row} col{column}."
 
 
@@ -2033,11 +2056,14 @@ def load_device_preset(row: int, column: int, preset: str,
     before = block["params"]
     qc.load_model_preset(row, column, model_hash, match["id"],
                          is_factory=match["is_factory"])
-    after = (_block_at(qc, row, column) or {}).get("params", {})
-    return {"loaded": match["name"], "id": match["id"],
-            "block": (catalog.lookup(model_hash) or {}).get("name"),
-            "row": row, "column": column,
-            "params_changed": before != after, "params": after}
+    after = _block_at(qc, row, column) or {"params": {}}
+    result = {"loaded": match["name"], "id": match["id"],
+              "block": (catalog.lookup(model_hash) or {}).get("name"),
+              "row": row, "column": column,
+              "params_changed": before != after["params"], "params": after["params"]}
+    if "raw_params" in after:
+        result["raw_params"] = after["raw_params"]
+    return result
 
 
 @mcp.tool()
@@ -2417,13 +2443,11 @@ def _block_at(qc, row, column):
         return None
     m = models[column]
     info = catalog.lookup(m.hash) or {}
-    cparams = info.get("params", [])
-    params = {}
-    for pos, prm in enumerate(m.params):
-        if prm.param_values and pos < len(cparams):
-            params[cparams[pos]["name"]] = round(
-                catalog.to_display(m.hash, pos, prm.param_values[0].float_value), 3)
-    return {"hash": m.hash, "params": params}
+    summary = _summary_params(m, info)
+    block = {"hash": m.hash, "params": summary["params"]}
+    if "raw_params" in summary:
+        block["raw_params"] = summary["raw_params"]
+    return block
 
 
 @mcp.tool()

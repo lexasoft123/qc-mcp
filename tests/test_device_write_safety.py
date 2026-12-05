@@ -270,6 +270,40 @@ class OtherSafetyTests(unittest.TestCase):
                             for c, m in qc.sent if c == "Grid" and m.preset.chains
                             and m.preset.chains[0].models))
 
+    def test_unresolved_taper_fails_before_add_or_clear(self):
+        block = {"hash": 18007, "col": 0, "params": {"13": 250}}
+        with patch.object(server, "_conn") as conn:
+            with self.assertRaisesRegex(catalog.ParameterConversionError, "LOG_SKEW"):
+                server.add_block(0, 0, block["hash"], block["params"])
+            with self.assertRaisesRegex(catalog.ParameterConversionError, "LOG_SKEW"):
+                server.build_preset({"chains": [{"blocks": [block]}]})
+        conn.assert_not_called()
+
+    def test_cabinet_display_write_and_readback_use_the_inherited_filter(self):
+        qc = OfflineDevice()
+        with patch.object(server, "_conn", return_value=qc), patch.object(qc, "set_param") as write:
+            server.set_parameter(0, 0, 16, 75.0, device_hash=12001)
+        row, column, index, normalized = write.call_args.args
+        self.assertEqual((row, column, index), (0, 0, 16))
+        self.assertAlmostEqual(normalized, 0.5220792537061181)
+
+        model = qc.bp.chains[0].models.add(hash=12001)
+        for _ in range(16):
+            model.params.add()
+        model.params.add().param_values.add(float_value=normalized)
+        block = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
+        self.assertEqual(block["params"]["HPF"], 75.0)
+
+    def test_summary_labels_an_unresolved_taper_as_raw(self):
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=18007)
+        for _ in range(13):
+            model.params.add()
+        model.params.add().param_values.add(float_value=0.25)
+        summary = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
+        self.assertEqual(summary["params"]["HIGH PASS"], 0.25)
+        self.assertIn("LOG_SKEW", summary["raw_params"]["HIGH PASS"])
+
     def test_scene_param_and_bypass_stop_before_failed_scene(self):
         qc = OfflineDevice()
         qc._await_scene = lambda scene: scene != 1

@@ -169,15 +169,24 @@ Path A, rows 2&4 = Path B (parallel), joined via Splitter/Mixer.
 Whole‑preset building: `preset.PresetBuilder` / `apply_spec` (a `Grid` UPDATE with a
 full preset only *merges* blocks, so build incrementally then `save_preset`).
 
-### Parameter values — normalized, with a taper
-Stored parameter values are normalized 0..1. Display↔normalized conversion
-(calibrated by capturing Cortex Control):
-- **linear** for dB / % / level params (`min ≤ 0` or a small range),
-- **power taper** for frequency / time / ratio params (`min > 0` and `max/min ≥ 5`):
-  `display = min + (max-min)·nv^1.667`, i.e. `nv = ((display-min)/(max-min))^0.6`.
+### Parameter values and display conversion
 
-Implemented in `catalog.to_norm` / `to_display`. (A naive linear conversion put a
-"220 ms" delay at ~25 ms — always use the taper.)
+For continuous parameters, `catalog.to_norm` and `to_display` use the model's XML
+bounds and JUCE skew. With `r = (display - min) / (max - min)`, the wire value is
+`r ** skew`. The inverse is `min + (max - min) * nv ** (1 / skew)`. Missing or
+empty skew and `LIN_SKEW` use a linear scale. The catalog resolves the parameter
+schema from `clones` and merges partial `replaces` overrides before conversion.
+
+Unresolved symbolic skew such as `LOG_SKEW` rejects display-unit writes. Supply a
+verified wire value through `set_parameter` without `device_hash`. Preset
+readback includes the wire value and names the affected parameter in
+`raw_params`.
+
+Cabinet HPF and LPF inherit `skew=0.3`. The fixed test vectors are 75 Hz →
+`0.5220792537061181` for HPF and 9 kHz → `0.779498518844052` for LPF. The old
+range-based taper wrote values that Cortex Control displayed as 26 Hz and
+4206 Hz for those targets. Compare against Cortex Control when validating new
+mappings.
 
 **Symbolic bounds.** Some `ModelRepo.xml` ranges are names, not numbers —
 `MIN_MIXER_DB`, `MIN_EQ_DB`, `MIN_FXLOOP_OUT_GAIN_DB`, `MIN_TEMPO`… (~90

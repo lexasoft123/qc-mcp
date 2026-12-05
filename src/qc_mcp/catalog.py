@@ -9,6 +9,7 @@ The device names and emulated-gear references are Neural DSP's public device lis
 https://neuraldsp.com/device-list
 """
 from __future__ import annotations
+import math
 import os
 import xml.etree.ElementTree as ET
 
@@ -18,22 +19,47 @@ _by_id = None
 
 def _parse(xml_bytes):
     root = ET.fromstring(xml_bytes)
+    models = {int(m.get("id")): (cat, m)
+              for cat in root.findall("Category") for m in cat.findall("Model")}
     out = {}
-    for cat in root.findall("Category"):
-        cname = cat.get("name")
-        cid = cat.get("id")
-        for mdl in cat.findall("Model"):
-            mid = mdl.get("id")
-            params = [{"name": p.get("name"), "type": p.get("type"),
-                       "default": p.get("defaultValue"), "min": p.get("min"),
-                       "max": p.get("max"), "units": p.get("units"),
-                       "skew": p.get("skew")}
-                      for p in mdl.findall("Parameter")]
-            out[int(mid)] = {
-                "id": int(mid), "name": mdl.get("name"),
-                "tm": mdl.get("tm", ""), "category": cname,
-                "category_id": int(cid), "params": params,
-            }
+    resolving = set()
+    fields = {"name": "name", "type": "type", "defaultValue": "default",
+              "min": "min", "max": "max", "units": "units", "skew": "skew"}
+
+    def resolve(mid):
+        if mid in out:
+            return out[mid]
+        if mid in resolving:
+            raise ValueError(f"cyclic model inheritance at model {mid}")
+        if mid not in models:
+            raise ValueError(f"missing clone parent model {mid}")
+        resolving.add(mid)
+        cat, mdl = models[mid]
+        parent_id = mdl.get("clones")
+        parent = resolve(int(parent_id)) if parent_id is not None else None
+        params = [dict(p) for p in parent["params"]] if parent else []
+        for p in mdl.findall("Parameter"):
+            # An absent attribute inherits; an explicit empty attribute clears it.
+            attrs = {key: p.get(xml) for xml, key in fields.items() if xml in p.attrib}
+            replacement = p.get("replaces") if parent else None
+            if replacement is not None:
+                index = int(replacement)
+                if not 0 <= index < len(params):
+                    raise ValueError(f"model {mid}: replaces index {index} is out of range")
+                params[index].update(attrs)
+            else:
+                params.append({key: attrs.get(key) for key in fields.values()})
+        out[mid] = {
+            "id": mid, "name": mdl.get("name", parent["name"] if parent else None),
+            "tm": mdl.get("tm", parent["tm"] if parent else ""),
+            "category": cat.get("name"), "category_id": int(cat.get("id")),
+            "params": params,
+        }
+        resolving.remove(mid)
+        return out[mid]
+
+    for mid in models:
+        resolve(mid)
     return out
 
 
@@ -57,20 +83,6 @@ def load_from_bytes(model_repo_payload):
     _by_id = _parse(xml)
     return len(_by_id)
 
-
-# Parameter taper. ModelRepo declares an explicit `skew` on 773 params, which follows
-# the JUCE NormalisableRange convention:
-#     norm    = ((display - lo) / (hi - lo)) ** skew
-#     display = lo + (hi - lo) * norm ** (1 / skew)
-# Sanity check that pins the convention: Gain (16005) LEVEL is lo=-60, hi=+12,
-# skew=3.8018, and 0 dB maps to norm 0.5000 exactly - a deliberate unity centre detent.
-# Symbolic values appear too: LIN_SKEW (409 params) is linear, LOG_SKEW (16) falls
-# through to the heuristic below.
-#
-# Where no usable skew is declared, keep the older reverse-engineered heuristic:
-# frequency/time/ratio params use display = lo + (hi-lo) * nv**LOG_TAPER; level/dB/
-# percent params are linear. Heuristic split: min>0 and max/min>=5 => log.
-LOG_TAPER = 1.667
 
 # Some ranges in ModelRepo.xml are symbolic names the app resolves from a table
 # compiled into its binary, so the XML alone cannot convert those parameters to
@@ -100,7 +112,7 @@ SYMBOLIC = {
 }
 
 # I/O port levels, which SYMBOLIC cannot reach: ModelRepo declares IOSettings
-# (31000) levels as a literal min=0 max=1, so `_prange` believes the display
+# (31000) levels as a literal min=0 max=1, so `display_range` treats the display
 # range IS 0..1 and every conversion is a no-op. The real range has to be
 # measured against the app and kept here, keyed by (block, param index).
 #
@@ -197,67 +209,81 @@ def _bound(v):
         return SYMBOLIC.get(v)
 
 
-def _prange(block_hash, param_index):
-    m = lookup(block_hash)
-    if not m or param_index >= len(m["params"]):
-        return None
-    p = m["params"][param_index]
-    lo, hi = _bound(p["min"]), _bound(p["max"])
-    if lo is None or hi is None:
-        return None
-    return lo, hi
+def _parameter(block_hash, param_index):
+    model = lookup(block_hash)
+    if model and 0 <= param_index < len(model["params"]):
+        return model["params"][param_index]
+    return None
 
 
-def _is_log(lo, hi):
-    return lo > 0 and hi / lo >= 5
-
-
-def _skew(block_hash, param_index):
-    """Declared JUCE skew for a param, or None when it is absent/symbolic/degenerate."""
-    m = lookup(block_hash)
-    if not m or param_index >= len(m["params"]):
-        return None
-    try:
-        sk = float(m["params"][param_index].get("skew"))
-    except (TypeError, ValueError):
-        return None                      # absent, LIN_SKEW (= linear) or LOG_SKEW
-    if sk <= 0 or abs(sk - 1.0) < 1e-9:
-        return None                      # 1.0 is linear; the plain path handles it
-    return sk
+def _bounds(param):
+    if param is not None:
+        lo, hi = _bound(param["min"]), _bound(param["max"])
+        if lo is not None and hi is not None:
+            return lo, hi
+    return None
 
 
 def display_range(block_hash, param_index):
     """The display-unit (lo, hi) of a param, calibrated symbolic bounds included, or None."""
-    return _prange(block_hash, param_index)
+    return _bounds(_parameter(block_hash, param_index))
+
+
+class ParameterConversionError(ValueError):
+    """A value cannot be converted using the catalog's available metadata."""
+
+
+def _conversion(block_hash, param_index):
+    param = _parameter(block_hash, param_index)
+    bounds = _bounds(param)
+    if bounds is None:
+        return None
+    lo, hi = bounds
+    label = f"model {block_hash} parameter {param_index}"
+    if not math.isfinite(lo) or not math.isfinite(hi) or hi < lo:
+        raise ParameterConversionError(f"invalid bounds for {label}")
+    raw_skew = (param.get("skew") or "").strip()
+    try:
+        # ModelRepo follows JUCE: normalized = fraction ** skew.
+        skew = 1.0 if raw_skew in ("", "LIN_SKEW") else float(raw_skew)
+    except ValueError as exc:
+        raise ParameterConversionError(
+            f"unresolved skew {raw_skew!r} for {label}; use wire values directly"
+        ) from exc
+    if not math.isfinite(skew) or skew <= 0:
+        raise ParameterConversionError(f"invalid skew {raw_skew!r} for {label}")
+    return lo, hi, skew
+
+
+def _finite(value):
+    value = float(value)
+    if not math.isfinite(value):
+        raise ParameterConversionError("parameter value must be finite")
+    return value
 
 
 def to_norm(block_hash, param_index, display_value):
     """Convert a display value to the normalized 0-1 the device stores."""
-    rng = _prange(block_hash, param_index)
-    if not rng:
-        return float(display_value)
-    lo, hi = rng
-    if hi <= lo:
-        return float(display_value)
-    r = max(0.0, min(1.0, (float(display_value) - lo) / (hi - lo)))
-    sk = _skew(block_hash, param_index)
-    if sk is not None:
-        return r ** sk
-    return r ** (1.0 / LOG_TAPER) if _is_log(lo, hi) else r
+    value = _finite(display_value)
+    conversion = _conversion(block_hash, param_index)
+    if conversion is None:
+        return value
+    lo, hi, skew = conversion
+    if hi == lo:
+        return 0.0
+    fraction = max(0.0, min(1.0, (value - lo) / (hi - lo)))
+    return fraction ** skew
 
 
 def to_display(block_hash, param_index, nv):
     """Convert a stored normalized 0-1 value back to its display value."""
-    rng = _prange(block_hash, param_index)
-    if not rng:
-        return nv
-    lo, hi = rng
-    sk = _skew(block_hash, param_index)
-    if sk is not None:
-        r = max(0.0, min(1.0, float(nv))) ** (1.0 / sk)
-    else:
-        r = nv ** LOG_TAPER if _is_log(lo, hi) else nv
-    return lo + r * (hi - lo)
+    value = _finite(nv)
+    conversion = _conversion(block_hash, param_index)
+    if conversion is None:
+        return value
+    lo, hi, skew = conversion
+    fraction = max(0.0, min(1.0, value)) ** (1.0 / skew)
+    return lo + fraction * (hi - lo)
 
 
 def lookup(block_hash):

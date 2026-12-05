@@ -183,12 +183,12 @@ CGEventPostToPid): `press "<name>"` borrows focus for ~1s and hands it back.
   folder+position. And **recalls REQUIRE `folder_key`** — a folderless SetlistPosition
   UPDATE is silently refused (device echoes the unchanged position back). `recall_preset`
   now defaults to the current folder and verifies the position actually moved.
-- **Value taper**: ModelRepo declares a JUCE `skew` on 773 params and `catalog.py`
-  honours it — `norm = ((display-lo)/(hi-lo))**skew`. Sanity anchor: Gain (16005) LEVEL
-  is −60..+12 dB, skew 3.8018, and 0 dB lands on norm **0.5** exactly. `LIN_SKEW`/
-  `LOG_SKEW` and skew-less params fall back to the heuristic: `min>0 and max/min>=5`
-  ⇒ power taper (k≈1.667), else linear. Ranges that are symbolic names in the XML
-  need a calibrated entry in `catalog.SYMBOLIC` or they fall through unconverted.
+- **Value taper**. The catalog resolves ModelRepo clone overrides and uses
+  `norm = ((display-lo)/(hi-lo))**skew`. Missing or empty skew and `LIN_SKEW` are
+  linear. For unresolved symbolic skew, readback reports the wire value in
+  `params` with an entry in `raw_params`. Use a verified wire value for writes.
+  Symbolic bounds need a calibrated entry in `catalog.SYMBOLIC`. See the cabinet
+  filter calibration in [PROTOCOL.md](PROTOCOL.md#parameter-values-and-display-conversion).
 - **Pitch pedals in semitones**: `catalog.PEDAL_SEMITONES` (measured, 2026-11-27) holds
   how far the Gojira WOW's PEDAL (0..100 %) shifts per MODE: FATSO −12..+12 (the note at
   50 %), Blade 1 0..+12, Blade 2 0..+24, linear within 1 cent. `set_semitones` writes it,

@@ -144,11 +144,12 @@ def _png_size(path):
 def activate(app=APP, settle=0.4):
     """Bring the app to the front. Only `click`/`press` need this — capture and
     AX reads work on a buried or parked window."""
-    subprocess.run(["osascript", "-e",
-                    f'tell application "System Events" to set frontmost of '
-                    f'(first process whose name contains "{app}") to true'],
-                   capture_output=True)
-    time.sleep(settle)
+    from Foundation import NSRunLoop, NSDate
+    _, running = _ax_app(app)
+    if not running.activateWithOptions_((1 << 0) | (1 << 1)):
+        raise RuntimeError(f"could not activate {app!r}")
+    NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(settle))
+
 
 
 # --------------------------------------------------------------------------- capture
@@ -178,13 +179,19 @@ def _px_to_point(px, py, info):
     return b["x"] + px / s, b["y"] + py / s
 
 
+def _cliclick_coords(x, y):
+    """cliclick treats bare negative numbers as RELATIVE; '=' makes them absolute."""
+    values = [int(round(x)), int(round(y))]
+    return ",".join(("=" if value < 0 else "") + str(value) for value in values)
+
+
 def click(px, py, info=None, double=False, app=APP):
     """Click at screenshot-pixel coords (auto-converts to screen points)."""
     info = info or screenshot(app=app)
     activate(app, settle=0.25)      # focus can drift between commands
     x, y = _px_to_point(px, py, info)
     verb = "dc" if double else "c"
-    subprocess.run(["cliclick", f"{verb}:{int(round(x))},{int(round(y))}"], check=True)
+    subprocess.run(["cliclick", f"{verb}:{_cliclick_coords(x, y)}"], check=True)
     return {"clicked_point": [round(x, 1), round(y, 1)], "from_px": [px, py]}
 
 
@@ -258,9 +265,15 @@ def decode_delta(text):
 def _ax_app(app=APP):
     from AppKit import NSWorkspace
     from ApplicationServices import AXUIElementCreateApplication
-    for a in NSWorkspace.sharedWorkspace().runningApplications():
-        if app.lower() in (a.localizedName() or "").lower():
-            return AXUIElementCreateApplication(a.processIdentifier()), a
+    # macOS can list AutoFill/ThemeWidget services named "...(Cortex Control)".
+    # Prefer the actual app over those helpers, regardless of enumeration order.
+    candidates = [a for a in NSWorkspace.sharedWorkspace().runningApplications()
+                  if app.lower() in (a.localizedName() or "").lower()]
+    candidates.sort(key=lambda a: ((a.localizedName() or "").lower() != app.lower(),
+                                   len(a.localizedName() or "")))
+    if candidates:
+        a = candidates[0]
+        return AXUIElementCreateApplication(a.processIdentifier()), a
     raise RuntimeError(f"{app!r} is not running")
 
 
@@ -356,9 +369,9 @@ def press(query, app=APP, index=0, settle=0.8):
     previous = workspace.frontmostApplication()
     cursor = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
     activate(app, settle=0.3)
-    subprocess.run(["cliclick", f"c:{int(round(cx))},{int(round(cy))}"], check=True)
+    subprocess.run(["cliclick", f"c:{_cliclick_coords(cx, cy)}"], check=True)
     time.sleep(settle)
-    subprocess.run(["cliclick", f"m:{int(round(cursor.x))},{int(round(cursor.y))}"],
+    subprocess.run(["cliclick", f"m:{_cliclick_coords(cursor.x, cursor.y)}"],
                    check=False)
     if previous:
         previous.activateWithOptions_(1 << 1)

@@ -29,6 +29,7 @@ import threading
 import time
 
 from .backend import QC_VID, device_ids, not_found_error
+from .hidbuffer import HIDReportBuffer
 
 SYSFS_HIDRAW = "/sys/class/hidraw"
 
@@ -154,8 +155,7 @@ class LinuxHIDTransport:
         self._fd = None
         self._in_len = report_size + 1
         self._out_len = report_size + 1
-        self._rx_lock = threading.Lock()
-        self._rx = []          # (report_id, data) captured by the reader thread
+        self._rx = HIDReportBuffer()
         self._thread = None
         self._stop = threading.Event()
 
@@ -219,8 +219,7 @@ class LinuxHIDTransport:
                     return                  # unplugged / fd closed
                 if not data:
                     return
-                with self._rx_lock:
-                    self._rx.append((data[0], data))
+                self._rx.append(data[0], data)
 
     # -- io --
     def set_report(self, report_id, data, include_id=False):
@@ -251,12 +250,7 @@ class LinuxHIDTransport:
     def read_reports(self, timeout=0.1):
         """Return (and clear) reports captured by the reader thread. `timeout`
         lets callers wait a little for more data to arrive."""
-        if timeout:
-            time.sleep(timeout)
-        with self._rx_lock:
-            out = self._rx[:]
-            self._rx.clear()
-        return out
+        return self._rx.read_reports(timeout)
 
     def close(self):
         self._stop.set()

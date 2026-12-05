@@ -6,9 +6,9 @@ import ctypes
 import ctypes.util
 import struct
 import threading
-import time
 
 from .backend import QC_VID, device_ids, not_found_error
+from .hidbuffer import HIDReportBuffer
 
 CF = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
 IOKit = ctypes.CDLL(ctypes.util.find_library("IOKit"))
@@ -113,8 +113,7 @@ class IOHIDTransport:
         self.dev = None
         self._in_buf = (ctypes.c_uint8 * (report_size + 1))()
         self._cb_ref = None
-        self._rx_lock = threading.Lock()
-        self._rx = []   # list of (report_id, data) captured by the reader thread
+        self._rx = HIDReportBuffer()
         self._thread = None
         self._runloop = None
         self._ready = threading.Event()
@@ -159,12 +158,10 @@ class IOHIDTransport:
 
         def _cb(context, result, sender, rtype, report_id, report_ptr, length):
             data = bytes(bytearray(report_ptr[i] for i in range(length)))
-            with self._rx_lock:
-                self._rx.append((report_id, data))
+            self._rx.append(report_id, data)
         self._cb_ref = INPUT_CB(_cb)
 
-        # Dedicated reader thread runs a CFRunLoop so input reports are never
-        # dropped during large device streams.
+        # A dedicated CFRunLoop drains USB input during large device streams.
         def _reader():
             self._runloop = CF.CFRunLoopGetCurrent()
             # buffer must hold the full input report INCLUDING the report-id
@@ -203,12 +200,7 @@ class IOHIDTransport:
     def read_reports(self, timeout=0.1):
         """Return (and clear) reports captured by the reader thread. `timeout`
         lets callers wait a little for more data to arrive."""
-        if timeout:
-            time.sleep(timeout)
-        with self._rx_lock:
-            out = self._rx[:]
-            self._rx.clear()
-        return out
+        return self._rx.read_reports(timeout)
 
     def close(self):
         # Stop the reader and WAIT for it, like the Windows backend does: it

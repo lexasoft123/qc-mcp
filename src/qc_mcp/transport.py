@@ -567,11 +567,20 @@ class QuadCortex:
                         self._pending = keep + self._pending[n + 1:]
                         return cmd, obj, raw
                     best = best or (cmd, obj, raw)   # fallback: right command, id absent/mismatched
+                    if exp_rid and rid == 0:
+                        # The device's own message of the same kind (request_id 0), sent while
+                        # we wait: not our reply, so leave it for whoever follows the device.
+                        # Dropping it lost e.g. a RecentsFavorites push (a capture chosen on the
+                        # unit's screen) during a favorites read, or a Grid push during a preset
+                        # read.
+                        keep.append((cmd, obj, raw, pb))
                 else:
                     keep.append((cmd, obj, raw, pb))
             self._pending = keep
         self._note_timeout()
         if best and not strict:
+            # used as the reply after all: not left behind as news too
+            self._pending = [t for t in self._pending if t[1] is not best[1]]
             return best
         raise QCError(f"no response to {command} within {timeout_ms}ms")
 

@@ -17,8 +17,7 @@ https://github.com/lexasoft123/qc-mcp
 
 There is a launcher, so none of the setup below has to be done by hand. It
 installs qc-mcp (bringing its own Python), registers the server with your MCP
-clients, runs the daemon that owns the device, and opens Cortex Control
-alongside it. One button.
+clients, runs the daemon that owns the device, and can share a single unit with Cortex Control in bridge mode.
 
 [![Patchbay connected — the signal path from Claude through Patchbay to a Quad Cortex, all three hops lit, sharing Cortex Control's live session](docs/patchbay/home.png)](app/README.md)
 
@@ -32,6 +31,11 @@ server itself, and still works standalone.
 
 ## What it can do
 
+- **Choose a Quad Cortex or Mini** in the Patchbay header. With several units
+  connected, quit Cortex Control first. [Set up separate sessions](#multiple-quad-cortex-units)
+  to control both at once.
+- **[Copy the loaded preset over USB](#transfer-a-preset-directly-over-usb)** to an empty
+  slot on a second unit from the terminal. No Cortex Cloud account is needed.
 - **Read** the full live preset the way Cortex Control does on boot — every block,
   grid position, routing, splitters/mixers, and parameter (in real display units).
 - **Build presets from natural language** — pick devices from the 633‑device
@@ -44,7 +48,7 @@ server itself, and still works standalone.
   dialled-in amp or drive can be reused in any rig instead of rebuilt.
 - **Footswitch assignments** — bind blocks to stomp switches A–H (latching or
   momentary), including 4.1's secondary/dual assignments.
-- **Two connection modes** — seize the device directly, or (on macOS) run
+- **Two connection modes** — seize the device directly, or on macOS and Windows run
   **alongside a live Cortex Control** via a shared session (bridge mode).
 - **Works across firmware** — CorOS 4.0 and 4.1 both supported; the wire schema is
   chosen per connection from the device's version, and newer‑only tools say so
@@ -62,8 +66,8 @@ Settings presets, and 100 new devices: see **[docs/COROS-4.1.md](docs/COROS-4.1.
 - Python 3.10+ — *unless* you use the Patchbay launcher, which brings its own
   (see [docs/PACKAGING.md](docs/PACKAGING.md))
 
-Both platforms run direct mode and can run *alongside* Cortex Control — macOS
-through the DYLD interposer, Windows by simply opening a second, non‑exclusive
+All three platforms support direct mode. For bridge mode, macOS connects
+through the DYLD interposer and Windows opens a second, non‑exclusive
 HID handle (Windows copies input reports to every handle, so no injection is
 needed). Only the GUI verification harness is macOS‑specific. Verified on
 Windows 10 22H2 x64 against a QC on CorOS 4.1.0: preset building and saving, the
@@ -127,6 +131,9 @@ in [app/README.md](app/README.md#connecting-an-ai-client).
 
 ## Cortex Cloud
 
+[Search from the terminal](docs/CORTEX-CLOUD.md#terminal-search) or use
+**Cloud** in Patchbay to browse captures and inspect preset details.
+
 Cloud tools work over HTTPS without connecting the Quad Cortex. On macOS and
 Windows, click **Cloud** in Patchbay or run `qc-mcp cloud login` for a hidden
 password prompt. The password is discarded, and the encrypted session is
@@ -146,6 +153,10 @@ device synchronizes, refresh `search_directory` and use `switch_preset` or
 profile following, and verification limits.
 
 ## Two ways to connect
+
+For several units or a saved device selection, use **Direct**. To share one
+unit with Cortex Control again, unplug the others and choose **Preferences →
+Connection → Forget saved device** in Patchbay. Then reconnect in bridge mode.
 
 **Direct (default).** The MCP seizes the QC's HID interface. Each unit can have
 one direct owner at a time. **Quit Cortex Control first**, and disconnect the
@@ -205,11 +216,19 @@ starting and stopping the daemon.
 
 ## Multiple Quad Cortex units
 
+Use the executable in your installation if `qc-mcp` is outside your PATH
+(`.venv/bin/qc-mcp` on macOS/Linux or `.venv\Scripts\qc-mcp.exe` on Windows).
+
 Run `qc-mcp --list-devices` or call `list_connected_devices()` in MCP to see the
 connected units and their device IDs. With multiple units connected, quit Cortex
 Control and call `connect(device_id="<id>")`. Subsequent tools target that unit.
 To switch, call `disconnect()` and then `connect(device_id="<other-id>")`. Use
 `device_info()` to verify the selected unit.
+
+Try asking your MCP client, “List the connected Quad Cortex units. Connect
+to the Mini, confirm its identity and show its current preset without changing
+anything.” If two units have the same model, specify the ID. `find_devices`
+searches the gear catalog. Use `list_connected_devices` for physical hardware.
 
 For simultaneous control, register two MCP servers with distinct names and
 `--device <id>` in each server's arguments. To share either unit with multiple
@@ -235,22 +254,46 @@ USB audio capture and leveling require a single connected unit.
 
 ### Transfer a preset directly over USB
 
-Select the preset to copy on the source unit and release any existing USB
-connections from Cortex Control, MCP servers, or daemons. Both units must use the
+Select the preset to copy on the source unit. Both units must use the
 same CorOS protocol generation. Referenced Neural Captures and IRs must already
 be present on the destination.
 
+1. Run `qc-mcp --list-devices`. Set `FIRST_ID` to the source ID and `SECOND_ID`
+   to the receiving ID. Check both again if you reconnect a cable.
+2. On the receiver, save pending edits and select a different preset from the
+   target slot. Check the user setlist for an empty position and a unique name.
+   You can use `list_empty_slots` on the receiver before disconnecting MCP.
+3. Quit Cortex Control and release both units from Patchbay, standalone MCP
+   sessions and daemons. Replace the IDs, path, position and name in the shell
+   example below. Leave both units alone until verification finishes.
+
 ~~~bash
-qc-mcp transfer-preset --source "$FIRST_ID" --destination "$SECOND_ID" --destination-setlist '/media/p4/Presets/My Presets' --destination-position 20 --name 'My preset copy'
+FIRST_ID='source ID from --list-devices'
+SECOND_ID='receiver ID from --list-devices'
+qc-mcp transfer-preset --source "$FIRST_ID" --destination "$SECOND_ID" \
+  --destination-setlist '/media/p4/Presets/My Presets' \
+  --destination-position 20 --name 'My preset copy'
 ~~~
 
-Positions are zero-based. The destination slot must be empty and its current
-preset must have no unsaved edits. Omit `--name` to use the source name. The
+Positions run from 0 to 255. Position 20 is the 21st slot. The receiver must
+have no unsaved edits. Omit `--name` to use the source name. The
 command stages the full preset, saves it, and reloads the destination from its
 setlist to verify the copy. It restores the destination's previous selection
 after verification.
 
-## Tools (a selection)
+**Check the result.** `"verified": true` means the saved copy was reloaded and
+compared with the source. If `restore_warning` appears, reselect the previous
+preset manually. The copy has already been verified.
+
+**If interrupted**, reconnect to the receiver and inspect the target slot
+before retrying. A save may have completed even if verification stopped. If
+occupied, recall the copy and compare it with the source. If empty, check for
+unsaved edits and confirm both IDs before running the command again.
+
+## MCP tools
+
+Use `qc-mcp transfer-preset --help` for the separate USB copy command.
+See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 
 | tool | type | description |
 |------|------|-------------|
@@ -261,7 +304,7 @@ after verification.
 | `get_io_settings` | read | hardware inputs/outputs, headphones, USB |
 | `output_meter` | read | live output meters + limiter flags (IOMeter telemetry) |
 | `audio_devices` | read | CoreAudio devices, flagging the Quad Cortex |
-| `sample_arm` / `_status` / `_stop` / `_discard` | **audio** | looper‑style reference‑riff recorder |
+| `sample_arm` / `sample_status` / `sample_stop` / `sample_discard` | **audio** | looper‑style reference‑riff recorder |
 | `measure_loudness` | **audio** | LUFS / true peak / RMS (+ optional Zwicker) of the live output |
 | `measure_preset` | **audio** | play the riff into the current preset and measure |
 | `suggest_levels` | **audio** | report‑only table of per‑preset corrections in dB |
@@ -279,7 +322,25 @@ after verification.
 | `set_global_eq` | **write** | write Global EQ parameters back — the exact undo for a preset load |
 | `set_io_port` | **write** | hardware input/output level, impedance, type, ground lift, mute |
 | `get_tempo` | read | preset tempo + external MIDI-clock BPM and out-of-range flag |
-| `set_master_volume`, `save_preset`, `connect`/`disconnect`, `device_info`, `cpu_load` | | |
+| `connect` / `disconnect` | session | open or release a connection to a unit |
+| `device_info` / `cpu_load` | read | confirm the unit and check processor load |
+| `directory_summary` / `search_directory` | read | count or find presets, captures and IRs on the selected unit |
+| `list_favorites` / `current_preset_position` | read | inspect favorites or recents and the active setlist position |
+| `list_empty_slots` / `recall_preset` | read / **write** | find free slots or load a setlist position |
+| `save_preset` / `save_preset_as` | **write** | persist the working preset or save under a new name |
+| `compare_presets` | **audio** | compare level and tone against a reference |
+| `get_mode` / `set_mode_cycle` | read / **write** | inspect performance mode or choose the modes to cycle through |
+| `set_master_volume` | **write** | change the hardware master volume |
+| `add_capture` / `add_ir` | **write** | place a capture or IR from the unit’s directory |
+| `add_split` / `set_mixer` | **write** | set split and merge points or adjust the merge mixer |
+| `set_lane_routing` / `set_lane_output` | **write** | route a lane or adjust its output level and pan |
+| `set_preset_meta` / `set_parameter_scenes` | **write** | edit preset metadata or assign parameter values across scenes A–H |
+| `set_semitones` / `assign_expression` / `set_block_bypass` | **write** | change pitch, map a pedal or bypass a block |
+| `cloud_login` / `cloud_status` / `cloud_logout` | account | manage the session. Use Patchbay or the terminal to enter credentials privately |
+| `cloud_search_presets` / `cloud_search_captures` / `cloud_get_product` | read | search content and inspect an item by ID |
+| `cloud_search_users` / `cloud_get_profile` / `cloud_my_captures` | read | find creators, inspect a profile or list your captures |
+| `cloud_queue_download` / `cloud_follow_user` | **write** | queue content for the account or follow/unfollow a creator |
+| `cloud_update_capture` / `cloud_publish_capture` / `cloud_delete_capture` | **write** | edit, publish, unpublish or permanently delete your own capture |
 
 For Parametric-8 band gain, `display_value=9` with `device_hash=4000` sends
 the same wire value (`0.875`) as `display_value=0.875` with `device_hash=0`.

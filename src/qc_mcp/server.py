@@ -2714,6 +2714,9 @@ def main(argv=None):
                                                daemon's session
         qc-mcp --leveling --socket PATH        preset-leveling bench on stdio,
                                                riding the daemon's session
+        qc-mcp --list-devices                  list USB units and IDs
+        qc-mcp --device ID                     target one unit directly
+        qc-mcp cloud --help                    sign in and search Cortex Cloud
         qc-mcp transfer-preset --help          copy a preset between two USB devices
 
     The default is unchanged and takes no arguments, so every existing client
@@ -2729,7 +2732,8 @@ def main(argv=None):
         return _transfer_preset_main(argv[1:])
 
     ap = argparse.ArgumentParser(prog="qc-mcp", description=__doc__,
-                                 epilog="Use 'qc-mcp transfer-preset --help' to copy between USB devices.")
+                                 epilog="Use 'qc-mcp transfer-preset --help' to copy between USB devices "
+                                        "or 'qc-mcp cloud --help' for Cortex Cloud sign-in and search.")
     ap.add_argument("--daemon", action="store_true",
                     help="run as the long-lived daemon that owns the device")
     ap.add_argument("--attach", action="store_true",

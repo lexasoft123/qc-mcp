@@ -16,6 +16,15 @@ because **mosqito imports it without declaring it**; drop it and Zwicker loudnes
 at runtime. Without the extra the server still starts and every audio tool returns a
 clear "install the audio extra" error.
 
+## Choose the unit before recording
+
+Leave only the intended Quad Cortex or Mini connected for USB recording,
+reamping and automatic leveling. Selecting a HID device in [Patchbay](../app/README.md#which-unit-will-receive-my-edits)
+or using `--device` controls preset edits. Audio discovery is separate.
+After reconnecting, confirm `device_info()` and `audio_devices()` before
+arming the recorder. Patchbay keeps a separate Bench list for each saved
+device. Save pending edits before switching.
+
 ## The workflow
 
 1. **Record a reference riff, once.** `sample_arm()` → play → it stops on its own.

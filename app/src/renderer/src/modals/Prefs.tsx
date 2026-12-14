@@ -91,7 +91,7 @@ export function Prefs({ snap, onClose }: { snap: Snapshot; onClose: () => void }
         <div className="pref-row">
           <div className="meta">
             <div className="n">{t('prefs.mode')}</div>
-            <div className="d">{mac ? t('prefs.modeMac') : t('prefs.modeWin')}</div>
+            <div className="d">{p.deviceId ? t('device.direct') : mac ? t('prefs.modeMac') : t('prefs.modeWin')}</div>
           </div>
           <SegmentedControl options={modes()} value={p.mode} onChange={(mode) => set({ mode })} aria-label={t('aria.mode')} />
         </div>

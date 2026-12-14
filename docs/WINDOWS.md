@@ -32,6 +32,22 @@ the escaped backslashes JSON requires):
 
 ## Connecting
 
+For **several units**, quit Cortex Control. In Patchbay, use the device menu in
+the header. For standalone MCP, get the IDs in PowerShell from the repo root.
+
+```powershell
+.\.venv\Scripts\qc-mcp.exe --list-devices
+.\.venv\Scripts\qc-mcp.exe transfer-preset --help
+```
+
+Call `connect(device_id="<id>")`, then `device_info()`. Use separate socket
+paths for [concurrent sessions](../README.md#multiple-quad-cortex-units).
+For a [USB copy](../README.md#transfer-a-preset-directly-over-usb), release
+both units first. In PowerShell, pass the two IDs as quoted strings directly
+after `--source` and `--destination`.
+
+### One unit without a saved selection
+
 `connect()` joins a running Cortex Control by opening a shared HID handle.
 When the app is down, select `mode='bridge'` to launch and join it, or
 `mode='direct'` for exclusive access. Cold shared startup waits for live device

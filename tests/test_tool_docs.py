@@ -7,6 +7,8 @@ tool behind it, which is how `midi_clock_readout` once shipped as a promise.
 """
 import asyncio
 import os
+from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -16,6 +18,14 @@ from qc_mcp import server as S      # noqa: E402
 
 TOOLS = {t.name: t for t in asyncio.run(S.mcp.list_tools())}
 DOCS = " ".join((t.description or "") for t in TOOLS.values())
+
+
+def test_readme_lists_registered_tools():
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## MCP tools", 1)[1].split("\n#", 1)[0]
+    names = {name for row in section.splitlines() if row.startswith("|")
+             for name in re.findall(r"`(\w+)`", row.split("|")[1])}
+    assert names == TOOLS.keys(), f"missing: {TOOLS.keys() - names}, obsolete: {names - TOOLS.keys()}"
 
 
 def test_every_tool_is_documented():

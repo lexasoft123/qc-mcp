@@ -45,7 +45,7 @@ and on **Linux** in direct mode only (`docs/LINUX.md`).
     (`qc-mcp --leveling --socket …`, newline-JSON on stdio, attaches to the
     daemon like any other client). Reads/writes LaneOutputControl VOLUME in dB
     and streams `IOMeter`.
-  - `server.py` — FastMCP server (~30 tools). `connect(mode=auto|bridge|direct)`:
+  - `server.py` — FastMCP server ([tool index](README.md#mcp-tools)). `connect(mode=auto|bridge|direct)`:
     when nothing is running it RETURNS the mode options (relay the question to the
     user); `mode='bridge'` self-launches `interceptor/run-bridge.sh` (~20s cold) and
     joins; `mode='direct'` needs `quit_app=True` if Cortex Control holds the device.
@@ -68,8 +68,18 @@ and on **Linux** in direct mode only (`docs/LINUX.md`).
   self-describing — every gated feature must have a tool behind it),
   `tests/test_platform.py` (keeps the macOS, Windows and Linux backends
   interchangeable; it's the only check on `winhid.py` from a Mac).
-- Device/GUI tools need the instrumented Cortex Control running (bridge) — see
-  `interceptor/run-bridge.sh`.
+- Only the macOS GUI harness needs the instrumented Cortex Control
+  (`interceptor/run-bridge.sh`). Direct HID works with Cortex Control closed.
+- For multiple units, use `list_connected_devices()` and `connect(device_id="<id>")`.
+  Verify `device_info()` before edits. `find_devices` searches the gear catalog.
+  Use `disconnect()` before switching standalone sessions. Keep one unit plugged
+  in for USB audio. See [Patchbay selection](app/README.md#which-unit-will-receive-my-edits).
+- [USB preset transfer](README.md#transfer-a-preset-directly-over-usb) is a
+  standalone command. Release both devices first, check the receiver for an
+  empty slot and inspect the slot after any interrupted save. Run
+  `.venv/bin/python tests/test_transfer.py` for offline coverage.
+- [Cortex Cloud](docs/CORTEX-CLOUD.md) uses a separate account session.
+  Direct users to Patchbay or `qc-mcp cloud login` for private sign-in.
 
 ## GUI harness + tests (`tools/gui/`)
 Drives Cortex Control (screenshot + click) and correlates the interposer protocol log.

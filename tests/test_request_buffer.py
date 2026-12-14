@@ -95,6 +95,38 @@ def test_await_scene_gives_up_with_false_not_an_exception():
     qc.read_state = read_state
     assert qc._await_scene(1, timeout_s=0.3) is False
 
+def test_a_push_of_the_same_kind_is_left_for_the_listener():
+    """A frame of the kind we wait for, sent by the device on its own (request_id 0) while the
+    request is pending, is not our reply: it stays in the buffer for whoever follows the device."""
+    qc = _qc()
+    push = (SCENE, P.message_class("Scene")(action=P.ACTION["UPDATE"], selected_scene=5), b"raw", b"push")
+
+    def collect(_s):
+        if not any(t[0] == SCENE and t[1].request_id for t in qc._pending):
+            qc._pending.extend([push, _scene_reply(qc._rid, 3)])
+    qc._collect = collect
+    msg = P.message_class("Scene")(action=P.ACTION["READ"], request_id=qc._rid)
+    _cmd, obj, _raw = qc.request("Scene", msg, timeout_ms=500)
+    assert obj.selected_scene == 3
+    assert qc._pending == [push]
+
+
+def test_a_push_used_as_the_fallback_reply_is_not_left_too():
+    """No frame with our id: the device's own frame of that kind is the fallback reply, and then
+    it is not also left in the buffer."""
+    qc = _qc()
+    push = (SCENE, P.message_class("Scene")(action=P.ACTION["UPDATE"], selected_scene=5), b"raw", b"push")
+    qc._note_timeout = lambda: None
+
+    def collect(_s):
+        if not qc._pending:
+            qc._pending.append(push)
+    qc._collect = collect
+    msg = P.message_class("Scene")(action=P.ACTION["READ"], request_id=qc._rid)
+    _cmd, obj, _raw = qc.request("Scene", msg, timeout_ms=200)
+    assert obj.selected_scene == 5
+    assert qc._pending == []
+
 
 if __name__ == "__main__":
     fns = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]

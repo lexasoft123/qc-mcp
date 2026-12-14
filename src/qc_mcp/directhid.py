@@ -42,6 +42,10 @@ class DirectHID:
     def open(self):
         return self._call(self._hid.open)
 
+    @property
+    def device_id(self):
+        return getattr(self._hid, "device_id", None)
+
     def set_report(self, report_id, data, include_id=False):
         return self._call(self._hid.set_report, report_id, data, include_id=include_id)
 

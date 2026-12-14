@@ -72,4 +72,12 @@ needs no setup. Heavy write work is safest in direct mode; see docs/WINDOWS.md.
 The GUI verification harness is macOS-only.
 Check the device is reachable with:
   .venv\Scripts\python.exe tools\win_hid_check.py
+
+Several units? Quit Cortex Control and list the connected devices:
+  .\.venv\Scripts\qc-mcp.exe --list-devices
+Ask your MCP client to connect(device_id="<id>") and check device_info().
+To copy a preset over USB, disconnect both sessions and see:
+  .\.venv\Scripts\qc-mcp.exe transfer-preset --help
+For optional Cortex Cloud sign-in:
+  .\.venv\Scripts\qc-mcp.exe cloud login
 "@

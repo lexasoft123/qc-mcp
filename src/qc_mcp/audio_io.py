@@ -69,7 +69,19 @@ def list_devices():
     return out
 
 
-def find_device(name_hint=QC_NAME_HINT):
+def require_unambiguous(device_id=None):
+    """Check that an audio endpoint can be paired with the intended USB unit."""
+    from . import backend
+
+    devices = backend.list_devices()
+    if len(devices) > 1:
+        raise RuntimeError("USB audio requires a single connected Quad Cortex. "
+                           "Disconnect the other Quad Cortex units before using USB audio.")
+    if device_id is not None and not any(d["device_id"] == device_id for d in devices):
+        raise RuntimeError("the selected Quad Cortex is no longer available for USB audio")
+
+
+def find_device(name_hint=QC_NAME_HINT, *, device_id=None):
     """Resolve a device by NAME at call time.
 
     Never cache the index: it shifts as other audio devices come and go, and writing
@@ -87,6 +99,11 @@ def find_device(name_hint=QC_NAME_HINT):
         raise RuntimeError("%r matches %d devices: %s — be more specific"
                            % (name_hint, len(matches), [d["name"] for _i, d in matches]))
     idx, dev = matches[0]
+    is_quad_cortex = QC_NAME_HINT.lower() in dev["name"].lower()
+    if device_id is not None and not is_quad_cortex:
+        raise RuntimeError("the selected audio interface is not a Quad Cortex")
+    if is_quad_cortex:
+        require_unambiguous(device_id)
     return {"index": idx, "name": dev["name"],
             "inputs": int(dev["max_input_channels"]),
             "outputs": int(dev["max_output_channels"]),
@@ -110,10 +127,10 @@ def _check_channels(device, in_channels=None, out_channels=None):
                          % (device["inputs"], list(in_channels)))
 
 
-def record(seconds, channels=DEFAULT_MEASURE_CHANNELS, name_hint=QC_NAME_HINT):
+def record(seconds, channels=DEFAULT_MEASURE_CHANNELS, name_hint=QC_NAME_HINT, *, device_id=None):
     """Capture `seconds` from the given 1-based host input channels."""
     sd = _sd()
-    dev = find_device(name_hint)
+    dev = find_device(name_hint, device_id=device_id)
     _check_channels(dev, in_channels=channels)
     frames = int(seconds * QC_RATE)
     data = sd.rec(frames, samplerate=QC_RATE, mapping=list(channels),
@@ -124,7 +141,7 @@ def record(seconds, channels=DEFAULT_MEASURE_CHANNELS, name_hint=QC_NAME_HINT):
 
 def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
                     in_channels=DEFAULT_MEASURE_CHANNELS, tail_s=1.0,
-                    name_hint=QC_NAME_HINT):
+                    name_hint=QC_NAME_HINT, *, device_id=None):
     """Play `stimulus` into The Grid while capturing the processed result.
 
     `tail_s` of extra recording catches reverb/delay tails that outlast the stimulus.
@@ -133,7 +150,7 @@ def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
     sd = _sd()
     if rate != QC_RATE:
         raise ValueError("the Quad Cortex is fixed at %d Hz; resample first" % QC_RATE)
-    dev = find_device(name_hint)
+    dev = find_device(name_hint, device_id=device_id)
     _check_channels(dev, in_channels=in_channels, out_channels=out_channels)
 
     a = np.asarray(stimulus, dtype="float32")
@@ -153,7 +170,7 @@ def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
 
 
 def play(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
-         name_hint=QC_NAME_HINT, blocking=True):
+         name_hint=QC_NAME_HINT, blocking=True, *, device_id=None):
     """Play into The Grid without recording — auditioning, not measuring.
 
     Same channel rule as `play_and_record`: only 5-8 reach The Grid, and 1-4 are
@@ -163,7 +180,7 @@ def play(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
     sd = _sd()
     if rate != QC_RATE:
         raise ValueError("the Quad Cortex is fixed at %d Hz; resample first" % QC_RATE)
-    dev = find_device(name_hint)
+    dev = find_device(name_hint, device_id=device_id)
     _check_channels(dev, out_channels=out_channels)
     a = np.asarray(stimulus, dtype="float32")
     if a.ndim == 1:
@@ -242,7 +259,7 @@ class Sampler:
 
     # -- lifecycle ------------------------------------------------------------
     def arm(self, threshold_dbfs=-40.0, max_seconds=30.0, silence_seconds=1.5,
-            channels=(1, 2), name_hint=QC_NAME_HINT):
+            channels=(1, 2), name_hint=QC_NAME_HINT, *, device_id=None):
         """Open the input and wait for the first note above the threshold.
 
         Records the DRY DI (host inputs 1/2) — the riff must be the player's raw
@@ -252,7 +269,7 @@ class Sampler:
         sd = _sd()
         if self.state in (self.ARMED, self.RECORDING):
             return self.status()
-        dev = find_device(name_hint)
+        dev = find_device(name_hint, device_id=device_id)
         _check_channels(dev, in_channels=channels)
         self.threshold_dbfs = float(threshold_dbfs)
         self.max_seconds = float(max_seconds)

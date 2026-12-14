@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@singz/ui'
 import type { Snapshot } from '@shared/types'
 import type { Mode } from '@shared/types'
-import { BRIDGE_RETRY_LIMIT, modeSwitch, planFor } from '@shared/session'
+import { BRIDGE_RETRY_LIMIT, deviceIssue, modeSwitch, planFor, setupRequired } from '@shared/session'
 import {
   cleanError, heldButUnreachable, heldByOther, isLinked, isMac, modeFacts, modePlan,
   sessionMode, sessionWords, setupPending, sharedWriters
@@ -26,21 +26,22 @@ const MODES: { value: Mode; key: 'bridge' | 'direct' }[] = [
  * Both lines here are the same resolution the connect sequence performs.
  */
 export function ModeChoice({ snap, live }: { snap: Snapshot; live: boolean }): React.JSX.Element {
-  const mode = snap.prefs.mode
+  const pinned = Boolean(snap.prefs.deviceId)
+  const mode = pinned ? 'direct' : snap.prefs.mode
   const mac = isMac(snap)
   const p = modePlan(snap)
   // A live session is not a setting. Changing the mode under one means tearing
   // the session down and building another, which is a thing to ask for on
   // purpose — Disconnect — not a side effect of touching a selector.
   const gate = modeSwitch(modeFacts(snap), snap.daemon.state !== 'stopped')
-  const locked = !gate.allowed
+  const locked = !gate.allowed && !pinned
   // The chip belongs to the ROUTE, not the selection: it labels a sentence
   // about the session, and ties back to the colour running through the path.
   const route = live ? sessionMode(snap) : p.will
 
   return (
     <div className={`home-mode r-${route}${p.blocked ? ' warn' : ''}`}>
-      <div className="hm-tiles" role="radiogroup" aria-label={t('aria.mode')}>
+      {!pinned && <div className="hm-tiles" role="radiogroup" aria-label={t('aria.mode')}>
         {MODES.map((m) => {
           const on = m.value === mode
           return (
@@ -62,7 +63,7 @@ export function ModeChoice({ snap, live }: { snap: Snapshot; live: boolean }): R
             </button>
           )
         })}
-      </div>
+      </div>}
 
       <p className="hm-plan">
         {live
@@ -83,7 +84,7 @@ export function ModeChoice({ snap, live }: { snap: Snapshot; live: boolean }): R
  */
 async function connect(): Promise<void> {
   let s = await window.patchbay.snapshot()
-  if (setupPending(s)) s = await window.patchbay.runSetup()
+  if (setupPending(s)) s = await window.patchbay.runSetup(setupRequired(s).map((c) => c.id))
   // Main plans it now, from shared/session.ts, which is the same function the
   // tiles below describe. This used to be a sequence written here, decided from
   // a snapshot the renderer read itself — it disagreed with the daemon's own
@@ -101,6 +102,7 @@ export function Home({ snap, goto }: { snap: Snapshot; goto: (v: string) => void
   const pending = setupPending(snap)
   const linked = isLinked(snap)
   const mac = isMac(snap)
+  const issue = deviceIssue(snap)
 
   let title: string
   let lede: string
@@ -115,6 +117,11 @@ export function Home({ snap, goto }: { snap: Snapshot; goto: (v: string) => void
     title = t('home.busy.title')
     lede = t('home.busy.lede')
     label = t('home.working')
+    disabled = true
+  } else if (issue && snap.daemon.state === 'stopped') {
+    title = t('device.select')
+    lede = t(`device.${issue}`)
+    label = t('home.connect')
     disabled = true
   } else if (!snap.device.present) {
     title = t('home.plug.title')
@@ -132,6 +139,7 @@ export function Home({ snap, goto }: { snap: Snapshot; goto: (v: string) => void
     // fixed sentence here is what made "Connect" ambiguous in the first place.
     lede = t('home.ready.lede')
     label = t('home.connect')
+    disabled = Boolean(snap.prefs.deviceId && snap.cortex.running)
   } else if (!linked) {
     // macOS only: bridge mode rides the app's session, so the app must be up
     title = t('home.almost.title')
@@ -211,7 +219,7 @@ export function Home({ snap, goto }: { snap: Snapshot; goto: (v: string) => void
           )}
         </div>
 
-        {!busy && snap.device.present && !pending && (
+        {!busy && snap.device.present && !pending && !issue && (
           <ModeChoice snap={snap} live={linked} />
         )}
 

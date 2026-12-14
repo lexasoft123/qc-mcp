@@ -21,6 +21,7 @@ beyond what a stat can confirm.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -46,11 +47,16 @@ class Held(Exception):
             % (who, pid, mode, ", started by %s" % by if by else ""))
 
 
-def path(socket_path=None):
-    """Next to the daemon socket, so one directory holds the whole session."""
-    if socket_path:
+def path(socket_path=None, *, device_id=None):
+    """Keep the legacy record by the socket and device records in one home."""
+    if socket_path and device_id is None:
         return os.path.join(os.path.dirname(socket_path), "session.json")
     from .server import default_socket
+    if device_id is not None:
+        # All clients selecting this physical device share one record,
+        # regardless of which socket directory a daemon uses.
+        key = hashlib.sha256(device_id.encode()).hexdigest()
+        return os.path.join(os.path.dirname(default_socket()), f"session-{key}.json")
     return os.path.join(os.path.dirname(default_socket()), "session.json")
 
 
@@ -116,10 +122,10 @@ def _alive_win32(pid):
         k32.CloseHandle(handle)
 
 
-def read(socket_path=None):
+def read(socket_path=None, *, device_id=None):
     """The current record, or None. A record whose process is gone is None too:
     a stale file is not an owner, and every caller means the live question."""
-    p = path(socket_path)
+    p = path(socket_path, device_id=device_id)
     try:
         with open(p, "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -130,18 +136,18 @@ def read(socket_path=None):
     return data
 
 
-def read_raw(socket_path=None):
+def read_raw(socket_path=None, *, device_id=None):
     """The record as written, dead or alive — for diagnostics that want to say
     'a stale lock from pid N is being cleaned up' rather than nothing at all."""
     try:
-        with open(path(socket_path), "r", encoding="utf-8") as fh:
+        with open(path(socket_path, device_id=device_id), "r", encoding="utf-8") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else None
     except (FileNotFoundError, ValueError, OSError):
         return None
 
 
-def acquire(owner, mode, socket_path=None, takeover=False, **extra):
+def acquire(owner, mode, socket_path=None, takeover=False, *, device_id=None, **extra):
     """Claim the device, or raise Held.
 
     `takeover=True` writes over a LIVE owner. It does not stop them — stopping
@@ -153,8 +159,8 @@ def acquire(owner, mode, socket_path=None, takeover=False, **extra):
         raise ValueError("owner must be one of %s" % (OWNERS,))
     if mode not in MODES:
         raise ValueError("mode must be one of %s" % (MODES,))
-    p = path(socket_path)
-    current = read(socket_path)
+    p = path(socket_path, device_id=device_id)
+    current = read(socket_path, device_id=device_id)
     if current and not takeover and current.get("pid") != os.getpid():
         raise Held(current)
     record = {
@@ -166,36 +172,38 @@ def acquire(owner, mode, socket_path=None, takeover=False, **extra):
         "platform": sys.platform,
     }
     record.update({k: v for k, v in extra.items() if v is not None})
+    if device_id is not None:
+        record["device_id"] = device_id
     _write(p, record)
     # Two processes can both read "nobody" and both write. The window is small
     # and the device itself refuses the second in direct mode, but bridge and
     # shared modes have no such backstop — so read back and see whose name is on
     # it. Not a substitute for an OS lock; enough that the loser knows.
-    settled = read_raw(socket_path)
+    settled = read_raw(socket_path, device_id=device_id)
     if settled and settled.get("pid") != os.getpid() and not takeover:
         raise Held(settled)
     return record
 
 
-def update(socket_path=None, **fields):
+def update(socket_path=None, *, device_id=None, **fields):
     """Fill in what was not known at acquire time — the firmware, mostly, which
     the device only reports once the session is open."""
-    current = read_raw(socket_path)
+    current = read_raw(socket_path, device_id=device_id)
     if not current or current.get("pid") != os.getpid():
         return None
     current.update({k: v for k, v in fields.items() if v is not None})
-    _write(path(socket_path), current)
+    _write(path(socket_path, device_id=device_id), current)
     return current
 
 
-def release(socket_path=None):
+def release(socket_path=None, *, device_id=None):
     """Give it up — but only our own record. Deleting somebody else's is how the
     old code lost track of adopted daemons."""
-    current = read_raw(socket_path)
+    current = read_raw(socket_path, device_id=device_id)
     if current and current.get("pid") not in (None, os.getpid()):
         return False
     try:
-        os.unlink(path(socket_path))
+        os.unlink(path(socket_path, device_id=device_id))
     except (FileNotFoundError, OSError):
         return False
     return True
@@ -216,20 +224,21 @@ def _write(p, record):
 class Lock:
     """`with Lock('daemon', 'bridge', socket): …` — released however you leave."""
 
-    def __init__(self, owner, mode, socket_path=None, takeover=False, **extra):
+    def __init__(self, owner, mode, socket_path=None, takeover=False, *, device_id=None, **extra):
         self.owner, self.mode = owner, mode
         self.socket_path, self.takeover, self.extra = socket_path, takeover, extra
+        self.device_id = device_id
         self.record = None
 
     def __enter__(self):
         self.record = acquire(self.owner, self.mode, self.socket_path,
-                              takeover=self.takeover, **self.extra)
+                              takeover=self.takeover, device_id=self.device_id, **self.extra)
         return self
 
     def update(self, **fields):
-        self.record = update(self.socket_path, **fields) or self.record
+        self.record = update(self.socket_path, device_id=self.device_id, **fields) or self.record
         return self.record
 
     def __exit__(self, *_exc):
-        release(self.socket_path)
+        release(self.socket_path, device_id=self.device_id)
         return False

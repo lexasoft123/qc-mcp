@@ -25,13 +25,14 @@ async function main() {
   const paths = { bin: '/test/.venv/qc-mcp', python: '/test/.venv/python', repo: '/test', show: {} }
   let installed = true
   let exitCode = 1
+  let pythonOutput = ''
   const calls = []
   const system = load('system', {
     '../shared/i18n/index.js': { t: (key) => key },
     './paths.js': {},
     './util.js': {
       exists: () => installed,
-      run: async (...args) => { calls.push(args); return { code: exitCode, out: '', err: 'missing dependency' } }
+      run: async (...args) => { calls.push(args); return { code: exitCode, out: pythonOutput, err: 'missing dependency' } }
     }
   })
   // The old executable still exists, but absent new dependencies must fail.
@@ -44,16 +45,24 @@ async function main() {
   installed = false
   assert.equal(await system.backendReady(paths), false)
   assert.equal(calls.length, 2, 'a missing environment should not spawn Python')
+  pythonOutput = JSON.stringify([{ device_id: 'mini', model: 'Quad Cortex Mini', serial: null }])
+  assert.equal((await system.readUsbDevices(paths))[0].id, 'mini')
+  pythonOutput = '{}'
+  assert.equal(await system.readUsbDevices(paths), null, 'invalid discovery is not an empty inventory')
 
   let ready = false
   let probes = 0
+  const full = { id: 'full', model: 'Quad Cortex', serial: null }
+  const mini = { id: 'mini', model: 'Quad Cortex Mini', serial: null }
+  let devices = [full, mini]
   class Daemon {
     setMode() {}
+    setDevice(id) { this.target = id }
     setPaths() {}
     setClients() {}
     info() { return { state: 'stopped' } }
   }
-  const defaults = { mode: 'auto', repo: null, cortex: null }
+  const defaults = { mode: 'auto', deviceId: null, bench: [], repo: null, cortex: null }
   const state = load('state', {
     electron: { app: { getPreferredSystemLanguages: () => ['en'], getLocale: () => 'en' }, BrowserWindow: { getAllWindows: () => [] } },
     '../shared/i18n/index.js': { t: (key) => key, getLocale: () => 'en', setLocale: () => {}, resolveLocale: () => 'en' },
@@ -69,7 +78,8 @@ async function main() {
       backendReady: async () => { probes++; return ready },
       findPython: async () => ({ ok: true }), hasClang: async () => true,
       pythonDetail: () => 'Python', cortexPid: async () => ({ pid: null }),
-      readCortex: async () => ({ installed: false }), readDevice: async () => ({ present: false })
+      readCortex: async () => ({ installed: false }), readDevice: async () => ({ present: false }),
+      readUsbDevices: async () => devices
     }
   })
   state.init()
@@ -84,6 +94,49 @@ async function main() {
   assert.equal(updated.status, 'ok')
   assert.equal(probes, 2, 'Re-check/setup completion must rerun the dependency probe')
   console.log('PASS backend compatibility probe and cached upgrade checks')
+
+  assert.equal((await state.refresh()).device.model, null, 'do not choose the first of two units')
+  state.updatePrefs({ deviceId: 'mini' })
+  assert.equal((await state.refresh()).device.model, mini.model)
+  assert.equal(state.getDaemon().target, 'mini')
+  state.updatePrefs({ bench: [{ name: 'Mini preset' }] })
+  state.updatePrefs({ deviceId: 'full' })
+  assert.equal((await state.refresh()).device.model, full.model)
+  assert.equal(state.getPrefs().bench.length, 0)
+  state.updatePrefs({ deviceId: 'mini' })
+  assert.equal(state.getPrefs().bench[0].name, 'Mini preset')
+  devices = [full]
+  assert.equal((await state.refresh()).device.present, false, 'do not fall back when the selected unit disappears')
+  console.log('PASS USB selection and per-device Bench state')
+
+  let endpointDevice = 'full'
+  const { Daemon: DeviceDaemon } = load('daemon', {
+    './paths.js': { IS_MAC: true },
+    './lock.js': { read: () => null },
+    '../shared/i18n/index.js': { t: (key) => key },
+    './util.js': { exists: () => true },
+    'node:net': { connect() {
+      const socket = new EventEmitter()
+      socket.setEncoding = socket.setTimeout = socket.destroy = () => {}
+      socket.write = () => socket.emit('data', JSON.stringify({
+        ok: true, id: 1, pid: 42, mode: 'direct', device_id: endpointDevice
+      }) + '\n')
+      queueMicrotask(() => socket.emit('connect'))
+      return socket
+    } },
+    'node:child_process': { spawn: () => { throw new Error('an existing endpoint must never be replaced') } }
+  })
+  const supervisor = new DeviceDaemon({ ...paths, socket: '/test/daemon.sock' })
+  supervisor.setDevice('mini')
+  await supervisor.start(() => {})
+  assert.equal(supervisor.info().error, 'device.endpointBusy')
+  assert.equal(supervisor.info().state, 'stopped')
+  endpointDevice = 'mini'
+  await supervisor.start(() => {})
+  assert.equal(supervisor.info().state, 'running')
+  assert.equal(supervisor.info().deviceId, 'mini')
+  assert.equal(supervisor.info().external, true)
+  console.log('PASS daemon adoption verifies the selected USB unit')
 
   const replies = [
     { authenticated: true, session_persisted: true, error: 'Cloud temporarily unavailable' },

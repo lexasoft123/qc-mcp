@@ -36,6 +36,7 @@ const api: Api = {
   daemonStart: () => ipcRenderer.invoke('daemon:start') as Promise<Snapshot>,
   daemonStop: () => ipcRenderer.invoke('daemon:stop') as Promise<Snapshot>,
   setMode: (mode: Mode) => ipcRenderer.invoke('daemon:mode', mode) as Promise<Snapshot>,
+  selectDevice: (id) => ipcRenderer.invoke('device:select', id) as Promise<Snapshot>,
 
   cortexLaunch: () => ipcRenderer.invoke('cortex:launch') as Promise<Snapshot>,
   cortexFocus: () => ipcRenderer.invoke('cortex:focus') as Promise<Snapshot>,

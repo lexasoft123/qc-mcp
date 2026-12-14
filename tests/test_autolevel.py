@@ -8,10 +8,11 @@ Run: .venv/bin/python tests/test_autolevel.py
 import os
 import sys
 import threading
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from qc_mcp import catalog, preset
+from qc_mcp import backend, catalog, preset
 from qc_mcp import autolevel as leveling  # noqa: E402
 
 
@@ -97,7 +98,8 @@ def script(*results):
     seq = list(results)
     calls = {"n": 0}
 
-    def fake(di_path=None, perceived=False, in_channels=None, out_channels=None):
+    def fake(di_path=None, perceived=False, in_channels=None, out_channels=None, *,
+             device_id=None):
         calls["n"] += 1
         return seq.pop(0) if seq else seq_last[0]
 
@@ -169,6 +171,21 @@ def test_routing_is_restored_even_when_measurement_raises():
         "routing must be restored on failure"
     assert (0, 1, None) in qc.routing_calls, qc.routing_calls
     assert (0, None, 19) in qc.routing_calls, qc.routing_calls
+
+
+def test_ambiguous_or_missing_audio_device_stops_before_routing():
+    qc = FakeQC()
+    qc.device_id = "target"
+    for devices, expected in (
+            ([{"device_id": "target"}, {"device_id": "other"}], "single connected"),
+            ([{"device_id": "other"}], "selected Quad Cortex is no longer available")):
+        with patch.object(backend, "list_devices", return_value=devices):
+            try:
+                with leveling.reamp_routing(qc):
+                    raise AssertionError("ambiguous audio reached the temporary route")
+            except RuntimeError as exc:
+                assert expected in str(exc), exc
+        assert not qc.routing_calls
 
 
 def test_measurement_rows_finds_the_head_and_the_tail():

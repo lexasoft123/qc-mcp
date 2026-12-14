@@ -26,6 +26,29 @@ const each = (fn: (f: Facts) => void): void => {
   }
 }
 
+test('multiple units require a target before planning any connection steps', () => {
+  const idle = WORLDS.find((f) => f.platform === 'mac' && f.devicePresent && !f.heldBy && !f.cortexRunning)!
+  for (const deviceIssue of ['choose', 'missing', 'unavailable'] as const) {
+    for (const goal of ['connect', 'take-over'] as const) {
+      const plan = planFor(goal, 'bridge', { ...idle, deviceIssue })
+      assert.ok(plan.blocked)
+      assert.deepEqual(plan.steps, [])
+    }
+  }
+})
+
+test('a selected USB device opens direct and leaves a running Cortex Control alone', () => {
+  for (const platform of ['mac', 'win'] as const) {
+    const idle = WORLDS.find((f) => f.platform === platform && f.devicePresent && !f.heldBy && !f.cortexRunning)!
+    const selected = { ...idle, deviceSelected: true }
+    assert.deepEqual(planFor('connect', 'bridge', selected).steps, [{ do: 'start-daemon', session: 'direct' }])
+    assert.equal(modeSwitch(selected).allowed, false)
+    const occupied = planFor('connect', 'bridge', { ...selected, cortexRunning: true })
+    assert.ok(occupied.blocked)
+    assert.deepEqual(occupied.steps, [])
+  }
+})
+
 test(`the state space is complete (${WORLDS.length} coherent worlds)`, () => {
   // 26 on macOS and 9 on Windows — every arrangement of device, app build,
   // bridge and session that the machine can actually be in. Pinned, so that

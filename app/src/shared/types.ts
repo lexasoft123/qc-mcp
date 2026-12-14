@@ -105,6 +105,7 @@ export interface DaemonInfo {
   mode: Mode
   /** The mode the running daemon reported, or null before it has said. */
   session: SessionMode | null
+  deviceId?: string | null
   /** Running, but started outside this app — adopted, not spawned. */
   external?: boolean
   /** false once we have proven this qc-mcp build has no daemon entry point */
@@ -120,6 +121,12 @@ export interface DeviceInfo {
   model: string | null
   serial: string | null
   firmware: string | null
+}
+
+export interface UsbDevice {
+  id: string
+  model: string
+  serial: string | null
 }
 
 export interface Paths {
@@ -146,6 +153,7 @@ export interface Prefs {
   verbose: boolean
   autoRebuild: boolean
   mode: Mode
+  deviceId: string | null
   repo: string | null
   cortex: string | null
   /** The presets parked on the leveling bench, in column order. */
@@ -174,6 +182,7 @@ export interface Snapshot {
   lock: SessionLock | null
   cortex: CortexInfo
   device: DeviceInfo
+  devices: UsbDevice[] | null
   prefs: Prefs
   /**
    * Patchbay has stopped reopening Cortex Control on its own, because the
@@ -476,6 +485,7 @@ export interface Api {
   daemonStart(): Promise<Snapshot>
   daemonStop(): Promise<Snapshot>
   setMode(mode: Mode): Promise<Snapshot>
+  selectDevice(id: string | null): Promise<Snapshot>
 
   cortexLaunch(): Promise<Snapshot>
   cortexFocus(): Promise<Snapshot>

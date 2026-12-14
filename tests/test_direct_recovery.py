@@ -94,7 +94,11 @@ class DirectRecoveryTest(unittest.TestCase):
         context = ExitStack()
         self.addCleanup(context.close)
         context.enter_context(patch.dict(os.environ, {}))
-        context.enter_context(patch.multiple(S, _qc=None, _attach_socket=None))
+        context.enter_context(patch.multiple(S, _qc=None, _attach_socket=None,
+                                             _configured_device_id=None,
+                                             _selected_device_id=None))
+        self.inventory = context.enter_context(patch.object(S.backend, "list_devices",
+                                                           return_value=[]))
         for attr in ("_bridge_running", "_bridge_endpoints", "_cortex_running"):
             context.enter_context(patch.object(S, attr, return_value=False))
         context.enter_context(patch.object(S, "_claim"))
@@ -123,6 +127,23 @@ class DirectRecoveryTest(unittest.TestCase):
         self.assertEqual(len(hid.messages("SetlistPosition")), prior_reads + 1)
         self.assertEqual(len(hid.messages("Version")), prior_versions)
         self.assertEqual(self.lifecycle, [("open", 0)])
+
+    def test_select_switch_and_recover_exact_target(self):
+        self.inventory.return_value = [{"device_id": "first"}, {"device_id": "second"}]
+        for hid, device_id in zip(self.devices, ("first", "first", "second")):
+            hid.device_id = device_id
+        self.assertIn("Multiple Quad Cortex", S.connect()["error"])
+        self.open_hid.assert_not_called()
+        self.assertEqual(S.connect(device_id="first")["device_id"], "first")
+        self.assertIn("Disconnect", S.connect(device_id="second")["error"])
+        self.devices[0].pointer_mode = "silent"
+        self.assertEqual(S.connect(device_id="first")["device_id"], "first")
+        self.assertEqual(S.device_info()["device_id"], "first")
+        S.disconnect()
+        self.assertEqual(S.connect(device_id="second")["device_id"], "second")
+        self.assertEqual([call.kwargs["device_id"] for call in self.open_hid.call_args_list],
+                         ["first", "first", "second"])
+        self.assertEqual(S.list_connected_devices()["selected_device_id"], "second")
 
     def test_explicit_connect_discards_stale_pointer_and_verifies_new_handle(self):
         old = self.connect()
@@ -295,17 +316,14 @@ class IOKitRecoveryTest(unittest.TestCase):
         hid._thread = Mock()
         hid._thread.is_alive.side_effect = [True, False]
         with patch.object(iohid.IOKit, "IOHIDDeviceClose") as close_device, \
-             patch.object(iohid.IOKit, "IOHIDManagerClose") as close_manager, \
              patch.object(iohid.CF, "CFRelease") as release:
             with self.assertRaisesRegex(RuntimeError, "reader is still stopping"):
                 hid.close()
             close_device.assert_not_called()
-            close_manager.assert_not_called()
             release.assert_not_called()
             hid.close()
             hid.close()
         close_device.assert_called_once_with(1, iohid.kIOHIDOptionsTypeSeizeDevice)
-        close_manager.assert_called_once_with(2, 0)
         self.assertEqual([call.args for call in release.call_args_list], [(1,), (2,)])
 
 

@@ -39,6 +39,7 @@ export class Leveling {
   setPaths(paths: Paths): void { this.paths = paths }
 
   get running(): boolean { return this.child !== null }
+  get busy(): boolean { return this.pending.size > 0 }
 
   onEvent(cb: (e: LevelEvent) => void): () => void {
     this.listeners.add(cb)

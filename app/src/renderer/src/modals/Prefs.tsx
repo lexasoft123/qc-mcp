@@ -91,10 +91,22 @@ export function Prefs({ snap, onClose }: { snap: Snapshot; onClose: () => void }
         <div className="pref-row">
           <div className="meta">
             <div className="n">{t('prefs.mode')}</div>
-            <div className="d">{mac ? t('prefs.modeMac') : t('prefs.modeWin')}</div>
+            <div className="d">{p.deviceId ? t('device.direct') : mac ? t('prefs.modeMac') : t('prefs.modeWin')}</div>
           </div>
           <SegmentedControl options={modes()} value={p.mode} onChange={(mode) => set({ mode })} aria-label={t('aria.mode')} />
         </div>
+        {p.deviceId && (snap.devices?.length ?? 0) <= 1 && (
+          <div className="pref-row">
+            <div className="meta">
+              <div className="n">{t('device.saved')}</div>
+              <div className="d">{t('device.clearDesc')}</div>
+            </div>
+            <Button size="sm" disabled={snap.daemon.state === 'starting'} onClick={() => {
+              void act(() => window.patchbay.selectDevice(null))
+                .catch((error: Error) => say(error.message, true))
+            }}>{t('device.clear')}</Button>
+          </div>
+        )}
         <div className="tog-list">
           <Toggle {...flag('quitApp')} name={t('prefs.quitApp')} desc={t('prefs.quitAppDesc')} />
         </div>

@@ -28,7 +28,7 @@ import re
 import sys
 import threading
 
-from .backend import QC_VID, device_ids, not_found_error
+from .backend import QC_VID, device_ids, select_device
 from .hidbuffer import HIDReportBuffer
 
 # Plain ctypes aliases rather than ctypes.wintypes: wintypes only imports on
@@ -298,6 +298,20 @@ def enumerate_devices(vid=None, pid=None):
     return out
 
 
+def protocol_devices(vid, pids, report_size=128):
+    want = report_size + 1
+    devices = []
+    for info in enumerate_devices(vid, pids):
+        path = info["path"].lower()
+        lengths = info.get("input_len"), info.get("output_len")
+        # MI_05 identifies the QC protocol collection if exclusive access blocks probing.
+        if lengths == (want, want) or (lengths == (0, 0) and "&mi_05" in path):
+            # The serial probe can fail while an exclusive session is open.
+            # The interface path is visible before and during that session.
+            devices.append(dict(info, device_id=f"usb:{info['vid']:04x}:{info['pid']:04x}:{path}"))
+    return devices
+
+
 class WinHIDTransport:
     """Drop-in for `iohid.IOHIDTransport` on Windows."""
 
@@ -308,12 +322,13 @@ class WinHIDTransport:
     BENIGN_WRITE_CODES = frozenset({0, 31})
 
     def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False, *,
-                 finish_cancellation=False):
+                 finish_cancellation=False, device_id=None):
         self.vid = vid
         #: product ids to accept - the whole family unless the caller pinned one
         self.pids = device_ids(pid)
         #: which one we actually opened; filled in by open()
         self.pid = None
+        self.device_id = device_id
         self.report_size = report_size
         self.seize = seize
         self.path = None
@@ -329,19 +344,9 @@ class WinHIDTransport:
     # -- lifecycle --
     def open(self):
         _load()
-        cands = enumerate_devices(self.vid, self.pids)
-        if not cands:
-            raise RuntimeError(not_found_error(self.vid, self.pids))
-        # The QC exposes several collections; the protocol one is the collection
-        # whose reports are report_size+1 long. Fall back to the first match so a
-        # device that reports odd caps — or one we couldn't probe because it's
-        # busy (input_len 0) — still gets a chance to produce a real error.
+        chosen = select_device(protocol_devices(self.vid, self.pids, self.report_size),
+                               self.device_id, self.vid, self.pids)
         want = self.report_size + 1
-        # With two models attached, enumeration order decides which unit we get.
-        # Rank by self.pids order first so the choice is the same every run and
-        # matches iohid and the launcher's probe.
-        cands.sort(key=lambda c: self.pids.index(c["pid"]))
-        chosen = next((c for c in cands if c["input_len"] == want), cands[0])
         self.path = chosen["path"]
         self.pid = chosen["pid"]
         self._in_len = chosen["input_len"] or want
@@ -359,6 +364,7 @@ class WinHIDTransport:
                     f"[CreateFile error {code}]")
             raise RuntimeError(f"CreateFile on {self.path} failed ({code})")
         self._h = h
+        self.device_id = chosen["device_id"]
         self.exclusive = share == 0
         # 32 is the default and the catalog dump blows straight through it.
         _hid.HidD_SetNumInputBuffers(self._h, 512)

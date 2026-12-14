@@ -41,7 +41,7 @@ OUT_PATH = os.environ.get("QC_OUT", "/tmp/qc_in")
 _RX_CAP = 20000          # keep the last N device->host reports if the consumer stalls
 
 
-from .backend import BridgeError      # re-exported: `from .bridge import BridgeError` still works
+from .backend import BridgeError, list_devices
 
 
 class FifoBridge:
@@ -57,6 +57,16 @@ class FifoBridge:
         self._fd_lock = threading.Lock()   # guards (re)opening fds
         self._stop = None
         self._thread = None
+        self._device_id = None
+
+    def _check_device(self):
+        devices = list_devices()
+        if len(devices) > 1:
+            raise BridgeError("Cortex Control bridge requires a single connected Quad Cortex")
+        current = devices[0]["device_id"] if devices else None
+        if self._device_id is not None and current != self._device_id:
+            raise BridgeError("Cortex Control's USB device changed; reconnect the bridge")
+        self._device_id = current
 
     def cached_version(self, timeout=2.5):
         """Sanitized Version observed during Cortex Control's own handshake.
@@ -129,6 +139,7 @@ class FifoBridge:
 
     # -- lifecycle ----------------------------------------------------------
     def open(self, connect_timeout=5.0):
+        self._check_device()
         if not (os.path.exists(self.inject_path) and os.path.exists(self.out_path)):
             raise BridgeError(
                 "bridge FIFOs not found — launch the instrumented Cortex Control "
@@ -219,6 +230,7 @@ class FifoBridge:
             if command == 10:
                 raise BridgeError("Version requests rekey Cortex Control's cloud session; "
                                   "use cached_version() in bridge mode")
+        self._check_device()
         for attempt in (0, 1):            # reopen + retry once if the pipe went stale
             if self._inject_fd < 0 and not self._reopen_inject_briefly():
                 continue

@@ -5,6 +5,8 @@ import type { Prefs } from '../shared/types.js'
 
 const FILE = (): string => join(app.getPath('userData'), 'prefs.json')
 
+export type SavedPrefs = Prefs & { deviceBenches?: Record<string, Prefs['bench']> }
+
 export const DEFAULTS: Prefs = {
   login: false,
   autoconnect: false,
@@ -16,6 +18,7 @@ export const DEFAULTS: Prefs = {
   // it failed on a fresh install with the app closed — is gone: the connect
   // plan opens the app itself as its first step.
   mode: 'bridge',
+  deviceId: null,
   repo: null,
   cortex: null,
   bench: [],
@@ -32,20 +35,21 @@ export const DEFAULTS: Prefs = {
   language: 'system'
 }
 
-export function load(): Prefs {
+export function load(): SavedPrefs {
   try {
-    const saved = JSON.parse(readFileSync(FILE(), 'utf8')) as Partial<Prefs>
+    const saved = JSON.parse(readFileSync(FILE(), 'utf8')) as Partial<SavedPrefs>
     // 'auto' was a third mode until it was removed for naming a decision
     // rather than a session. Anyone who had it stored gets bridge, the half of
     // its behaviour that leaves Cortex Control alone.
     if ((saved.mode as string) === 'auto') saved.mode = 'bridge'
+    if (typeof saved.deviceId !== 'string' || !saved.deviceId) saved.deviceId = null
     return { ...DEFAULTS, ...saved }
   } catch {
     return { ...DEFAULTS }
   }
 }
 
-export function save(p: Prefs): void {
+export function save(p: SavedPrefs): void {
   try { writeFileSync(FILE(), JSON.stringify(p, null, 2) + '\n', 'utf8') } catch { /* read-only home */ }
   // "start at login" is a real OS setting, not just a stored flag
   try { app.setLoginItemSettings({ openAtLogin: p.login, openAsHidden: true }) } catch { /* unsupported */ }

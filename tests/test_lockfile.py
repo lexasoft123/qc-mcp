@@ -7,6 +7,7 @@ import os
 import sys
 import json
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from qc_mcp import lockfile as L   # noqa: E402
@@ -55,6 +56,21 @@ def main():
         check("extras are kept", rec["launched_by"] == "patchbay")
         check("it is on disk", os.path.exists(L.path(s)))
         check("and readable", (L.read(s) or {}).get("mode") == "bridge")
+
+        with patch("qc_mcp.server.default_socket", return_value=s):
+            other_socket = os.path.join(d, "elsewhere", "daemon.sock")
+            L.acquire("daemon", "direct", s, device_id="first")
+            L.acquire("daemon", "direct", other_socket, device_id="second")
+            check("each physical device has its own record",
+                  L.read(device_id="first")["socket"] == s
+                  and L.read(device_id="second")["socket"] == other_socket)
+            check("the same device can be found from another socket",
+                  L.read(other_socket, device_id="first")["socket"] == s)
+            L.release(device_id="first")
+            check("releasing one device keeps the other device and the legacy record",
+                  L.read(device_id="first") is None
+                  and L.read(device_id="second") is not None
+                  and L.read(s) is not None)
 
         # --- re-claiming by the same process is not a conflict ---
         again = L.acquire("daemon", "direct", s)

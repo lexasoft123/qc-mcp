@@ -4,8 +4,8 @@
 
 Ask Claude for a tone and it builds it on your Quad Cortex. Patchbay is the
 launcher that makes that true: it installs [qc-mcp](../README.md), registers the
-server with your MCP clients, runs the daemon that owns the device, and opens
-Cortex Control alongside it — so nobody has to remember `install.sh`,
+server with your MCP clients, runs the daemon that owns the device, and can share a unit with
+Cortex Control in bridge mode — so nobody has to remember `install.sh`,
 `interceptor/build.sh` and `run-bridge.sh` in the right order.
 
 ![Patchbay connected — the signal path from Claude through Patchbay to a Quad Cortex, all three hops lit, sharing Cortex Control's live session over the bridge](../docs/patchbay/home.png)
@@ -21,13 +21,52 @@ ships `uv`, which fetches its own CPython 3.12 and builds the environment in
 about eight seconds. That gap is the whole reason — macOS's `/usr/bin/python3`
 is 3.9.6, under the 3.10 the package needs, and Windows has none at all.
 
+## First connection
+
+1. Plug in one Quad Cortex or Mini over USB. Open **Home** and click **Set up
+   and connect** or **Connect**. Use **Setup** to inspect or rerun a failed check.
+2. Register your [AI client](#connecting-an-ai-client) and restart it if needed.
+3. Ask “Which Quad Cortex am I connected to? Show its current preset and scene.”
+   Check the answer against the unit before asking for edits.
+
+### Which unit will receive my edits?
+
+With one unit and no saved choice, Patchbay uses that unit automatically.
+For multiple units, quit Cortex Control and open **Devices** (or the current
+model name) in the header. Check the model icon and serial number if shown.
+Pick a unit, then click **Connect** if disconnected. A checkmark marks the
+selection. Ask your client to run `device_info()` if the models look alike.
+
+- **Switch units** in the same menu. Patchbay reconnects a session it started.
+  Clients sharing that session follow the switch. Finish active operations
+  first and disconnect an externally started daemon before switching.
+- **Reconnect** the saved unit or choose another if it is missing. Patchbay
+  remembers your choice and uses direct USB even if you normally use bridge.
+  Some IDs can change when a cable moves.
+- **Use Cortex Control again** by leaving just one unit connected, opening
+  **Preferences → Connection → Forget saved device**, then reconnecting in
+  bridge mode. This clears the saved choice and leaves presets untouched.
+- **Return to a unit** to see its own saved Bench list. Save pending preset edits before switching.
+- **Record or level** with only one QC plugged in. The header selects the
+  control connection and cannot select a USB audio stream.
+- **Copy a preset to another unit** with the [USB transfer command](../README.md#transfer-a-preset-directly-over-usb).
+  Disconnect Patchbay first. The command copies the loaded preset to an empty
+  slot and verifies the saved copy. Switching devices alone copies nothing.
+
+### Cortex Cloud
+
+Open **Cloud** and sign in to browse presets and Neural Captures without USB.
+Ask your AI client to inspect a product or queue a download for your account.
+Choosing a unit in the header does not send queued content to it.
+See [Cloud account and capture management](../docs/CORTEX-CLOUD.md) and
+the [MCP tool list](../README.md#mcp-tools).
+
 ## What it does
 
 - **One button** — Home shows the signal path, Claude → Patchbay → Quad Cortex,
   with each hop lit only when it is really live. **Connect** runs whatever is
-  missing, in order: the environment, the instrumented build, the client
-  registration, Cortex Control, the daemon. Press it again to disconnect.
-- **Shares the device instead of fighting for it** — on macOS a DYLD interposer
+  missing for the selected mode and starts the daemon. Press it again to disconnect.
+- **Bridge mode** — on macOS a DYLD interposer
   rides Cortex Control's own HID session, so the app and Claude both talk to the
   Quad Cortex at once. On Windows the daemon opens a second, non-exclusive
   handle beside the app. Either way you keep using Cortex Control while Claude
@@ -180,12 +219,12 @@ Everything the main process reports is measured, not mocked:
 | check | how |
 |---|---|
 | Python | the bundled `uv --version`, or a system `python3` / `py -3`, parsed and version-gated |
-| venv | the `qc-mcp` entry point exists in `.venv` |
+| venv | the entry point and Python exist, and device discovery and Cloud dependencies load |
 | clang | `clang --version` (macOS only) |
 | Cortex Control | `Info.plist` via `defaults read`, or the exe's `ProductVersion` |
 | instrumented copy | `codesign -dvvv` flags **and** the entitlements — both, because injection needs the hardened runtime off *and* library validation disabled |
 | registration | each client's own config file is read for the `quad-cortex` key — JSON, or Codex's `[mcp_servers.quad-cortex]` table |
-| device | `ioreg -p IOUSB` for vid `0x152a` / pid `0x880a` (Quad Cortex) or `0x892f` (Mini), or `Get-PnpDevice` |
+| device | Backend `list_devices()` for USB identities, with `ioreg` or `Get-PnpDevice` for basic presence checks |
 | reports/s | counted from the interposer's own millisecond stamps in the last 2 s |
 
 Installs are real too: `uv venv` + `uv pip install -e .` (or `python -m venv` +
@@ -203,9 +242,12 @@ What ships in the installer and what gets built on your machine, and why:
 device, every client shares it.**
 
 ```
-qc-mcp                                 stdio MCP server (unchanged default)
-qc-mcp --daemon --socket PATH [--mode auto|bridge|direct]
-qc-mcp --attach --socket PATH          stdio MCP server riding the daemon
+qc-mcp --list-devices                  list physical USB units
+qc-mcp [--device ID]                   standalone stdio MCP server
+qc-mcp --daemon --socket PATH [--mode auto|bridge|direct] [--device ID]
+qc-mcp --attach --socket PATH [--device ID]
+qc-mcp transfer-preset --help          standalone USB copy
+qc-mcp cloud status                    check the account session
 ```
 
 The split sits as low as it can: the daemon moves *HID reports*, and framing,
@@ -219,11 +261,9 @@ Patchbay spawns it, waits for the endpoint to actually accept a connection (a
 socket file outlives a crashed daemon, so existence alone lies), and reports the
 real stderr if it refuses to start.
 
-**Order matters on macOS.** The daemon picks bridge vs direct once, at startup,
-from whether the instrumented Cortex Control is already up — so Connect launches
-the app *first* and waits for both FIFOs and the process before starting the
-daemon. Starting the daemon first silently produces direct mode, which seizes
-the device and leaves the interposer unused.
+**Bridge startup on macOS.** Start the instrumented Cortex Control before
+starting a daemon in auto mode. Patchbay waits for both FIFOs and the process
+when launching the bridge. With a saved USB selection it uses direct mode.
 
 ## Platform differences
 

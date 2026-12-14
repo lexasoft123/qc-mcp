@@ -60,3 +60,15 @@ Next: ./interceptor/build.sh (once, needs Cortex Control installed), then just
 ask Claude to connect — it offers bridge/direct and launches the bridge itself.
 EOF
 fi
+
+cat <<EOF
+
+Several units? Quit Cortex Control and list the connected devices:
+  "$BIN" --list-devices
+Ask your MCP client to connect(device_id="<id>") and check device_info().
+To copy a preset over USB, disconnect both sessions and see:
+  "$BIN" transfer-preset --help
+EOF
+if [ "$(uname -s)" = Darwin ]; then
+  echo "For optional Cortex Cloud sign-in, run \"$BIN\" cloud login."
+fi

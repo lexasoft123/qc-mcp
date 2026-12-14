@@ -59,6 +59,13 @@ presets and captures).
 A full snapshot of the connected device is written to `interceptor/catalog.json` by
 `dump_catalog.py` (gitignored — it contains your library's names/ids).
 
+For a known USB ID, `snapshot_path(device_id)` appends the SHA-256 digest
+of the ID to the catalog path (including a `QC_CATALOG_JSON` override).
+The same setlist key and position can hold different presets on two units.
+Check `device_info()` and use `list_empty_slots` on the receiver before a
+[USB copy](../README.md#transfer-a-preset-directly-over-usb). A saved snapshot
+cannot establish that a slot is still empty.
+
 ## How operations map
 
 - **List the catalog** — `File` READ → collect the `File` UPDATE stream until it goes

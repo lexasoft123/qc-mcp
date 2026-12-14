@@ -22,6 +22,14 @@ unchanged. The udev rule tags the device `uaccess`, which gives the logged-in
 seat user read/write on its hidraw node; without it the node is root-only and
 `connect` says so.
 
+## Multiple units
+
+Run `.venv/bin/qc-mcp --list-devices`. Check hidraw permissions for **each**
+unit if only one responds. Use `connect(device_id="<id>")` in MCP and confirm
+with `device_info()`. To run both at once, use [one socket per daemon](../README.md#multiple-quad-cortex-units).
+Release both sessions before a [direct preset copy](../README.md#transfer-a-preset-directly-over-usb).
+Run `.venv/bin/qc-mcp transfer-preset --help` for the arguments.
+
 ## How the device appears
 
 The QC exposes its audio interfaces to ALSA/PipeWire and one vendor HID

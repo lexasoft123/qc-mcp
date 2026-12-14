@@ -14,13 +14,15 @@
  * the renderer renders it; the tests enumerate it.
  */
 
-import type { Mode, SessionMode } from './types.js'
+import type { Mode, SessionMode, Snapshot } from './types.js'
 import { t } from './i18n/index.js'
 
 /** Everything a decision here is allowed to depend on. */
 export interface Facts {
   platform: 'mac' | 'win'
   devicePresent: boolean
+  deviceSelected?: boolean
+  deviceIssue?: 'choose' | 'missing' | 'unavailable'
   cortexInstalled: boolean
   /** A Cortex Control — either build — is running. */
   cortexRunning: boolean
@@ -85,6 +87,17 @@ export interface Plan {
 /** `take-over` is `connect` with permission to end somebody else's session. */
 export type Goal = 'connect' | 'disconnect' | 'show-app' | 'take-over'
 
+export function deviceIssue(s: Snapshot): Facts['deviceIssue'] {
+  if (s.devices === null && s.checks.some((c) => c.id === 'venv' && c.status === 'ok')) return 'unavailable'
+  if (s.prefs.deviceId && !s.device.present) return 'missing'
+  if (!s.prefs.deviceId && (s.devices?.length ?? 0) > 1 && !s.daemon.deviceId) return 'choose'
+  return undefined
+}
+
+export const setupRequired = (s: Snapshot) =>
+  s.checks.filter((c) => c.fixable && c.status !== 'ok' &&
+    !(s.prefs.deviceId && (c.id === 'clang' || c.id === 'instrumented')))
+
 /**
  * Which session a mode opens, given what is running.
  *
@@ -98,7 +111,7 @@ export function resolveSession(mode: Mode, f: Facts): SessionMode {
   // Windows shares a second non-exclusive handle where macOS rides the app's
   // session through the interposer; both are "bridge" as far as the user's
   // choice goes.
-  if (mode === 'direct') return 'direct'
+  if (f.deviceSelected || mode === 'direct') return 'direct'
   return f.platform === 'win' ? 'shared' : 'bridge'
 }
 
@@ -108,6 +121,7 @@ function build(session: SessionMode, f: Facts): Plan {
   const no = (blocked: string): Plan => ({ session, steps: [], blocked, satisfied: false })
 
   if (session === 'direct') {
+    if (f.deviceSelected && f.cortexRunning) return no(t('device.quitCortex'))
     // Cortex Control holds the device exclusively on both platforms.
     const steps: Step[] = []
     if (f.cortexRunning) steps.push({ do: 'quit-cortex' })
@@ -176,7 +190,8 @@ export function planFor(goal: Goal, mode: Mode, f: Facts, quitApp = false): Plan
         blocked: t('plan.showAppDirect')
       }
     }
-    if (f.platform === 'mac' && mode !== 'direct' && f.instrumentedBuilt) {
+    if (f.platform === 'mac' && mode !== 'direct' && !f.deviceSelected &&
+        !f.deviceIssue && f.instrumentedBuilt) {
       return { session: null, steps: [{ do: 'launch-bridge' }, { do: 'await-bridge' }], blocked: null, satisfied: false }
     }
     if (!f.cortexInstalled) {
@@ -186,6 +201,9 @@ export function planFor(goal: Goal, mode: Mode, f: Facts, quitApp = false): Plan
   }
 
   // connect (and take-over, which is connect with permission to evict)
+  if (f.deviceIssue) {
+    return { session: null, steps: [], blocked: t(`device.${f.deviceIssue}`), satisfied: false }
+  }
   if (!f.devicePresent) {
     return { session: null, steps: [], blocked: t('plan.noDevice'), satisfied: false }
   }
@@ -230,6 +248,7 @@ export function modeSwitch(f: Facts, daemonBusy = false): { allowed: boolean; wh
   if (f.daemonRunning || daemonBusy) {
     return { allowed: false, why: t('mode.locked') }
   }
+  if (f.deviceSelected) return { allowed: false, why: t('device.direct') }
   return { allowed: true, why: null }
 }
 

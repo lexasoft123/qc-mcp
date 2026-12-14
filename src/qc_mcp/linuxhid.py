@@ -28,7 +28,7 @@ import select
 import threading
 import time
 
-from .backend import QC_VID, device_ids, not_found_error
+from .backend import QC_VID, device_ids, identify_devices, select_device
 from .hidbuffer import HIDReportBuffer
 
 SYSFS_HIDRAW = "/sys/class/hidraw"
@@ -66,6 +66,10 @@ def _report_sizes(node):
             return parse_report_sizes(f.read())
     except OSError:
         return 0, 0
+
+
+def _sysfs_device(node):
+    return os.path.realpath(os.path.join(SYSFS_HIDRAW, node, "device"))
 
 
 def parse_report_sizes(desc):
@@ -111,6 +115,7 @@ def enumerate_devices(vid=None, pid=None):
         return []
     out = []
     for node in nodes:
+        sysfs = _sysfs_device(node)
         ev = _uevent(node)
         v, p = _ids(ev.get("HID_ID", ""))
         if v is None:
@@ -120,13 +125,29 @@ def enumerate_devices(vid=None, pid=None):
         if wanted is not None and p not in wanted:
             continue
         in_len, out_len = _report_sizes(node)
+        if _sysfs_device(node) != sysfs:
+            continue                     # a different HID device reused this node
         path = os.path.join("/dev", node)
         out.append({"path": path, "vid": v, "pid": p,
                     "input_len": in_len, "output_len": out_len,
                     "product": ev.get("HID_NAME", ""),
+                    "serial": ev.get("HID_UNIQ", ""),
                     "phys": ev.get("HID_PHYS", ""),
+                    "sysfs": sysfs,
                     "readable": os.access(path, os.R_OK | os.W_OK)})
     return out
+
+
+def protocol_devices(vid, pids, report_size=128):
+    want = report_size + 1
+    devices = []
+    for info in enumerate_devices(vid, pids):
+        lengths = info["input_len"], info["output_len"]
+        # A sysfs USB interface name ends with its interface number (MI_05).
+        interface = os.path.basename(os.path.dirname(info["sysfs"]))
+        if lengths == (want, want) or (lengths == (0, 0) and interface.endswith(".5")):
+            devices.append(dict(info, location=os.path.basename(info["sysfs"])))
+    return identify_devices(devices)
 
 
 def _permission_error(path):
@@ -142,12 +163,14 @@ class LinuxHIDTransport:
     #: noise codes have been seen on this device.
     BENIGN_WRITE_CODES = frozenset({0})
 
-    def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False):
+    def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False, *,
+                 device_id=None):
         self.vid = vid
         #: product ids to accept - the whole family unless the caller pinned one
         self.pids = device_ids(pid)
         #: which one we actually opened; filled in by open()
         self.pid = None
+        self.device_id = device_id
         self.report_size = report_size
         self.seize = seize
         self.path = None
@@ -161,15 +184,9 @@ class LinuxHIDTransport:
 
     # -- lifecycle --
     def open(self):
-        cands = enumerate_devices(self.vid, self.pids)
-        if not cands:
-            raise RuntimeError(not_found_error(self.vid, self.pids))
-        # The protocol collection is the one with report_size+1 reports. Rank by
-        # self.pids order so two attached models resolve the same way every run,
-        # as iohid and winhid do.
+        chosen = select_device(protocol_devices(self.vid, self.pids, self.report_size),
+                               self.device_id, self.vid, self.pids)
         want = self.report_size + 1
-        cands.sort(key=lambda c: self.pids.index(c["pid"]))
-        chosen = next((c for c in cands if c["input_len"] == want), cands[0])
         self.path = chosen["path"]
         self.pid = chosen["pid"]
         self._in_len = chosen["input_len"] or want
@@ -181,6 +198,9 @@ class LinuxHIDTransport:
             raise RuntimeError(_permission_error(self.path)) from None
         except OSError as e:
             raise RuntimeError(f"open {self.path} failed: {e}") from None
+        if _sysfs_device(os.path.basename(self.path)) != chosen["sysfs"]:
+            os.close(fd)
+            raise RuntimeError("The Quad Cortex USB device changed while it was opening")
         if self.seize:
             import fcntl                    # POSIX-only; keeps the module importable on Windows
             try:
@@ -192,6 +212,7 @@ class LinuxHIDTransport:
                     "qc-mcp process - stop it and reconnect") from None
             self.exclusive = True
         self._fd = fd
+        self.device_id = chosen["device_id"]
 
         self._stop.clear()
         # The reader holds its own copy of the fd: close() joins it before

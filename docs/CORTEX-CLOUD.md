@@ -4,6 +4,14 @@ qc-mcp exposes Cortex Cloud search, profiles, download queuing, and management o
 captures owned by the signed-in account. These tools use HTTPS and work without a
 USB connection. Device control still uses the existing `connect` workflow.
 
+## Copy a preset between two connected units
+
+Use [direct USB transfer](../README.md#transfer-a-preset-directly-over-usb)
+to copy a loaded preset into an empty slot without signing in. Install any
+referenced captures and IRs on the receiver first. `cloud_queue_download`
+adds a product to your account queue. Selecting a unit in Patchbay does
+not direct that queue to a particular USB slot.
+
 ## Sign in
 
 In Patchbay, click **Cloud**, enter your email and password, and click
@@ -70,6 +78,22 @@ When switching an existing MCP configuration to shared sign-in, remove its old
 terminal command.
 
 ## Discover and use content
+
+### Terminal search
+
+After signing in, run the following commands with your own search terms.
+Replace `PRESET_ID` with a `productId` from the preset search.
+
+```bash
+qc-mcp cloud search --json --category presets --query "clean" --page 0
+qc-mcp cloud search --json --category captures --query "AC30" --page 0
+qc-mcp cloud preset-details --json --product-id "PRESET_ID"
+```
+
+Both commands require `--json`. Search pages start at zero. These commands
+only inspect Cloud content and leave the device and download queue unchanged.
+
+### Patchbay and MCP
 
 In Patchbay, open **Cloud** after signing in. Choose **Neural Captures** or **Presets**, then search by name, gear, or keyword.
 Expand a result to view its metadata. Preset details include compatibility, blocks,

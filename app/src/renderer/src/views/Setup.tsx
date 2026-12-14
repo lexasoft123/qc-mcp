@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Badge, Button } from '@singz/ui'
 import type { CheckId, Snapshot } from '@shared/types'
+import { deviceIssue } from '@shared/session'
 import { isMac, setupPending } from '../derive.js'
 import { act, say, useProgress } from '../store.js'
 import { T, t, type Key } from '../i18n.js'
@@ -14,6 +15,7 @@ export function Setup({ snap }: { snap: Snapshot }): React.JSX.Element {
   const progress = useProgress()
 
   const pending = setupPending(snap)
+  const issue = deviceIssue(snap)
   const deviceMissing = snap.checks.some((c) => c.id === 'device' && c.status !== 'ok')
 
   const run = async (only?: CheckId): Promise<void> => {
@@ -74,6 +76,7 @@ export function Setup({ snap }: { snap: Snapshot }): React.JSX.Element {
         <span className="grow" />
         <span className="fine">
           {progress?.label
+            ?? (issue ? t(`device.${issue}`) : undefined)
             ?? (deviceMissing
               ? t('setup.plugHint')
               : pending

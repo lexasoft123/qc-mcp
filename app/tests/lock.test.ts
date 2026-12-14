@@ -50,6 +50,22 @@ test('a record whose process is gone is not an owner', () => {
   })
 })
 
+test('explicit device locks never borrow another unit or the legacy lock', () => {
+  withDir((d) => {
+    const socket = join(d, 'daemon.sock')
+    const record = { pid: process.pid, owner: 'daemon', mode: 'direct', socket }
+    writeFileSync(lockPath(socket), JSON.stringify(record))
+    writeFileSync(lockPath(socket, 'mini'), JSON.stringify({ ...record, device_id: 'mini' }))
+    writeFileSync(lockPath(socket, 'full'), JSON.stringify({ ...record, owner: 'mcp', device_id: 'full' }))
+    assert.equal(read(socket, 'mini')?.owner, 'daemon')
+    assert.equal(read(socket, 'full')?.owner, 'mcp')
+    assert.equal(read(socket, 'missing'), null)
+    writeFileSync(lockPath(socket, 'mini'), JSON.stringify({ ...record, device_id: 'full' }))
+    assert.equal(read(socket, 'mini'), null)
+    assert.equal(read(socket)?.owner, 'daemon')
+  })
+})
+
 test('a live record with a nonsense owner or mode is not trusted', () => {
   withDir((d) => {
     const p = lockPath(join(d, 'daemon.sock'))

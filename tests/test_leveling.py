@@ -3,7 +3,9 @@ bench is built on, and how it reads a lane's output block. Fakes stand in for th
 decoded protobuf, so this needs no device."""
 import os
 import sys
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from qc_mcp import leveling  # noqa: E402
@@ -163,6 +165,26 @@ class TestOpenVerifiesRecall(unittest.TestCase):
             with self.assertRaisesRegex(QCError, "did not confirm recall"):
                 leveling.Bench(qc).open("f", 7)
             self.assertEqual(len(sent), 1)
+
+
+class TestDeviceDirectory(unittest.TestCase):
+    def test_bench_fallback_reads_only_the_selected_devices_catalog(self):
+        def device(device_id):
+            qc = Mock(device_id=device_id)
+            qc.list_directory.return_value = {"presets": [
+                {"key": "shared-folder", "files": [{"index": 0, "name": device_id}]}
+            ]}
+            return qc
+
+        first, second = device("first"), device("second")
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+                "QC_CATALOG_JSON": os.path.join(temp, "catalog.json")}):
+            self.assertEqual(leveling.Bench(first).folders()[0]["presets"][0]["name"], "first")
+            self.assertEqual(leveling.Bench(second).folders()[0]["presets"][0]["name"], "second")
+            first.list_directory.side_effect = RuntimeError("device offline")
+            self.assertEqual(leveling.Bench(first).folders()[0]["presets"][0]["name"], "first")
+            first.list_directory.assert_called_once()
+            second.list_directory.assert_called_once()
 
 
 if __name__ == "__main__":

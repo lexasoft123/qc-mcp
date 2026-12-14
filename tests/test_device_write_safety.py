@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from qc_mcp import autolevel, catalog, leveling, preset, protocol as P, server
+from qc_mcp import audio_io, autolevel, catalog, leveling, preset, protocol as P, server
 from qc_mcp.transport import QCError, QuadCortex
 
 
@@ -250,6 +250,7 @@ class OtherSafetyTests(unittest.TestCase):
                 qc, "recall_verified", side_effect=QCError("wrong folder")) as recall, \
              patch.object(autolevel, "measurement_rows") as compare_measure, \
              patch.object(autolevel, "level_current") as leveling_work, \
+             patch.object(audio_io, "require_unambiguous"), \
              patch.object(qc, "save_verified") as save:
             self.assertIn("wrong folder", server.compare_presets(reference_position=0,
                                                                   setlist_key=FOLDER)["error"])
@@ -456,7 +457,8 @@ class OtherSafetyTests(unittest.TestCase):
 
         qc = OfflineDevice()
         bench = leveling.Bench(qc)
-        fake_audio = SimpleNamespace(sampler=lambda: None)
+        fake_audio = SimpleNamespace(sampler=lambda: None,
+                                     require_unambiguous=lambda _device_id: None)
         with patch.object(leveling, "_audio", return_value=(fake_audio, autolevel, None)), \
              patch.object(autolevel, "reamp_routing", return_value=nullcontext()), \
              patch.object(autolevel, "measure", return_value={"lufs_integrated": -18.0}), \

@@ -228,8 +228,9 @@ socket paths in a writable directory. Device IDs based on USB attachment may
 change after replugging. List the units again if an ID becomes unavailable.
 In Patchbay, use the device menu in the header to choose a connected unit.
 Switching devices reconnects a session started by Patchbay to the new target.
-With one unit connected, use Preferences → Connection → Clear selection to
-return to your usual connection mode.
+Choose Preferences → Connection → **Forget saved device** to let Patchbay use
+the only connected Quad Cortex automatically with your usual connection mode.
+If you connect a second unit, choose one in the header.
 USB audio capture and leveling require a single connected unit.
 
 ### Transfer a preset directly over USB

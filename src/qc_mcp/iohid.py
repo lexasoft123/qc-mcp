@@ -7,7 +7,7 @@ import ctypes.util
 import struct
 import threading
 
-from .backend import QC_VID, device_ids, not_found_error
+from .backend import QC_VID, device_ids, identify_devices, select_device
 from .hidbuffer import HIDReportBuffer
 
 CF = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
@@ -22,6 +22,11 @@ CF.CFRetain.restype = VoidP
 CF.CFRelease.argtypes = [VoidP]
 CF.CFStringCreateWithCString.restype = VoidP
 CF.CFStringCreateWithCString.argtypes = [VoidP, ctypes.c_char_p, ctypes.c_uint32]
+CF.CFStringGetCString.restype = ctypes.c_bool
+CF.CFStringGetCString.argtypes = [VoidP, ctypes.c_char_p, CFIndex, ctypes.c_uint32]
+CF.CFStringGetTypeID.restype = ctypes.c_ulong
+CF.CFGetTypeID.restype = ctypes.c_ulong
+CF.CFGetTypeID.argtypes = [VoidP]
 CF.CFNumberCreate.restype = VoidP
 CF.CFNumberCreate.argtypes = [VoidP, ctypes.c_int, VoidP]
 CF.CFNumberGetValue.restype = ctypes.c_bool
@@ -46,14 +51,14 @@ kCFRunLoopRunFinished = 1
 IOKit.IOHIDManagerCreate.restype = VoidP
 IOKit.IOHIDManagerCreate.argtypes = [VoidP, ctypes.c_uint32]
 IOKit.IOHIDManagerSetDeviceMatching.argtypes = [VoidP, VoidP]
-IOKit.IOHIDManagerOpen.restype = ctypes.c_int
-IOKit.IOHIDManagerOpen.argtypes = [VoidP, ctypes.c_uint32]
-IOKit.IOHIDManagerClose.restype = ctypes.c_int
-IOKit.IOHIDManagerClose.argtypes = [VoidP, ctypes.c_uint32]
 IOKit.IOHIDManagerCopyDevices.restype = VoidP
 IOKit.IOHIDManagerCopyDevices.argtypes = [VoidP]
 IOKit.IOHIDDeviceGetProperty.restype = VoidP
 IOKit.IOHIDDeviceGetProperty.argtypes = [VoidP, VoidP]
+IOKit.IOHIDDeviceGetService.restype = ctypes.c_uint32
+IOKit.IOHIDDeviceGetService.argtypes = [VoidP]
+IOKit.IORegistryEntryGetRegistryEntryID.restype = ctypes.c_int
+IOKit.IORegistryEntryGetRegistryEntryID.argtypes = [ctypes.c_uint32, VoidP]
 IOKit.IOHIDDeviceOpen.restype = ctypes.c_int
 IOKit.IOHIDDeviceOpen.argtypes = [VoidP, ctypes.c_uint32]
 IOKit.IOHIDDeviceClose.restype = ctypes.c_int
@@ -99,18 +104,87 @@ def _dev_int(dev, key):
         CF.CFRelease(k)
 
 
+def _dev_serial(dev):
+    key = _cfstr("SerialNumber")
+    try:
+        value = IOKit.IOHIDDeviceGetProperty(dev, key)
+        if value and CF.CFGetTypeID(value) == CF.CFStringGetTypeID():
+            buf = ctypes.create_string_buffer(1024)
+            if CF.CFStringGetCString(value, buf, len(buf), kCFStringEncodingUTF8):
+                return buf.value.decode()
+        return ""
+    finally:
+        CF.CFRelease(key)
+
+
+def _matching_manager(vid):
+    manager = IOKit.IOHIDManagerCreate(None, 0)
+    if not manager:
+        raise RuntimeError("could not create IOHIDManager")
+    # Match the vendor, then filter product and protocol interface in Python.
+    keys = (VoidP * 1)(_cfstr("VendorID"))
+    vals = (VoidP * 1)(_cfnum(vid))
+    match = CF.CFDictionaryCreate(
+        None, ctypes.cast(keys, VoidP), ctypes.cast(vals, VoidP), 1,
+        ctypes.byref(kCFTypeDictionaryKeyCallBacks),
+        ctypes.byref(kCFTypeDictionaryValueCallBacks))
+    IOKit.IOHIDManagerSetDeviceMatching(manager, match)
+    CF.CFRelease(match)
+    CF.CFRelease(keys[0])
+    CF.CFRelease(vals[0])
+    return manager
+
+
+def _devices(manager, vid, pids, report_size):
+    devset = IOKit.IOHIDManagerCopyDevices(manager)
+    if not devset:
+        return []
+    try:
+        arr = (VoidP * CF.CFSetGetCount(devset))()
+        CF.CFSetGetValues(devset, ctypes.cast(arr, VoidP))
+        devices = []
+        for dev in arr:
+            pid = _dev_int(dev, "ProductID")
+            if pid not in pids:
+                continue
+            in_len = _dev_int(dev, "MaxInputReportSize")
+            out_len = _dev_int(dev, "MaxOutputReportSize")
+            if (in_len, out_len) != (report_size + 1, report_size + 1):
+                continue
+            port = (_dev_int(dev, "LocationID") or 0) & 0xffffffff
+            # The registry entry also distinguishes a replacement plugged into this port.
+            entry = ctypes.c_uint64()
+            service = IOKit.IOHIDDeviceGetService(dev)
+            IOKit.IORegistryEntryGetRegistryEntryID(service, ctypes.byref(entry))
+            devices.append({"vid": vid, "pid": pid, "serial": _dev_serial(dev),
+                            "location": f"{port:08x}-{entry.value:x}", "dev": dev})
+        return identify_devices(devices)
+    finally:
+        CF.CFRelease(devset)
+
+
+def protocol_devices(vid, pids, report_size=128):
+    manager = _matching_manager(vid)
+    try:
+        return _devices(manager, vid, pids, report_size)
+    finally:
+        CF.CFRelease(manager)
+
+
 class IOHIDTransport:
     #: IOHIDDeviceSetReport returns a benign 0xe0005000 on this device (the
     #: official app ignores it too) and the data is still sent. Anything else is
     #: a real failure — see transport.send().
     BENIGN_WRITE_CODES = frozenset({0, 0xe0005000})
 
-    def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False):
+    def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False, *,
+                 device_id=None):
         self.vid = vid
         #: product ids to accept - the whole family unless the caller pinned one
         self.pids = device_ids(pid)
         #: which one we actually opened; filled in by open()
         self.pid = None
+        self.device_id = device_id
         self.report_size = report_size
         self.seize = seize
         self.mgr = None
@@ -123,42 +197,22 @@ class IOHIDTransport:
         self._stop = threading.Event()
 
     def open(self):
-        self.mgr = IOKit.IOHIDManagerCreate(None, 0)
-        # Match on the vendor alone and pick the product afterwards: a matching
-        # dictionary can only demand one ProductID, and the family has several.
-        keys = (VoidP * 1)(_cfstr("VendorID"))
-        vals = (VoidP * 1)(_cfnum(self.vid))
-        match = CF.CFDictionaryCreate(
-            None, ctypes.cast(keys, VoidP), ctypes.cast(vals, VoidP), 1,
-            ctypes.byref(kCFTypeDictionaryKeyCallBacks),
-            ctypes.byref(kCFTypeDictionaryValueCallBacks))
-        IOKit.IOHIDManagerSetDeviceMatching(self.mgr, match)
-        CF.CFRelease(match)
-        CF.CFRelease(keys[0])
-        CF.CFRelease(vals[0])
-        if IOKit.IOHIDManagerOpen(self.mgr, 0) != 0:
-            raise RuntimeError("IOHIDManagerOpen failed")
-        devset = IOKit.IOHIDManagerCopyDevices(self.mgr)
-        if not devset:
-            raise RuntimeError(not_found_error(self.vid, self.pids))
+        # IOHIDManagerOpen would open every match. Open only the chosen unit.
+        self.mgr = _matching_manager(self.vid)
         try:
-            n = CF.CFSetGetCount(devset)
-            arr = (VoidP * n)()
-            CF.CFSetGetValues(devset, ctypes.cast(arr, VoidP))
-            # The vendor id also matches unrelated USB audio hardware. Pick
-            # our device by PID order, like winhid and the launcher probe.
-            ours = [(p, d) for p, d in ((_dev_int(d, "ProductID"), d) for d in arr)
-                    if p in self.pids]
-            if not ours:
-                raise RuntimeError(not_found_error(self.vid, self.pids))
-            pid, dev = min(ours, key=lambda t: self.pids.index(t[0]))
+            chosen = select_device(_devices(self.mgr, self.vid, self.pids, self.report_size),
+                                   self.device_id, self.vid, self.pids)
+            dev = chosen["dev"]
             opts = kIOHIDOptionsTypeSeizeDevice if self.seize else kIOHIDOptionsTypeNone
             r = IOKit.IOHIDDeviceOpen(dev, opts)
             if r != 0:
                 raise RuntimeError(f"IOHIDDeviceOpen failed 0x{r & 0xffffffff:08x}")
-            self.pid, self.dev = pid, CF.CFRetain(dev)
-        finally:
-            CF.CFRelease(devset)
+            self.pid, self.dev = chosen["pid"], CF.CFRetain(dev)
+            self.device_id = chosen["device_id"]
+        except Exception:
+            CF.CFRelease(self.mgr)
+            self.mgr = None
+            raise
 
         def _cb(context, result, sender, rtype, report_id, report_ptr, length):
             data = bytes(bytearray(report_ptr[i] for i in range(length)))
@@ -233,6 +287,5 @@ class IOHIDTransport:
             CF.CFRelease(self.dev)
             self.dev = None
         if self.mgr:
-            IOKit.IOHIDManagerClose(self.mgr, 0)
             CF.CFRelease(self.mgr)
             self.mgr = None

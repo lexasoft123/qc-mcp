@@ -3,6 +3,7 @@ catalog. Uses lightweight fakes mimicking decoded File protobuf messages, so it 
 no device, no log, and no protobuf."""
 import os
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from qc_mcp import directory  # noqa: E402
@@ -68,6 +69,16 @@ def test_counts():
     assert c["presets"] == {"folders": 2, "files": 3}
     assert c["captures"] == {"folders": 1, "files": 1}
     assert c["irs"] == {"folders": 1, "files": 1}
+
+
+def test_snapshot_paths_keep_physical_devices_separate():
+    with patch.dict(os.environ, {"QC_CATALOG_JSON": "catalog.json"}):
+        first = directory.snapshot_path("path:../../device-1")
+        second = directory.snapshot_path("serial:device-2")
+        assert directory.snapshot_path() == "catalog.json"
+        assert first != second
+        assert first == directory.snapshot_path("path:../../device-1")
+        assert first.startswith("catalog.json.") and "/" not in first
 
 
 def test_search_preset_gives_load_pointer():

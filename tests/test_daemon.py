@@ -14,6 +14,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from qc_mcp.daemon import Daemon, SocketTransport, endpoint_alive  # noqa: E402
+from qc_mcp.backend import BridgeError  # noqa: E402
 
 
 class FakeIO:
@@ -46,7 +47,8 @@ class FakeQC:
     firmware = "4.1.0"
     device_type = "QC"
 
-    def __init__(self):
+    def __init__(self, device_id="serial:one"):
+        self.device_id = device_id
         self.io = FakeIO()
 
     def close(self):
@@ -121,9 +123,56 @@ class DaemonTest(unittest.TestCase):
             st = io.status()
             self.assertEqual(st["mode"], "direct")
             self.assertEqual(st["firmware"], "4.1.0")
+            self.assertEqual(st["device_id"], self.qc.device_id)
             self.assertGreaterEqual(st["clients"], 1)
         finally:
             io.close()
+
+    def test_device_selection_keeps_two_daemons_isolated(self):
+        second = FakeQC("serial:two")
+        other_path = os.path.join(self.dir, "second.sock")
+        daemon = Daemon(second, other_path, mode="direct")
+        thread = threading.Thread(target=daemon.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(daemon.close)
+        for _ in range(100):
+            if endpoint_alive(other_path):
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("second daemon never started listening")
+
+        a = SocketTransport(self.path, device_id=self.qc.device_id).open()
+        self.addCleanup(a.close)
+        b = SocketTransport(other_path, device_id=second.device_id).open()
+        self.addCleanup(b.close)
+        self.assertEqual(a.device_id, self.qc.device_id)
+        self.assertEqual(b.device_id, second.device_id)
+
+        wrong = SocketTransport(self.path, device_id=second.device_id)
+        with self.assertRaisesRegex(BridgeError, "serves 'serial:one', expected 'serial:two'"):
+            wrong.open()
+        self.assertIsNone(wrong.link)
+
+        a.set_report(0, b"one")
+        b.set_report(0, b"two")
+        self.assertEqual(self.qc.io.written, [(0, b"one", False)])
+        self.assertEqual(second.io.written, [(0, b"two", False)])
+
+    def test_second_listener_cannot_replace_live_daemon(self):
+        second = Daemon(FakeQC("serial:two"), self.path, mode="direct")
+        with self.assertRaisesRegex(BridgeError, "already listening"):
+            second.serve_forever()
+        second.close()
+        self.assertTrue(endpoint_alive(self.path))
+
+    def test_unidentified_daemon_requires_attachment_without_selector(self):
+        self.qc.device_id = None
+        io = SocketTransport(self.path).open()
+        self.addCleanup(io.close)
+        self.assertIsNone(io.device_id)
+        with self.assertRaisesRegex(BridgeError, "did not identify its device"):
+            SocketTransport(self.path, device_id="serial:one").open()
 
 
 if __name__ == "__main__":

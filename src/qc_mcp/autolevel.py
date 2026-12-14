@@ -124,6 +124,10 @@ def reamp_routing(qc, row=0, in_port=IN_PORT_USB_5_6, out_port=OUT_PORT_USB_5_6,
     Always restores, including on error: a preset left listening to USB is silent
     to the player and looks like a broken preset.
     """
+    device_id = getattr(qc, "device_id", None)
+    if device_id is not None:
+        from . import audio_io
+        audio_io.require_unambiguous(device_id)
     ir = row if in_row is None else in_row
     orow = row if out_row is None else out_row
     # Reserve the working grid before a concurrent save can pass its guard.
@@ -314,7 +318,8 @@ class LaneVolumeTrim:
 
 
 # ------------------------------------------------------------- measurement ----
-def measure(di_path=None, perceived=False, in_channels=None, out_channels=None):
+def measure(di_path=None, perceived=False, in_channels=None, out_channels=None, *,
+            device_id=None):
     """Play the reference riff into whatever the grid is currently set to, and measure."""
     from . import audio_io
     import os
@@ -329,7 +334,8 @@ def measure(di_path=None, perceived=False, in_channels=None, out_channels=None):
         out_channels=tuple(out_channels) if out_channels
         else audio_io.DEFAULT_REAMP_CHANNELS,
         in_channels=tuple(in_channels) if in_channels
-        else audio_io.DEFAULT_MEASURE_CHANNELS)
+        else audio_io.DEFAULT_MEASURE_CHANNELS,
+        device_id=device_id)
     return loudness.analyze(rec, rate, perceived=perceived)
 
 
@@ -388,8 +394,9 @@ def level_current(qc, target=DEFAULT_TARGET_LUFS, metric="lufs",
            "row": row, "in_row": in_row, "out_row": out_row,
            "iterations": [], "written": False}
 
+    device_id = getattr(qc, "device_id", None)
     with reamp_routing(qc, in_row=in_row, out_row=out_row, expected=expected):
-        first = measure(di_path=di_path, perceived=perceived)
+        first = measure(di_path=di_path, perceived=perceived, device_id=device_id)
         if first.get("error"):
             out["error"] = first["error"]
             out["measurement"] = first
@@ -441,7 +448,7 @@ def level_current(qc, target=DEFAULT_TARGET_LUFS, metric="lufs",
             require_active(qc, expected)
             current = knob.write(want)
             out["written"] = True
-            res = measure(di_path=di_path, perceived=perceived)
+            res = measure(di_path=di_path, perceived=perceived, device_id=device_id)
             if res.get("error"):
                 out["error"] = res["error"]
                 break
@@ -526,6 +533,7 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
     unity = catalog.to_norm(GAIN_HASH, GAIN_LEVEL, 0.0)
     assigned, values = (False, [unity] * MAX_SCENES) if col is None else _trim_values(qc, row, col)
     trims = {}
+    device_id = getattr(qc, "device_id", None)
     with reamp_routing(qc, in_row=in_row, out_row=out_row, expected=expected):
         try:
             for scene in wanted:
@@ -536,7 +544,7 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
                     out["scenes"].append({"scene": scene, "skipped": error})
                     out["error"] = error
                     break
-                res = measure(di_path=di_path, perceived=perceived)
+                res = measure(di_path=di_path, perceived=perceived, device_id=device_id)
                 if res.get("error"):
                     out["scenes"].append({"scene": scene, "skipped": res["error"]})
                     continue

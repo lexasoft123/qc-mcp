@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import type { SessionLock } from '../shared/types.js'
 
@@ -15,7 +16,10 @@ import type { SessionLock } from '../shared/types.js'
  * back, so a daemon that was SIGKILLed leaves no lasting lie.
  */
 
-export const lockPath = (socket: string): string => join(dirname(socket), 'session.json')
+export const lockPath = (socket: string, deviceId?: string | null): string =>
+  join(dirname(socket), deviceId
+    ? `session-${createHash('sha256').update(deviceId).digest('hex')}.json`
+    : 'session.json')
 
 function alive(pid: number): boolean {
   if (!pid || pid <= 0) return false
@@ -29,15 +33,16 @@ function alive(pid: number): boolean {
 }
 
 /** The live owner, or null. Never throws: an unreadable lock is no lock. */
-export function read(socket: string): SessionLock | null {
+export function read(socket: string, deviceId?: string | null): SessionLock | null {
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(lockPath(socket), 'utf8'))
+    raw = JSON.parse(readFileSync(lockPath(socket, deviceId), 'utf8'))
   } catch {
     return null
   }
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
+  if (deviceId && r.device_id !== deviceId) return null
   const pid = Number(r.pid)
   if (!alive(pid)) return null
   const owner = r.owner

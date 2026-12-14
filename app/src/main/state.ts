@@ -7,14 +7,14 @@ import * as prefsStore from './prefs.js'
 import { Daemon } from './daemon.js'
 import { IS_MAC, PLATFORM, QC_PIDS, QC_VID, findRepo, pathsFor } from './paths.js'
 import * as lock from './lock.js'
-import { backendReady, cortexPid, findPython, hasClang, pythonDetail, readCortex, readDevice } from './system.js'
+import { backendReady, cortexPid, findPython, hasClang, pythonDetail, readCortex, readDevice, readUsbDevices } from './system.js'
 import { clear as clearUpdate, version } from './updater.js'
 import { exists } from './util.js'
 
 /** 0x880a — how the checklist prints a USB id. */
 const hex = (n: number): string => `0x${n.toString(16).padStart(4, '0')}`
 
-let prefs: Prefs = prefsStore.DEFAULTS
+let prefs: prefsStore.SavedPrefs = prefsStore.DEFAULTS
 let paths = pathsFor(process.cwd())
 let daemon: Daemon
 let snapshot: Snapshot | null = null
@@ -74,12 +74,17 @@ export function init(): void {
   paths = pathsFor(findRepo(prefs.repo), prefs.cortex)
   daemon = new Daemon(paths)
   daemon.setMode(prefs.mode)
+  daemon.setDevice(prefs.deviceId)
 }
 
 export const current = (): Snapshot | null => snapshot
 export const getPaths = (): typeof paths => paths
-export const getPrefs = (): Prefs => prefs
+export const getPrefs = (): Prefs => {
+  const { deviceBenches, ...visible } = prefs
+  return prefs.deviceId ? { ...visible, bench: deviceBenches?.[prefs.deviceId] ?? [] } : visible
+}
 export const getDaemon = (): Daemon => daemon
+export const readLock = () => lock.read(paths.socket, prefs.deviceId)
 
 function checksFrom(
   python: Awaited<ReturnType<typeof findPython>>,
@@ -174,7 +179,11 @@ export async function refresh(deep = false): Promise<Snapshot> {
   }
 
   // the only things that can change between two polls
-  const [present, proc] = await Promise.all([readDevice(false), cortexPid(paths.repo)])
+  const [devices, proc] = await Promise.all([
+    slow.backendReady ? readUsbDevices(paths) : Promise.resolve(null),
+    cortexPid(paths.repo)
+  ])
+  const fallback = devices === null && !slow.backendReady ? await readDevice(false) : null
   const python = slow.python
   const clang = slow.clang
   // runningInstrumented is LIVE, not slow: it flips the moment run-bridge.sh
@@ -186,11 +195,19 @@ export async function refresh(deep = false): Promise<Snapshot> {
     pid: proc.pid,
     runningInstrumented: proc.instrumented
   }
-  const device = { ...slow.device, present: present.present }
   const targets = clients.list()
   daemon.setClients(targets.filter((c) => c.installed).map((c) => c.name))
 
   const info = daemon.info()
+  const selected = prefs.deviceId ?? info.deviceId
+  const usb = selected ? devices?.find((d) => d.id === selected)
+    : devices?.length === 1 ? devices[0] : undefined
+  const device: Snapshot['device'] = !selected && fallback
+    ? { ...slow.device, present: fallback.present }
+    : {
+        present: selected ? Boolean(usb) : Boolean(devices?.length),
+        model: usb?.model ?? null, serial: usb?.serial ?? null, firmware: null
+      }
   // A plan in flight IS the session starting, even while its last step — the
   // daemon itself — has not been reached. Reporting 'stopped' through twenty
   // seconds of launching is what let the poll re-enter and start a second one.
@@ -208,13 +225,14 @@ export async function refresh(deep = false): Promise<Snapshot> {
     paths,
     // The one record that says who holds the device. Everything that used to be
     // inferred — is a daemon up, in what mode, did we start it — is read here.
-    lock: lock.read(paths.socket),
+    lock: readLock(),
     checks: checksFrom(python, slow.backendReady, clang, cortex, device, targets),
     clients: targets,
     daemon: info,
     cortex,
     device,
-    prefs,
+    devices,
+    prefs: getPrefs(),
     bridgeGaveUp
   }
   return snapshot
@@ -237,9 +255,15 @@ export function push(deep = false): Promise<Snapshot> {
 }
 
 export function updatePrefs(patch: Partial<Prefs>): void {
+  if (patch.bench !== undefined && prefs.deviceId) {
+    const { bench, ...rest } = patch
+    prefs = { ...prefs, deviceBenches: { ...prefs.deviceBenches, [prefs.deviceId]: bench } }
+    patch = rest
+  }
   prefs = { ...prefs, ...patch }
   prefsStore.save(prefs)
   if (patch.mode) daemon.setMode(patch.mode)
+  if (patch.deviceId !== undefined) daemon.setDevice(prefs.deviceId)
   // The checklist is rebuilt on every refresh, so the next push speaks the
   // new language; the renderer switches on the snapshot's `locale`.
   if (patch.language !== undefined) applyLocale()

@@ -1,11 +1,10 @@
 import type { Goal, Facts, Plan } from '../shared/session.js'
 import type { Outcome, SessionOps } from '../shared/run-plan.js'
 import type { Mode, SessionLock, Snapshot } from '../shared/types.js'
-import { planFor } from '../shared/session.js'
+import { deviceIssue, planFor } from '../shared/session.js'
 import { runPlan } from '../shared/run-plan.js'
 import { singleFlight } from '../shared/once.js'
 import * as cortex from './cortex.js'
-import { read as readLock } from './lock.js'
 import * as state from './state.js'
 import { IS_MAC, PLATFORM } from './paths.js'
 import { sleep } from './util.js'
@@ -26,6 +25,8 @@ export function factsFrom(s: Snapshot, bridgeReady: boolean, serving = false): F
     heldBy: heldFrom(s.lock, serving),
     platform: s.platform,
     devicePresent: s.device.present,
+    deviceSelected: Boolean(s.prefs.deviceId),
+    deviceIssue: deviceIssue(s),
     cortexInstalled: s.cortex.installed,
     cortexRunning: s.cortex.running,
     cortexInstrumented: Boolean(s.cortex.runningInstrumented),
@@ -61,7 +62,7 @@ export async function facts(): Promise<Facts> {
   const ready = IS_MAC ? await cortex.bridgeReady(state.getPaths().repo) : snap.cortex.running
   // Ask the endpoint, do not assume it from the file: a socket outlives the
   // process that made it, and a process can outlive its socket.
-  const serving = snap.lock ? await state.getDaemon().reachable() : false
+  const serving = snap.lock?.socket === snap.paths.socket ? await state.getDaemon().reachable() : false
   return factsFrom(snap, ready, serving)
 }
 
@@ -81,7 +82,7 @@ function opsWith(note: (label: string) => void): SessionOps {
       // pid is being sent a signal, and the record could be seconds old — long
       // enough for that owner to have exited and the number to have been
       // reused by something innocent.
-      const err = await state.getDaemon().evict(readLock(paths().socket))
+      const err = await state.getDaemon().evict(state.readLock())
       await state.push()
       return err
     },

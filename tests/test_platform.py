@@ -9,6 +9,7 @@ import ctypes
 import inspect
 import os
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -222,8 +223,8 @@ def test_windows_auto_shares_even_with_cortex_control_shut():
     opened = {}
 
     class FakeQC:
-        def __init__(self, bridge=False, share=False, require_riding=False):
-            opened.update(bridge=bridge, share=share)
+        def __init__(self, bridge=False, share=False, require_riding=False, device_id=None):
+            opened.update(bridge=bridge, share=share, require_riding=require_riding)
         def open(self, handshake=True):
             raise RuntimeError("stop here - we only care about the mode choice")
 
@@ -243,15 +244,14 @@ def test_windows_auto_shares_even_with_cortex_control_shut():
         import qc_mcp.server as S
         for cortex_up in (False, True):
             opened.clear()
-            real_bridge, S._bridge_running = S._bridge_running, lambda: cortex_up
-            try:
+            with patch.object(B, "list_devices", return_value=[]), \
+                 patch.object(S, "_cortex_running", return_value=cortex_up), \
+                 patch.object(S, "_wait_shared_handle", return_value=None):
                 try:
                     D.serve("unused.sock", mode="auto")
                 except RuntimeError:
                     pass
-            finally:
-                S._bridge_running = real_bridge
-            assert opened == {"bridge": False, "share": True}, \
+            assert opened == {"bridge": False, "share": True, "require_riding": cortex_up}, \
                 f"Cortex Control running={cortex_up} should still share, got {opened}"
     finally:
         T.QuadCortex, D.sys = real_qc, real_sys
@@ -379,6 +379,50 @@ def test_enumerate_filters_on_the_whole_family():
     finally:
         winhid._interface_paths, winhid._probe, winhid._load = (
             real_paths, real_probe, real_load)
+
+
+def test_device_ids_deduplicate_serials_and_require_an_exact_match():
+    raw = [{"vid": B.QC_VID, "pid": 0x880A, "serial": "shared", "location": str(i)}
+           for i in range(3)]
+    raw[2]["serial"] = "unique"
+    candidates = B.identify_devices(raw)
+    ids = [d["device_id"] for d in candidates]
+    assert ids == ["usb:152a:880a:0", "usb:152a:880a:1", "serial:152a:880a:unique"]
+    assert B.select_device(candidates[::-1], ids[1], B.QC_VID, B.device_ids()) == candidates[1]
+    for selector in (None, "serial:152a:880a:shared", "usb:152a:880a:9"):
+        try:
+            B.select_device(candidates, selector, B.QC_VID, B.device_ids())
+        except RuntimeError as err:
+            assert "device" in str(err).lower()
+        else:
+            raise AssertionError(f"Unexpected device selected for {selector!r}")
+
+
+def test_windows_targets_busy_protocol_collection_without_falling_back():
+    rows = [
+        {"vid": B.QC_VID, "pid": 0x880A, "path": path,
+         "input_len": size, "output_len": size}
+        for path, size in [("hid#vid_152a&pid_880a&mi_05#a", 129),
+                           ("hid#vid_152a&pid_880a&mi_05#b", 0),
+                           ("hid#vid_152a&pid_880a&mi_04#b", 0)]
+    ]
+    with patch.object(winhid, "enumerate_devices", return_value=rows), \
+         patch.object(winhid, "_load"), patch.object(winhid, "_k32") as driver, \
+         patch.object(winhid, "_err", return_value=winhid.ERROR_SHARING_VIOLATION):
+        devices = winhid.protocol_devices(B.QC_VID, B.device_ids())
+        assert [d["path"] for d in devices] == [d["path"] for d in rows[:2]]
+        rows[1].update(input_len=129, output_len=129, serial="test-serial")
+        available = winhid.protocol_devices(B.QC_VID, B.device_ids())
+        assert available[1]["device_id"] == devices[1]["device_id"]
+        rows[1].update(input_len=0, output_len=0, serial="")
+        driver.CreateFileW.return_value = winhid.INVALID_HANDLE_VALUE
+        try:
+            winhid.WinHIDTransport(seize=True, device_id=devices[1]["device_id"]).open()
+        except RuntimeError as err:
+            assert "already open exclusively" in str(err)
+        else:
+            raise AssertionError("Expected the selected interface to refuse exclusive access")
+        assert [call.args[0] for call in driver.CreateFileW.call_args_list] == [rows[1]["path"]]
 
 
 def test_output_reports_are_padded_to_the_exact_report_length():

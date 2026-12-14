@@ -194,7 +194,8 @@ class Device:
 
 def wire(device, source="chords"):
     """Point autolevel.measure at the model instead of an audio interface."""
-    def fake(di_path=None, perceived=False, in_channels=None, out_channels=None):
+    def fake(di_path=None, perceived=False, in_channels=None, out_channels=None, *,
+             device_id=None):
         return device.amp.measure(source)
     autolevel.measure = fake
     return fake

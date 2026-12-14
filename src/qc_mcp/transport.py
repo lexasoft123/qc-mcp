@@ -45,7 +45,8 @@ class QuadCortex:
     managed_direct = False
 
     def __init__(self, session_id="claudemcp0000000000000000000000", bridge=False,
-                 share=False, io=None, require_riding=False, managed_direct=False):
+                 share=False, io=None, require_riding=False, managed_direct=False,
+                 device_id=None):
         # Three ways in, all behind the same backend API:
         #   bridge=True  share Cortex Control's session through the interposer
         #                (macOS: the app seizes the device, so this is the only way)
@@ -63,14 +64,17 @@ class QuadCortex:
         self.riding = False
         self.attached = io is not None
         self.managed_direct = managed_direct and not (bridge or share or self.attached)
+        if device_id is not None and (bridge or share or self.attached):
+            raise QCError("Device selection requires a direct USB-HID connection")
+        target = {"device_id": device_id} if device_id is not None else {}
         if io is not None:
             self.io = io
         elif bridge:
             self.io = open_bridge()
         elif self.managed_direct:
-            self.io = DirectHID(open_hid(seize=True, finish_cancellation=True))
+            self.io = DirectHID(open_hid(seize=True, finish_cancellation=True, **target))
         else:
-            self.io = open_hid(seize=not share)
+            self.io = open_hid(seize=not share, **target)
         self._rx = P.Reassembler()
         # High, distinctive base so our request_ids never collide with Cortex
         # Control's (small, incrementing) ids when sharing its session in bridge mode.
@@ -99,6 +103,10 @@ class QuadCortex:
         # a non-zero count here mean our frames are not reaching the device.
         self.write_errors = 0
         self.last_write_error = None
+
+    @property
+    def device_id(self):
+        return getattr(self.io, "device_id", None)
 
     # -- lifecycle --
     def open(self, handshake=True, *, verify_direct=False, expected_serial=""):
@@ -1384,7 +1392,7 @@ class QuadCortex:
 
     @_serialized
     def save_verified(self, name="", folder_key="", position=None, overwrite=False,
-                      expected=None):
+                      expected=None, *, expected_preset=None):
         """Commit the live grid only with a known pointer and live slot record."""
         if getattr(self, "_reamp_incomplete", False):
             raise QCError("cannot save while temporary reamp routing may remain")
@@ -1411,8 +1419,11 @@ class QuadCortex:
         name = name or before["name"]
         if not name or not name.strip():
             raise QCError("pass a preset name to save to an empty slot")
-        if self.get_current_preset() is None or self.get_setlist_position() != active:
+        working = self.get_current_preset()
+        if working is None or self.get_setlist_position() != active:
             raise QCError("could not verify the working preset before saving")
+        if expected_preset is not None and working != expected_preset:
+            raise QCError("the working preset changed before saving")
         rid = self.write_preset_file(folder, index, name)
         committed = self._save_confirmation(rid, folder, index, name)
         after = self._read_save_folder(folder)[index]

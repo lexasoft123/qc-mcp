@@ -104,6 +104,55 @@ body::after {
   font-size: 11.5px; color: var(--sz-dim); white-space: nowrap;
 }
 
+.device-selector {
+  --device-icon-width: 28px;
+  position: relative; flex: none; -webkit-app-region: no-drag;
+}
+.device-trigger, .device-list button {
+  display: grid; align-items: center; gap: 8px; color: var(--sz-dim);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.device-trigger {
+  grid-template-columns: var(--device-icon-width) minmax(0, 1fr) 11px;
+  width: 176px;
+  padding: 4px 7px; border: 1px solid var(--sz-line); border-radius: 6px;
+  background: transparent; font-size: 11.5px;
+}
+.device-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-icon { display: block; width: var(--device-icon-width); height: 21px; }
+.device-trigger .device-chevron { width: 11px; height: 11px; }
+.device-trigger:hover, .device-trigger[aria-expanded=true] { color: var(--sz-accent); }
+.device-list {
+  position: absolute; z-index: 20; top: calc(100% + 6px); right: 0;
+  width: min(250px, 85vw); max-height: 60vh; overflow-y: auto;
+  padding: 5px; border: 1px solid var(--sz-line); border-radius: 8px;
+  background: var(--sz-panel, #221d19); box-shadow: 0 8px 24px #0007;
+}
+.device-list button {
+  grid-template-columns: var(--device-icon-width) minmax(0, 1fr) 14px;
+  width: 100%; min-height: 42px; padding: 5px 8px; border: 0; border-radius: 5px;
+  background: transparent;
+}
+.device-list button:hover:not(:disabled), .device-list button[aria-current] {
+  background: color-mix(in srgb, var(--sz-accent) 10%, transparent); color: var(--sz-accent);
+}
+.device-list button:disabled { opacity: 0.5; cursor: default; }
+.device-list b, .device-list small { display: block; overflow-wrap: anywhere; }
+.device-list small { color: var(--sz-faint); font-size: 10px; }
+.device-list i { justify-self: center; font-style: normal; }
+.device-list p { margin: 5px 8px; color: var(--sz-faint); font-size: 11px; }
+@media (max-width: 1060px) {
+  .titlebar { gap: 8px; }
+  .titlebar .mode-seg button { padding-inline: 9px; }
+  .tb-session-label { display: none; }
+}
+@media (max-width: 920px) {
+  .titlebar { height: auto; min-height: 52px; flex-wrap: wrap; padding-block: 8px; }
+  .titlebar > .mode-seg { flex: 1 0 100%; order: 1; }
+  .titlebar > .mode-seg button { flex: 1; }
+  .tb-cloud-label { display: none; }
+}
+
 /* ————————————————————————————————— views ————— */
 
 /* `min-height: 0` is what makes overflow-y actually scroll: a flex item

@@ -1,7 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { connect } from 'node:net'
-import { mkdirSync, readFileSync, unlinkSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
 import type { DaemonInfo, Mode, Paths, SessionMode } from '../shared/types.js'
 import { read as readLock } from './lock.js'
 import { IS_MAC } from './paths.js'
@@ -13,10 +12,8 @@ import { t } from '../shared/i18n/index.js'
  * (directly, or through Cortex Control's session) and serves every MCP client
  * over one socket.
  *
- * The daemon entry point is the ONE piece of this launcher that the qc-mcp
- * package does not ship yet: `qc-mcp` today is a stdio MCP server started by
- * each client. This module is written against the contract the server needs to
- * grow, and reports honestly when the installed build does not have it:
+ * The daemon opens either the selected USB unit or the legacy single-device
+ * session. Both use the same endpoint for Patchbay and its registered clients:
  *
  *     qc-mcp --daemon --socket <path>     hold the device, serve clients
  *     qc-mcp --attach --socket <path>     stdio shim that proxies to the daemon
@@ -34,20 +31,19 @@ function portFor(socketPath: string): number {
   }
 }
 
-/** Who the lock says holds the device, in the shape evict() wants. */
-const lockOwner = (socket: string): { pid: number; owner: string } | null => {
-  const l = readLock(socket)
-  return l ? { pid: l.pid, owner: l.owner } : null
+interface DaemonStatus {
+  pid: number
+  mode: SessionMode
+  deviceId: string | null
 }
 
 export class Daemon {
   private child: ChildProcess | null = null
   /** Running, but not ours: adopted rather than spawned. */
   private external = false
-  /** The endpoint the RUNNING process was spawned with. `paths` can change
-   *  under us (the poll re-reads Preferences), and cleaning up the new path
-   *  would leave the real socket behind for endpointUp() to believe in. */
-  private liveSocket: string | null = null
+  private deviceId: string | null = null
+  private requestedDevice: string | null = null
+  private externalPid: number | null = null
   private startedAt: number | null = null
   private supported = true
   private error: string | null = null
@@ -60,10 +56,16 @@ export class Daemon {
    *  return instantly on `state !== 'stopped'`, so its caller reported a
    *  finished connect over a start that was still in flight. */
   private starting: Promise<void> | null = null
+  private stopping: Promise<void> | null = null
 
   constructor(private paths: Paths) {}
 
   setPaths(paths: Paths): void { this.paths = paths }
+  setDevice(id: string | null): void {
+    if (id === this.requestedDevice) return
+    this.requestedDevice = id
+    this.error = null
+  }
   setMode(mode: Mode): void { this.mode = mode }
   setClients(names: string[]): void { this.clientNames = names }
 
@@ -75,6 +77,7 @@ export class Daemon {
       socket: this.paths.socket,
       mode: this.mode,
       session: this.session,
+      deviceId: this.deviceId,
       external: this.external,
       supported: this.supported,
       error: this.error,
@@ -109,36 +112,65 @@ export class Daemon {
    * rude and confusing: the UI said "stopped" while the device was plainly in
    * use. Connecting is the only honest test; the socket file existing is not.
    */
-  private probe(timeoutMs = 700): Promise<boolean> {
-    if (!IS_MAC) return Promise.resolve(false)
+  private status(): Promise<DaemonStatus | null> {
+    if (!exists(this.paths.socket)) return Promise.resolve(null)
+    const port = IS_MAC ? 0 : portFor(this.paths.socket)
+    if (!IS_MAC && !port) return Promise.resolve(null)
     return new Promise((resolve) => {
-      const sock = connect(this.paths.socket)
-      const done = (ok: boolean): void => {
-        sock.removeAllListeners()
+      const sock = IS_MAC ? connect(this.paths.socket) : connect(port, '127.0.0.1')
+      let buffer = ''
+      const done = (status: DaemonStatus | null): void => {
         sock.destroy()
-        resolve(ok)
+        resolve(status)
       }
-      sock.setTimeout(timeoutMs, () => done(false))
-      sock.once('connect', () => done(true))
-      sock.once('error', () => done(false))
+      sock.setEncoding('utf8')
+      sock.setTimeout(1000, () => done(null))
+      sock.once('connect', () => sock.write('{"id":1,"op":"status"}\n'))
+      sock.once('error', () => done(null))
+      sock.once('end', () => done(null))
+      sock.on('data', (chunk) => {
+        buffer += String(chunk)
+        const line = buffer.indexOf('\n')
+        if (line < 0 && buffer.length < 4096) return
+        try {
+          const s = JSON.parse(buffer.slice(0, line))
+          if (s?.ok === true && s.id === 1 && Number.isInteger(s.pid) && s.pid > 0 &&
+              (s.mode === 'bridge' || s.mode === 'shared' || s.mode === 'direct')) {
+            done({ pid: s.pid, mode: s.mode, deviceId: typeof s.device_id === 'string' ? s.device_id : null })
+            return
+          }
+        } catch { /* endpoint did not return a daemon status */ }
+        done(null)
+      })
     })
+  }
+
+  private matches(status: DaemonStatus): boolean {
+    return this.requestedDevice === null ||
+      (status.deviceId === this.requestedDevice && status.mode === 'direct')
   }
 
   /** Does the endpoint answer? The socket FILE existing proves nothing — it
    *  outlives the process that made it, and a process can outlive its socket. */
-  reachable(): Promise<boolean> { return this.endpointUp() }
+  async reachable(): Promise<boolean> {
+    const status = await this.status()
+    return status !== null && this.matches(status)
+  }
 
   /** Take over reporting for a daemon we did not spawn. */
-  private adopt(onChange: () => void): void {
+  private adopt(status: DaemonStatus, onChange: () => void): void {
     this.state = 'running'
     this.external = true
     this.error = null
     this.startedAt = this.startedAt ?? Date.now()
-    this.liveSocket = this.paths.socket
+    this.externalPid = status.pid
+    this.session = status.mode
+    this.deviceId = status.deviceId
     onChange()
   }
 
   start(onChange: () => void): Promise<void> {
+    if (this.stopping) return this.stopping.then(() => this.start(onChange))
     if (this.starting) return this.starting
     if (this.state === 'running') return Promise.resolve()
     const run = this.begin(onChange).finally(() => { this.starting = null })
@@ -147,7 +179,15 @@ export class Daemon {
   }
 
   private async begin(onChange: () => void): Promise<void> {
-    if (await this.probe()) { this.adopt(onChange); return }
+    const existing = await this.status()
+    if (existing) {
+      if (this.matches(existing)) this.adopt(existing, onChange)
+      else {
+        this.error = t('device.endpointBusy')
+        onChange()
+      }
+      return
+    }
     if (!exists(this.paths.bin)) {
       this.error = t('daemon.notInstalled', { bin: this.paths.bin })
       onChange()
@@ -158,40 +198,28 @@ export class Daemon {
     this.session = null
     onChange()
 
-    if (IS_MAC) {
-      try { mkdirSync(dirname(this.paths.socket), { recursive: true }) } catch { /* already there */ }
-      try { unlinkSync(this.paths.socket) } catch { /* no stale socket */ }
-    }
-
     const socketPath = this.paths.socket
-    this.liveSocket = socketPath
+    const target = this.requestedDevice === null ? [] : ['--device', this.requestedDevice]
     let stderr = ''
     // --launched-by is what makes the lock able to say "ours": everything else
     // on this machine that opens the device is somebody's to take over, not
     // ours to stop.
     const child = spawn(this.paths.bin,
-      ['--daemon', '--socket', socketPath, '--mode', this.mode, '--launched-by', 'patchbay'], {
+      ['--daemon', '--socket', socketPath, '--mode', this.mode, '--launched-by', 'patchbay', ...target], {
       cwd: this.paths.repo,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: false
     })
     this.child = child
-    // The daemon announces what it resolved on stdout:
-    //   qc-mcp daemon listening on <path> (mode=bridge|shared|direct, firmware=…)
-    // Without reading it every view has to guess from the preference, and `auto`
-    // then reads as bridge even when the daemon opened the device directly.
-    child.stdout?.on('data', (d) => {
-      const m = /\bmode=(bridge|shared|direct)\b/.exec(String(d))
-      if (m && m[1] !== this.session) {
-        this.session = m[1] as SessionMode
-        onChange()
-      }
-    })
+    child.stdout?.resume()
     child.stderr?.on('data', (d) => { stderr += String(d) })
     child.on('error', (e) => { stderr += String(e) })
-    child.on('exit', () => {
+    child.on('close', () => {
+      if (this.child !== child) return
       this.child = null
       this.startedAt = null
+      this.session = null
+      this.deviceId = null
       if (this.state !== 'stopped') {
         this.state = 'stopped'
         this.error = (lastErrorLine(stderr) ?? '').slice(0, 400) || t('daemon.exited')
@@ -208,8 +236,12 @@ export class Daemon {
     const deadline = Date.now() + startupMs
     while (Date.now() < deadline) {
       if (this.child === null) return
-      if (await this.endpointUp()) {
+      const status = await this.status()
+      if (status && status.pid === child.pid && this.matches(status)) {
+        if (this.child !== child) return
         this.state = 'running'
+        this.session = status.mode
+        this.deviceId = status.deviceId
         this.startedAt = Date.now()
         onChange()
         return
@@ -220,7 +252,7 @@ export class Daemon {
     // error is (handled on 'exit'). Leave `supported` alone so one slow start
     // does not disable autoconnect for the rest of the session.
     this.error = t('daemon.timeout', { socket: socketPath, bin: this.paths.bin })
-    this.stop()
+    await this.stop()
     onChange()
   }
 
@@ -260,32 +292,42 @@ export class Daemon {
    * failed on a device that was plainly in use. Now an adopted daemon is stopped
    * by pid, and a socket we did not create is never removed.
    */
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping
+    const work = this.end().finally(() => { this.stopping = null })
+    this.stopping = work
+    return work
+  }
+
+  private async end(): Promise<void> {
     const wasExternal = this.external
     const child = this.child
     this.state = 'stopped'
     this.startedAt = null
     this.session = null
+    this.deviceId = null
     this.child = null
     this.external = false
 
     if (child && child.pid) {
-      try { child.kill('SIGTERM') } catch { /* already gone */ }
-      setTimeout(() => { try { child.kill('SIGKILL') } catch { /* already gone */ } }, 2000)
+      if (child.exitCode !== null || child.signalCode !== null) return
+      await new Promise<void>((resolve) => {
+        const timeout = setTimeout(() => { child.kill('SIGKILL') }, 2000)
+        child.once('exit', () => { clearTimeout(timeout); resolve() })
+        child.kill('SIGTERM')
+      })
     } else if (wasExternal) {
       // Adopted: no child to kill, so use the pid in the lock. `pkill -f
       // 'qc-mcp --daemon'` used to stand in for this — every daemon on the
       // machine, and never the MCP server that had opened the device itself.
-      await this.evict(lockOwner(this.paths.socket))
+      const owner = readLock(this.paths.socket, this.requestedDevice)
+      const pid = this.externalPid
+      this.externalPid = null
+      if (owner?.pid !== pid || owner.owner !== 'daemon') return
+      await this.evict(owner)
       // it owns the socket, so it cleans up after itself; wait for the endpoint
       // to actually close rather than deleting the file and calling it stopped
       for (let i = 0; i < 25 && (await this.endpointUp()); i++) await sleep(200)
-      this.liveSocket = null
-      return
     }
-
-    const socketPath = this.liveSocket
-    this.liveSocket = null
-    if (IS_MAC && socketPath) { try { unlinkSync(socketPath) } catch { /* nothing to clean */ } }
   }
 }

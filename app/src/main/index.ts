@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import type { CheckId, Mode, Prefs, Progress, Snapshot } from '../shared/types.js'
 import type { Goal } from '../shared/session.js'
 import {
-  BRIDGE_RETRY_LIMIT, bridgeDiedYoung, modeSwitch, shouldAutoconnect
+  BRIDGE_RETRY_LIMIT, bridgeDiedYoung, deviceIssue, modeSwitch, setupRequired, shouldAutoconnect
 } from '../shared/session.js'
 import * as clients from './clients.js'
 import * as cortex from './cortex.js'
@@ -22,12 +22,22 @@ import { cloudAuth, cloudPresetDetails, searchCloud } from './cloud.js'
 let win: BrowserWindow | null = null
 let ticker: NodeJS.Timeout | null = null
 let leveling: Leveling | null = null
+let changingDevice = false
+
+function stopBench(): void {
+  leveling?.stop()
+  leveling = null
+}
 
 /** The bench, built on first use and always pointed at the current paths. */
 function bench(): Leveling {
+  if (changingDevice || state.getDaemon().info().state !== 'running') {
+    throw new Error(t('device.benchDisconnected'))
+  }
   if (!leveling) {
-    leveling = new Leveling(state.getPaths())
-    leveling.onEvent((e) => emit('leveling:event', e))
+    const active = new Leveling(state.getPaths())
+    leveling = active
+    active.onEvent((e) => { if (leveling === active) emit('leveling:event', e) })
   } else {
     leveling.setPaths(state.getPaths())
   }
@@ -223,6 +233,8 @@ function handlers(): void {
   // daemon, launch the app, write a preference — and pressing them in an order
   // nobody had thought about left the app describing a session it did not have.
   const pursue = async (goal: Goal, mode?: Mode): Promise<Snapshot> => {
+    if (changingDevice) return state.current() ?? state.refresh()
+    if (goal === 'disconnect' || goal === 'take-over') stopBench()
     if (goal === 'disconnect') stayDisconnected = true
     if (goal === 'connect' || goal === 'take-over') {
       stayDisconnected = false
@@ -247,10 +259,31 @@ function handlers(): void {
   ipcMain.handle('session:plan', (_e, goal: Goal, mode?: Mode) => session.preview(goal, mode))
 
   ipcMain.handle('daemon:start', () => pursue('connect'))
-  ipcMain.handle('daemon:stop', async () => {
-    // the bench is an attached client of that session — it cannot outlive it
-    leveling?.stop()
-    return pursue('disconnect')
+  ipcMain.handle('daemon:stop', () => pursue('disconnect'))
+
+  ipcMain.handle('device:select', async (_e, id: unknown) => {
+    if (id !== null && typeof id !== 'string') throw new Error(t('device.missing'))
+    if (id === state.getPrefs().deviceId) return state.current() ?? state.refresh()
+    if (changingDevice || session.busy()) throw new Error(t('device.switchBusy'))
+    let reconnect = false
+    changingDevice = true
+    try {
+      const snap = await state.refresh()
+      if (id !== null && !snap.devices?.some((d) => d.id === id)) throw new Error(t('device.missing'))
+      if (snap.daemon.state === 'starting' || leveling?.busy) throw new Error(t('device.switchBusy'))
+      if (snap.daemon.state === 'running') {
+        if (snap.daemon.external) throw new Error(t('device.detachFirst'))
+        stopBench()
+        await state.getDaemon().stop()
+        reconnect = true
+      }
+      stayDisconnected = true
+      state.updatePrefs({ deviceId: id })
+      await state.push(true)
+    } finally {
+      changingDevice = false
+    }
+    return reconnect ? pursue('connect') : state.push()
   })
 
   /**
@@ -288,7 +321,7 @@ function handlers(): void {
     // leaves a daemon holding a dead FIFO. Take the session down first.
     const snap = state.current() ?? (await state.refresh())
     if (snap.daemon.state === 'running' && snap.daemon.session === 'bridge') {
-      leveling?.stop()
+      stopBench()
       // Quitting the app is the user asking for the session to end, so hold it
       // ended — otherwise autoconnect relaunches the very app they just quit.
       stayDisconnected = true
@@ -312,7 +345,8 @@ function handlers(): void {
   ipcMain.handle('prefs:get', () => state.getPrefs())
   ipcMain.handle('prefs:set', async (_e, patch: Partial<Prefs>) => {
     // The mode means the same thing in Preferences as it does on Home.
-    const { mode, ...rest } = patch
+    const { mode, deviceId: _deviceId, ...rest } = patch
+    if (changingDevice && rest.bench !== undefined) throw new Error(t('device.switchBusy'))
     if (Object.keys(rest).length) state.updatePrefs(rest)
     if (mode && mode !== state.getPrefs().mode) return setMode(mode)
     return state.push()
@@ -336,7 +370,7 @@ function handlers(): void {
 
   // ── the leveling bench ────────────────────────────────────────────────
   ipcMain.handle('leveling:start', () => { bench().start() })
-  ipcMain.handle('leveling:stop', () => { bench().stop() })
+  ipcMain.handle('leveling:stop', () => { stopBench() })
   ipcMain.handle('leveling:state', () => bench().state())
   ipcMain.handle('leveling:folders', (_e, refresh?: boolean) => bench().folders(refresh))
   ipcMain.handle('leveling:open', (_e, key: string, pos: number, factory: boolean, cloud: string) =>
@@ -410,7 +444,9 @@ let bridgeFailures = 0
 let saidGaveUp = false
 
 async function tick(): Promise<void> {
+  if (changingDevice) return
   const snap = await state.push()
+  if (changingDevice) return
 
   /*
    * Unplugging (or re-enumerating) the device invalidates the handle the daemon
@@ -431,7 +467,7 @@ async function tick(): Promise<void> {
       bridgeFailures = 0
       saidGaveUp = false
     }
-    missing = snap.device.present && !bridgeLost ? 0 : missing + 1
+    missing = snap.device.present && !deviceIssue(snap) && !bridgeLost ? 0 : missing + 1
     if (missing >= 2) {
       missing = 0
       // Count only a bridge that died young — an unplugged device is not
@@ -439,7 +475,7 @@ async function tick(): Promise<void> {
       if (bridgeLost && bridgeDiedYoung(snap.daemon.startedAt, Date.now())) {
         bridgeFailures += 1
       }
-      leveling?.stop()
+      stopBench()
       await state.getDaemon().stop()
       await state.push()
       return
@@ -461,11 +497,12 @@ async function tick(): Promise<void> {
     stayDisconnected,
     retriesExhausted: exhausted,
     busy: session.busy(),
-    devicePresent: snap.device.present,
+    devicePresent: snap.device.present && !deviceIssue(snap) &&
+      !(snap.prefs.deviceId && snap.cortex.running),
     daemonState: snap.daemon.state,
     daemonError: Boolean(snap.daemon.error),
     daemonSupported: snap.daemon.supported,
-    setupPending: snap.checks.some((c) => c.fixable && c.status !== 'ok')
+    setupPending: setupRequired(snap).length > 0
   })) return
   // Through the plan, like every other route in. Starting the daemon directly
   // here meant autoconnect in Bridge mode fired at a closed Cortex Control and

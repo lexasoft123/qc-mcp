@@ -52,7 +52,7 @@ QUEUE_CAP = 20000
 # ─────────────────────────────────────────────────────── endpoint helpers ────
 
 def _is_posix() -> bool:
-    return hasattr(socket, "AF_UNIX")
+    return os.name != "nt" and hasattr(socket, "AF_UNIX")
 
 
 def _listener(path: str):
@@ -63,6 +63,8 @@ def _listener(path: str):
     chosen port is written to `<path>.port` — the endpoint file is still the one
     thing both sides agree on.
     """
+    if endpoint_alive(path):
+        raise BridgeError(f"a qc-mcp daemon is already listening at {path}; choose another socket")
     if _is_posix():
         try:
             os.unlink(path)
@@ -86,15 +88,18 @@ def _listener(path: str):
 
 def _connect(path: str, timeout: float = 5.0):
     if _is_posix():
-        sk = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        family, address = socket.AF_UNIX, path
+    else:
+        with open(path + ".port", encoding=_ENC) as fh:
+            port = int(fh.read().strip())
+        family, address = socket.AF_INET, ("127.0.0.1", port)
+    sk = socket.socket(family, socket.SOCK_STREAM)
+    try:
         sk.settimeout(timeout)
-        sk.connect(path)
-        return sk
-    with open(path + ".port", encoding=_ENC) as fh:
-        port = int(fh.read().strip())
-    sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sk.settimeout(timeout)
-    sk.connect(("127.0.0.1", port))
+        sk.connect(address)
+    except BaseException:
+        sk.close()
+        raise
     return sk
 
 
@@ -239,6 +244,7 @@ class Daemon:
                     "req_base": REQ_STRIDE * cid,
                     "firmware": self.qc.firmware,
                     "device_type": self.qc.device_type,
+                    "device_id": getattr(self.qc, "device_id", None),
                     "mode": self.mode,
                     "identity": (getattr(self.qc, "_version_info", b"") or b"").hex(),
                 })
@@ -277,6 +283,7 @@ class Daemon:
             "uptime": round(time.time() - self._started, 1),
             "mode": self.mode,
             "firmware": self.qc.firmware,
+            "device_id": getattr(self.qc, "device_id", None),
             "socket": self.path,
             "pid": os.getpid(),
         }
@@ -307,17 +314,20 @@ class Daemon:
             self.close()
 
     def close(self) -> None:
-        self._stop.set()
-        try:
-            if self._srv:
-                self._srv.close()
-        except OSError:
-            pass
-        for path in (self.path, self.path + ".port"):
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._stop.set()
+        if self._srv is not None:
             try:
-                os.unlink(path)
+                self._srv.close()
             except OSError:
                 pass
+            for path in (self.path, self.path + ".port"):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
         try:
             self.qc.close()
         except Exception:
@@ -335,8 +345,10 @@ class SocketTransport:
 
     BENIGN_WRITE_CODES = frozenset({0})
 
-    def __init__(self, socket_path: str):
+    def __init__(self, socket_path: str, *, device_id: str | None = None):
         self.path = socket_path
+        self.expected_device_id = device_id
+        self.device_id = None
         self.link = None
         self.client_id = None
         self.req_base = 0
@@ -377,11 +389,23 @@ class SocketTransport:
                 f"`qc-mcp --daemon --socket {self.path}`") from exc
         sock.settimeout(None)
         self.link = _Lines(sock)
-        hello = self._rpc({"op": "hello"})
-        self.client_id = hello.get("client")
-        self.req_base = hello.get("req_base", 0)
-        self.firmware = hello.get("firmware")
-        self._identity = bytes.fromhex(hello.get("identity", ""))
+        try:
+            hello = self._rpc({"op": "hello"})
+            self.device_id = hello.get("device_id")
+            if self.expected_device_id is not None and self.device_id != self.expected_device_id:
+                if self.device_id is None:
+                    raise BridgeError(f"the daemon at {self.path} did not identify its device; "
+                                      "restart it with --device")
+                raise BridgeError(f"the daemon at {self.path} serves {self.device_id!r}, "
+                                  f"expected {self.expected_device_id!r}")
+            self.client_id = hello.get("client")
+            self.req_base = hello.get("req_base", 0)
+            self.firmware = hello.get("firmware")
+            self._identity = bytes.fromhex(hello.get("identity", ""))
+        except Exception:
+            sock.close()
+            self.link = None
+            raise
         return self
 
     def cached_version(self, timeout=2.5):
@@ -424,10 +448,15 @@ class SocketTransport:
         self.link = None
 
 
-def attach(socket_path: str):
+def attach(socket_path: str, *, device_id: str | None = None):
     """A `QuadCortex` that shares the daemon's session. Raises if none is running."""
+    from .backend import list_devices
     from .transport import QuadCortex
-    io = SocketTransport(socket_path).open()
+    io = SocketTransport(socket_path, device_id=device_id).open()
+    if io.device_id is None and len(list_devices()) > 1:
+        io.close()
+        raise BridgeError("The daemon has no device ID and multiple Quad Cortex units are connected. "
+                          "Use a daemon started with --device.")
     qc = QuadCortex(io=io)
     # disjoint request_id ranges, so two attached clients cannot mistake each
     # other's replies for their own
@@ -436,18 +465,29 @@ def attach(socket_path: str):
 
 
 def serve(socket_path: str, mode: str = "auto", takeover: bool = False,
-          launched_by: str = None) -> int:
+          launched_by: str = None, *, device_id: str | None = None) -> int:
     """Open the device the way `mode` asks, then serve clients until killed."""
     from .transport import QuadCortex
-    from .backend import bridge_supported
+    from .backend import bridge_supported, list_devices
     from . import lockfile
 
     from .server import _bridge_running, _cortex_running, _wait_shared_handle
 
+    if endpoint_alive(socket_path):
+        raise BridgeError(f"a qc-mcp daemon is already listening at {socket_path}; "
+                          "choose another socket")
+    if device_id is not None:
+        if mode == "bridge":
+            raise BridgeError("--device requires direct mode; choose --mode direct or auto")
+        mode = "direct"
+    elif mode in ("auto", "bridge") and len(list_devices()) > 1:
+        raise BridgeError("multiple Quad Cortex devices are connected; use --list-devices "
+                          "and start each daemon with --device and its own --socket")
+
     # Whoever is already holding the device says so in the lock, and says how.
     # Refusing here — before touching the USB endpoint — is the difference
     # between a clear sentence and two processes fighting over one interface.
-    other = lockfile.read(socket_path)
+    other = lockfile.read(socket_path, device_id=device_id)
     if other and not takeover:
         raise lockfile.Held(other)
 
@@ -498,20 +538,23 @@ def serve(socket_path: str, mode: str = "auto", takeover: bool = False,
         err = _wait_shared_handle(time.time() + 30)
         if err:
             raise BridgeError(err)
-    qc = QuadCortex(bridge=bridge, share=share, require_riding=app_owns_session).open(handshake=True)
+    qc = QuadCortex(bridge=bridge, share=share, require_riding=app_owns_session,
+                    device_id=device_id).open(handshake=True)
     daemon = Daemon(qc, socket_path, mode=resolved)
 
     # The record goes in AFTER the device is open, so it never claims a session
     # that failed to start, and carries the firmware once the handshake knows it.
-    lockfile.acquire("daemon", resolved, socket_path, takeover=takeover,
-                     launched_by=launched_by, firmware=qc.firmware,
-                     app_pid=_cortex_pid() if resolved in ("bridge", "shared") else None)
+    try:
+        lockfile.acquire("daemon", resolved, socket_path, takeover=takeover,
+                         launched_by=launched_by, firmware=qc.firmware, device_id=device_id,
+                         app_pid=_cortex_pid() if resolved in ("bridge", "shared") else None)
+    except BaseException:
+        daemon.close()
+        raise
 
     import signal
 
     def _bye(*_):
-        lockfile.release(socket_path)
-        daemon.close()
         sys.exit(0)
 
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -523,7 +566,8 @@ def serve(socket_path: str, mode: str = "auto", takeover: bool = False,
     try:
         daemon.serve_forever()
     finally:
-        lockfile.release(socket_path)
+        daemon.close()
+        lockfile.release(socket_path, device_id=device_id)
     return 0
 
 
@@ -534,7 +578,7 @@ def _cortex_pid():
     try:
         if sys.platform == "win32":
             return None
-        out = subprocess.run(["pgrep", "-f", "Contents/MacOS/Cortex Control"],
+        out = subprocess.run(["pgrep", "-f", "[C]ontents/MacOS/Cortex Control"],
                              capture_output=True, text=True, timeout=5).stdout
         pids = [int(x) for x in out.split() if x.strip().isdigit()]
         return pids[0] if pids else None

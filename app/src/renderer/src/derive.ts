@@ -1,13 +1,13 @@
 import type { ClientTarget, Mode, SessionMode, Snapshot } from '@shared/types'
 import type { Facts } from '@shared/session'
-import { planFor, planWords, resolveSession } from '@shared/session'
+import { deviceIssue, planFor, planWords, resolveSession, setupRequired } from '@shared/session'
 import { t } from '@shared/i18n'
 
 export const isMac = (s: Snapshot): boolean => s.platform === 'mac'
 
 /** Steps Patchbay can actually fix and has not. */
 export const setupPending = (s: Snapshot): boolean =>
-  s.checks.some((c) => c.fixable && c.status !== 'ok')
+  setupRequired(s).length > 0
 
 /**
  * The session the daemon actually opened.
@@ -19,7 +19,7 @@ export const setupPending = (s: Snapshot): boolean =>
  * Falls back to the preference's intent only until the daemon has reported.
  */
 export const sessionMode = (s: Snapshot): SessionMode =>
-  s.daemon.session ?? (s.prefs.mode === 'direct' ? 'direct' : isMac(s) ? 'bridge' : 'shared')
+  s.daemon.session ?? (s.prefs.deviceId || s.prefs.mode === 'direct' ? 'direct' : isMac(s) ? 'bridge' : 'shared')
 
 /**
  * Can the daemon really reach the device? Only a bridge session depends on the
@@ -29,6 +29,7 @@ export const sessionMode = (s: Snapshot): SessionMode =>
 export const isLinked = (s: Snapshot): boolean =>
   s.daemon.state === 'running' &&
   s.device.present &&
+  !deviceIssue(s) &&
   (sessionMode(s) !== 'bridge' || s.cortex.running)
 
 /**
@@ -54,6 +55,8 @@ export function modeFacts(s: Snapshot): Facts {
     },
     platform: s.platform,
     devicePresent: s.device.present,
+    deviceSelected: Boolean(s.prefs.deviceId),
+    deviceIssue: deviceIssue(s),
     cortexInstalled: s.cortex.installed,
     cortexRunning: s.cortex.running,
     cortexInstrumented: Boolean(s.cortex.runningInstrumented),

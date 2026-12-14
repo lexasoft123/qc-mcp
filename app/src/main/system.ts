@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { CortexInfo, DeviceInfo, InstrumentedInfo, Paths } from '../shared/types.js'
+import type { CortexInfo, DeviceInfo, InstrumentedInfo, Paths, UsbDevice } from '../shared/types.js'
 import { IS_MAC, QC_PIDS, QC_VID, UV_PYTHON, instrumentedApp, uvBin } from './paths.js'
 import { exists, ps, run } from './util.js'
 import { t } from '../shared/i18n/index.js'
@@ -59,6 +59,7 @@ export async function backendReady(paths: Paths): Promise<boolean> {
     '-c', [
       'import inspect, keyring',
       'from cryptography.fernet import Fernet',
+      'from qc_mcp.backend import list_devices',
       'from qc_mcp.cloud_auth import CloudClient',
       "assert 'verify' in inspect.signature(CloudClient.status).parameters"
     ].join('; ')
@@ -108,7 +109,7 @@ async function readInstrumented(repo: string): Promise<InstrumentedInfo> {
 /** pid of a running Cortex Control, instrumented or stock. Cheap: polled. */
 export async function cortexPid(repo: string): Promise<{ pid: number | null; instrumented: boolean }> {
   if (IS_MAC) {
-    const r = await run('pgrep', ['-f', 'Contents/MacOS/Cortex Control'], { timeout: 5000 })
+    const r = await run('pgrep', ['-x', 'Cortex Control'], { timeout: 5000 })
     const pids = r.out.trim().split('\n').filter(Boolean).map(Number)
     for (const pid of pids) {
       const c = await run('ps', ['-o', 'command=', '-p', String(pid)], { timeout: 5000 })
@@ -143,6 +144,25 @@ export async function readCortex(paths: Paths): Promise<CortexInfo> {
 }
 
 // ── the device ──────────────────────────────────────────────────────────
+
+/** Use the same HID identity the daemon will select. This never claims a device. */
+export async function readUsbDevices(paths: Paths): Promise<UsbDevice[] | null> {
+  const result = await run(paths.python, ['-c',
+    'import json; from qc_mcp.backend import list_devices; print(json.dumps(list_devices()))'
+  ], { cwd: paths.repo, timeout: 5000, windowsHide: true })
+  if (result.code !== 0) return null
+  try {
+    const data: unknown = JSON.parse(result.out)
+    if (!Array.isArray(data)) return null
+    const devices: UsbDevice[] = []
+    for (const item of data) {
+      if (typeof item?.device_id !== 'string' || !item.device_id ||
+          typeof item.model !== 'string' || !item.model) return null
+      devices.push({ id: item.device_id, model: item.model, serial: typeof item.serial === 'string' ? item.serial : null })
+    }
+    return devices
+  } catch { return null }
+}
 
 /**
  * Is the Quad Cortex on USB? Deliberately does NOT open the device: the daemon

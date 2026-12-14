@@ -119,13 +119,21 @@ class IdentityTests(unittest.TestCase):
         io._inject_fd = 42
         version = P.message_class('Version')(action=P.ACTION['READ'])
         packet = P.message_to_reports(P.encode_message('Version', version.SerializeToString()))[0]
-        with patch('qc_mcp.bridge.os.write') as write:
+        with patch('qc_mcp.bridge.os.write') as write, \
+                patch('qc_mcp.bridge.list_devices', return_value=[{'device_id': 'first'}]) as devices:
             with self.assertRaisesRegex(BridgeError, 'rekey'):
                 io.set_report(2, packet[1:], include_id=True)
             write.assert_not_called()
             packet = P.message_to_reports(P.encode_message('Grid', b'\x08\x01'))[0]
             self.assertEqual(io.set_report(2, packet[1:], include_id=True), 0)
             write.assert_called_once_with(42, packet)
+            devices.return_value = [{'device_id': 'first'}, {'device_id': 'second'}]
+            with self.assertRaisesRegex(BridgeError, 'single connected'):
+                io.set_report(2, packet[1:], include_id=True)
+            devices.return_value = [{'device_id': 'second'}]
+            with self.assertRaisesRegex(BridgeError, 'device changed'):
+                io.set_report(2, packet[1:], include_id=True)
+            write.assert_called_once()
 
 
 if __name__ == '__main__':

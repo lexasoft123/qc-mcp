@@ -66,7 +66,7 @@ def _install_fakes(monkey):
         InputStream=lambda **kw: monkey.setdefault("stream", _FakeStream(**kw)),
     )
     audio_io._sd = lambda: fake_sd
-    audio_io.find_device = lambda name_hint=None: {
+    audio_io.find_device = lambda name_hint=None, *, device_id=None: {
         "index": 0, "name": "Quad Cortex", "inputs": 8, "outputs": 8,
         "default_rate": RATE}
     return fake_sd

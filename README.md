@@ -147,8 +147,9 @@ profile following, and verification limits.
 
 ## Two ways to connect
 
-**Direct (default).** The MCP seizes the QC's HID interface. Only one client at a
-time — **quit Cortex Control first**, and disconnect the MCP before reopening it.
+**Direct (default).** The MCP seizes the QC's HID interface. Each unit can have
+one direct owner at a time. **Quit Cortex Control first**, and disconnect the
+MCP before reopening it.
 
 **Bridge (simultaneous).** Run the MCP *alongside* a running Cortex Control, so
 the app's UI stays in sync. On **Windows** this needs no setup at all — the MCP
@@ -185,8 +186,8 @@ edit the same live device at once:
 ```
 
 `--mode auto|bridge|direct` chooses how the daemon opens the device (bridge when
-the instrumented Cortex Control is up, direct otherwise). Plain `qc-mcp` with no
-arguments is unchanged, so existing registrations keep working — though a client
+the instrumented Cortex Control is up, direct otherwise). With one unit, plain
+`qc-mcp` with no arguments keeps existing registrations working, though a client
 registered that way opens the device for itself and will fail while a daemon
 holds it, so re-register it with `--attach`.
 
@@ -202,11 +203,58 @@ attached MCP clients read the same device at once with the app unaffected.
 the preflight checks, the venv, the instrumented build, the client configs, and
 starting and stopping the daemon.
 
+## Multiple Quad Cortex units
+
+Run `qc-mcp --list-devices` or call `list_connected_devices()` in MCP to see the
+connected units and their device IDs. With multiple units connected, quit Cortex
+Control and call `connect(device_id="<id>")`. Subsequent tools target that unit.
+To switch, call `disconnect()` and then `connect(device_id="<other-id>")`. Use
+`device_info()` to verify the selected unit.
+
+For simultaneous control, register two MCP servers with distinct names and
+`--device <id>` in each server's arguments. To share either unit with multiple
+clients, run one daemon per unit on separate sockets and attach clients to the
+corresponding socket:
+
+~~~bash
+qc-mcp --daemon --device "$FIRST_ID" --socket /tmp/qc-first.sock
+qc-mcp --daemon --device "$SECOND_ID" --socket /tmp/qc-second.sock
+# MCP server arguments for the second unit:
+qc-mcp --attach --device "$SECOND_ID" --socket /tmp/qc-second.sock
+~~~
+
+The paths above are suitable for macOS and Linux. On Windows, use separate
+socket paths in a writable directory. Device IDs based on USB attachment may
+change after replugging. List the units again if an ID becomes unavailable.
+In Patchbay, use the device menu in the header to choose a connected unit.
+Switching devices reconnects a session started by Patchbay to the new target.
+With one unit connected, use Preferences → Connection → Clear selection to
+return to your usual connection mode.
+USB audio capture and leveling require a single connected unit.
+
+### Transfer a preset directly over USB
+
+Select the preset to copy on the source unit and release any existing USB
+connections from Cortex Control, MCP servers, or daemons. Both units must use the
+same CorOS protocol generation. Referenced Neural Captures and IRs must already
+be present on the destination.
+
+~~~bash
+qc-mcp transfer-preset --source "$FIRST_ID" --destination "$SECOND_ID" --destination-setlist '/media/p4/Presets/My Presets' --destination-position 20 --name 'My preset copy'
+~~~
+
+Positions are zero-based. The destination slot must be empty and its current
+preset must have no unsaved edits. Omit `--name` to use the source name. The
+command stages the full preset, saves it, and reloads the destination from its
+setlist to verify the copy. It restores the destination's previous selection
+after verification.
+
 ## Tools (a selection)
 
 | tool | type | description |
 |------|------|-------------|
 | `get_current_preset` | read | full preset: blocks, positions, routing, params (display units) |
+| `list_connected_devices` | read | connected physical Quad Cortex units and their device IDs |
 | `get_preset_midi_out` | read | preset-load, footswitch and expression MIDI Out slots |
 | `set_preset_midi_out_value` | write | edit and verify an existing slot value on Quad Cortex Mini with CorOS 4.1.1 |
 | `get_io_settings` | read | hardware inputs/outputs, headphones, USB |

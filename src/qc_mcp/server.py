@@ -46,6 +46,8 @@ mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
 (guitar amp modeler) over its internal USB protocol. Core workflow for building:
 
 1. connect() — asks bridge vs direct when ambiguous; bridge self-launches the app.
+   If several units are connected, call list_connected_devices() and pass the
+   user's chosen device_id to connect(). Check device_info before editing.
 2. SLOT SAFETY: never build over a named preset. If the currently open slot is
    empty ("Unsaved") use IT (the user chose it); else list_empty_slots + recall.
 3. Build: find_devices for hashes -> build_preset (topology+params in one spec)
@@ -93,40 +95,82 @@ protocol docs, GUI verification harness) lives in the qc-mcp repo — sessions
 opened in that repo load it automatically as skills/CLAUDE.md.""")
 
 _qc = None
-_lock = threading.Lock()
+_lock = threading.RLock()
 #: Set by `--attach`: every tool then rides the daemon's session instead of
 #: opening the device itself, so many clients can share one connection.
 _attach_socket = None
+_configured_device_id = None  # fixed by --device for this server process
+_selected_device_id = None    # selected via connect(), retained across disconnect
+
+
+def _target_device_id():
+    return _configured_device_id or _selected_device_id
+
+
+def _audio_device_id():
+    return getattr(_qc, "device_id", None) or _target_device_id()
 
 
 def _conn():
-    global _qc
+    global _qc, _selected_device_id, _catalog_cache, _catalog_source
     with _lock:
+        target = _target_device_id()
+        if _qc is not None and (_qc.bridge or (_qc.attached and not _qc.device_id)):
+            _require_single_bridge_device()
         if _qc is not None and _qc.direct_needs_check:
             return _recover_direct(_qc)
         if _qc is None:
             if _attach_socket:
                 from .daemon import attach
-                _qc = attach(_attach_socket)
+                _qc = attach(_attach_socket, device_id=target)
+                _selected_device_id = _qc.device_id or _selected_device_id
+                _catalog_cache = _catalog_source = None
                 return _qc
+            if target:
+                _require_cortex_closed()
+                return _open_connection(False, False, device_id=target)
             # Auto-detect: if the instrumented Cortex Control is running (bridge
             # FIFOs present), share its session so both run at once; otherwise
             # seize the device directly. QC_BRIDGE=0 forces direct mode.
             share = os.environ.get("QC_SHARE") == "1"
             bridge = (not share and _bridge_endpoints()
                       and os.environ.get("QC_BRIDGE") != "0")
+            if bridge or share:
+                _require_single_bridge_device()
             return _open_connection(bridge, share)
         return _qc
 
 
-def _open_connection(bridge, share, *, retired=None):
+def _require_single_bridge_device():
+    if len(backend.list_devices()) > 1:
+        raise QCError("Multiple Quad Cortex units are connected. Use "
+                      "list_connected_devices() and connect(device_id=...) in direct mode.")
+
+
+def _require_cortex_closed():
+    from subprocess import TimeoutExpired
+    try:
+        app_running = _bridge_running() or _cortex_running()
+    except TimeoutExpired as exc:
+        raise QCError("Could not check whether Cortex Control is running") from exc
+    if app_running:
+        raise QCError("Cortex Control is running. Quit it before opening direct USB-HID.")
+
+
+def _open_connection(bridge, share, *, retired=None, device_id=None):
     # Called with _lock held. Publish a new handle only after negotiation, or
     # retain a failed direct handle solely to finish releasing it on the next call.
-    global _qc
+    global _qc, _catalog_cache, _catalog_source
+    from . import lockfile
+
     qc = None
     try:
+        if device_id is not None:
+            owner = lockfile.read(device_id=device_id)
+            if owner and owner.get("pid") != os.getpid():
+                raise lockfile.Held(owner)
         qc = QuadCortex(bridge=bridge, share=share, require_riding=share,
-                        managed_direct=not (bridge or share))
+                        managed_direct=not (bridge or share), device_id=device_id)
         if getattr(retired, "_reamp_incomplete", False):
             qc._reamp_incomplete = True
         qc.open(handshake=True, verify_direct=retired is not None,
@@ -137,12 +181,12 @@ def _open_connection(bridge, share, *, retired=None):
         _qc = qc if qc is not None and not qc.direct_released else retired
         raise QCError(f"Direct USB-HID connection failed: {exc}") from exc
     _qc = qc
+    _catalog_cache = _catalog_source = None
     _claim(bridge, share)
     return qc
 
 
 def _recover_direct(qc):
-    from subprocess import TimeoutExpired
     from . import lockfile
 
     global _qc
@@ -152,16 +196,12 @@ def _recover_direct(qc):
     _drop_connection(stale=True)
     # Keep the retired session's write guard while the replacement is unavailable.
     _qc = qc
-    try:
-        app_running = _bridge_running() or _cortex_running()
-    except TimeoutExpired as exc:
-        raise QCError("Could not check whether Cortex Control is running") from exc
-    if app_running:
-        raise QCError("Cortex Control is running. Quit it before reopening direct USB-HID.")
-    owner = lockfile.read()
+    _require_cortex_closed()
+    target = _target_device_id()
+    owner = lockfile.read(device_id=target)
     if owner and owner.get("pid") != os.getpid():
         raise QCError(str(lockfile.Held(owner)))
-    return _open_connection(False, False, retired=qc)
+    return _open_connection(False, False, retired=qc, device_id=target or qc.device_id)
 
 
 def _claim(bridge, share):
@@ -177,7 +217,7 @@ def _claim(bridge, share):
     try:
         lockfile.acquire("mcp", "bridge" if bridge else "shared" if share else "direct",
                          takeover=True, firmware=getattr(_qc, "firmware", None),
-                         launched_by="mcp-client")
+                         launched_by="mcp-client", device_id=_target_device_id())
     except Exception:
         pass
 
@@ -188,7 +228,7 @@ def _disconnect():
 
 
 def _drop_connection(*, stale=False):
-    global _qc
+    global _qc, _catalog_cache, _catalog_source
     if _qc is not None:
         if stale:
             _qc.close(stale=True)
@@ -197,9 +237,11 @@ def _drop_connection(*, stale=False):
         _qc = None
         from . import lockfile
         try:
-            lockfile.release()
+            if not _attach_socket:
+                lockfile.release(device_id=_target_device_id())
         except Exception:
             pass
+    _catalog_cache = _catalog_source = None
 
 
 def _repo_root():
@@ -219,11 +261,20 @@ def _app_running(pattern):
             return False
         needle = pattern.lower().replace(" ", "").removesuffix(".app")
         return any(needle in line.lower().replace(" ", "") for line in out.splitlines())
-    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, timeout=2).returncode == 0
+    import re
+    # Concurrent launches must not mistake each other's pgrep for the app.
+    needle = f"[{pattern[0]}]{re.escape(pattern[1:])}"
+    return subprocess.run(["pgrep", "-f", needle], capture_output=True, timeout=2).returncode == 0
 
 
 def _cortex_running():
     """Is the stock Cortex Control (which holds the HID device) running?"""
+    if sys.platform == "darwin":
+        import subprocess
+        # Match the executable name so commands inspecting the bundle do not
+        # appear to be a running instance.
+        return subprocess.run(["pgrep", "-x", "Cortex Control"],
+                              capture_output=True, timeout=2).returncode == 0
     return _app_running("Cortex Control.app" if sys.platform != "win32"
                         else "Cortex Control.exe")
 
@@ -443,7 +494,16 @@ def _preset_summary(bp):
 
 
 @mcp.tool()
-def connect(mode: str = "auto", quit_app: bool = False) -> dict:
+def list_connected_devices() -> dict:
+    """List physical Quad Cortex units connected over USB without opening a
+    session. Pass a device_id from the result to connect(). Read-only."""
+    with _lock:
+        return {"devices": backend.list_devices(),
+                "selected_device_id": getattr(_qc, "device_id", None) or _target_device_id()}
+
+
+@mcp.tool()
+def connect(mode: str = "auto", quit_app: bool = False, device_id: str | None = None) -> dict:
     """Connect to the Quad Cortex. mode:
       * 'auto' (default) — if the bridge (instrumented Cortex Control) is running,
         join it. Otherwise DON'T guess: returns the available modes as a question —
@@ -463,17 +523,58 @@ def connect(mode: str = "auto", quit_app: bool = False) -> dict:
         Control is running it holds the device: refuses unless quit_app=True
         (then quits the app first). Checks an existing direct connection and
         reopens it once if it has stopped responding.
+
+    With multiple physical units, use list_connected_devices() and pass its
+    device_id. Selecting a unit uses direct USB-HID. Disconnect before
+    selecting a different unit. A server started with --device or --attach
+    has a fixed target for its connection.
     """
     with _lock:
-        if _qc is not None:
-            existing = _qc
-            try:
-                qc = _recover_direct(existing) if existing.managed_direct else existing
-            except QCError as exc:
-                return {"error": f"Connect failed: {exc}"}
-            if qc is not existing:
-                return _connected_status(qc, "direct", reconnected=True)
-            return {"status": f"already connected ({'bridge' if qc.bridge else 'direct'} mode)"}
+        try:
+            return _connect(mode, quit_app, device_id)
+        except (QCError, backend.BridgeError, OSError) as exc:
+            return {"error": f"Connect failed: {exc}"}
+
+
+def _connect(mode, quit_app, device_id):
+    global _selected_device_id, _catalog_cache, _catalog_source
+
+    if mode not in ("auto", "bridge", "direct"):
+        return {"error": f"unknown mode {mode!r} — use 'auto', 'bridge' or 'direct'."}
+    if device_id is not None and not device_id:
+        return {"error": "Select a nonempty device_id from list_connected_devices()."}
+    if _configured_device_id and device_id not in (None, _configured_device_id):
+        return {"error": "This MCP server is pinned by --device. Use the server for the requested unit."}
+    if _qc is not None:
+        existing = _qc
+        if device_id is not None and device_id != existing.device_id:
+            return {"error": "Disconnect before selecting a different Quad Cortex."}
+        qc = _recover_direct(existing) if existing.managed_direct else _conn()
+        if qc is not existing:
+            return _connected_status(qc, "direct", reconnected=True)
+        out = {"status": f"already connected ({'bridge' if qc.bridge else 'direct'} mode)"}
+        if qc.device_id:
+            out["device_id"] = qc.device_id
+        return out
+    if device_id is not None:
+        if mode == "bridge" and not _attach_socket:
+            return {"error": "Selecting a Quad Cortex requires direct USB-HID."}
+        if device_id != _target_device_id():
+            _catalog_cache = _catalog_source = None
+        _selected_device_id = device_id
+    if _attach_socket:
+        return _connected_status(_conn(), "attached")
+
+    target = _target_device_id()
+    if target:
+        if mode == "bridge":
+            return {"error": "Selecting a Quad Cortex requires direct USB-HID."}
+        if all(d["device_id"] != target for d in backend.list_devices()):
+            return {"error": "The selected Quad Cortex is unavailable. Run list_connected_devices()."}
+        mode = "direct"
+    else:
+        _require_single_bridge_device()
+
     if mode == "auto":
         if _bridge_running():
             mode = "bridge"
@@ -515,13 +616,7 @@ def connect(mode: str = "auto", quit_app: bool = False) -> dict:
             _quit_cortex()
         os.environ.pop("QC_SHARE", None)
         os.environ["QC_BRIDGE"] = "0"     # _conn() honors this: force direct
-    else:
-        return {"error": f"unknown mode {mode!r} — use 'auto', 'bridge' or 'direct'."}
-    try:
-        qc = _conn()
-        return _connected_status(qc, mode)
-    except (QCError, backend.BridgeError) as e:
-        return {"error": f"Connect failed: {e}"}
+    return _connected_status(_conn(), mode)
 
 
 def _connected_status(qc, mode, *, reconnected=False):
@@ -533,10 +628,12 @@ def _connected_status(qc, mode, *, reconnected=False):
         how = ("shared handle, riding Cortex Control's session" if riding
                else "shared handle, own session (Cortex Control not connected)")
     else:
-        how = "interposer" if qc.bridge else "exclusive"
+        how = "daemon" if qc.attached else "interposer" if qc.bridge else "exclusive"
     status = "Reconnected" if reconnected else "Connected"
     out = {"status": f"{status} ({mode}, {how}). CorOS {qc.firmware or '?'}"
                      f"{name}, protocol generation {qc.protocol_version}."}
+    if qc.device_id:
+        out["device_id"] = qc.device_id
     if riding:
         # Two independent writers on one HID endpoint can interleave reports.
         out["caution"] = (
@@ -572,9 +669,10 @@ def device_info() -> dict:
         "firmware": qc.firmware or info.get("zenos_git_hash", "?"),
         "device_name": qc.custom_name or "",
         "device_type": qc.device_type or "",
+        "device_id": qc.device_id,
         "protocol_generation": qc.protocol_version,
         "protocol_generation_verified": getattr(qc, "protocol_version_verified", True),
-        "features": {name: P.supports(name) for name in sorted(P.FEATURES)},
+        "features": {name: P.supports(name, qc.protocol_version) for name in sorted(P.FEATURES)},
     })
     return info
 
@@ -842,9 +940,15 @@ def audio_devices() -> dict:
     except Exception as e:
         return _audio_err(e)
     qc = [d for d in devs if d["is_quad_cortex"]]
-    out = {"devices": devs, "quad_cortex": qc[0] if qc else None}
+    out = {"devices": devs, "quad_cortex": qc[0] if len(qc) == 1 else None}
     if not qc:
         out["hint"] = "No Quad Cortex found — connect it over USB."
+    else:
+        try:
+            audio_io.require_unambiguous(_audio_device_id())
+        except RuntimeError as exc:
+            out["quad_cortex"] = None
+            out["hint"] = str(exc)
     return out
 
 
@@ -864,7 +968,8 @@ def sample_arm(threshold_dbfs: float = -40.0, max_seconds: float = 30.0,
         from . import audio_io
         return audio_io.sampler().arm(threshold_dbfs=threshold_dbfs,
                                       max_seconds=max_seconds,
-                                      silence_seconds=silence_seconds)
+                                      silence_seconds=silence_seconds,
+                                      device_id=_audio_device_id())
     except Exception as e:
         return _audio_err(e)
 
@@ -921,7 +1026,7 @@ def measure_loudness(seconds: float = 6.0, channels: list = None,
     try:
         from . import audio_io, loudness
         chans = tuple(channels) if channels else audio_io.DEFAULT_MEASURE_CHANNELS
-        data, rate = audio_io.record(seconds, channels=chans)
+        data, rate = audio_io.record(seconds, channels=chans, device_id=_audio_device_id())
         out = loudness.analyze(data, rate, perceived=perceived)
         out["channels_recorded"] = list(chans)
         if out.get("silent") and all(c >= 5 for c in chans):
@@ -966,7 +1071,8 @@ def measure_preset(perceived: bool = False, di_path: str = "",
             out_channels=tuple(out_channels) if out_channels
             else audio_io.DEFAULT_REAMP_CHANNELS,
             in_channels=tuple(in_channels) if in_channels
-            else audio_io.DEFAULT_MEASURE_CHANNELS)
+            else audio_io.DEFAULT_MEASURE_CHANNELS,
+            device_id=_audio_device_id())
         out = loudness.analyze(rec, rate, perceived=perceived)
         out["stimulus"] = path
         out["stimulus_s"] = round(stim.shape[0] / float(rate), 2)
@@ -976,6 +1082,8 @@ def measure_preset(perceived: bool = False, di_path: str = "",
 
 
 def _batch_setlist(qc, setlist_key):
+    from . import audio_io
+    audio_io.require_unambiguous(getattr(qc, "device_id", None))
     if setlist_key:
         return setlist_key, setlist_key.startswith("/opt/neuraldsp/")
     pointer = qc.require_setlist_position()
@@ -1011,10 +1119,11 @@ def compare_presets(reference_position: int = -1, positions: list = None,
                 raise RuntimeError("no reference sample at %s — record one with "
                                    "sample_arm()" % path)
             stim, rate = A.load_wav(path)
-            rec, rate = A.play_and_record(stim, rate=rate)
+            rec, rate = A.play_and_record(stim, rate=rate, device_id=getattr(qc, "device_id", None))
             return L.analyze(rec, rate, perceived=perceived, spectrum=True)
 
     try:
+        audio_io.require_unambiguous(getattr(qc, "device_id", None))
         if reference_position >= 0 or positions:
             setlist_key, factory = _batch_setlist(qc, setlist_key)
         expected = leveling.require_active(qc)
@@ -1190,7 +1299,7 @@ def level_setlist(positions: list, setlist_key: str = "", target_lufs: float = -
     done, failed = [], None
     try:
         setlist_key, factory = _batch_setlist(qc, setlist_key)
-    except QCError as exc:
+    except (QCError, RuntimeError) as exc:
         return {"presets": [], "aborted_at": str(exc)}
     for pos in positions:
         try:
@@ -1925,34 +2034,28 @@ _catalog_cache = None
 _catalog_source = None       # 'device' | 'snapshot' | 'empty' — where the cache came from
 
 
-def _snapshot_path():
-    """On-disk DIRECTORY snapshot (structure_directory output + _favorites/_counts).
-    Written by tools/gui/dump_catalog.py and refreshed here after a good live read."""
-    return os.environ.get("QC_CATALOG_JSON") or os.path.join(
-        os.path.dirname(__file__), "..", "..", "interceptor", "catalog.json")
-
-
 def _catalog_file_count(cat):
     from . import directory
     return sum(v["files"] for v in directory.counts(cat).values())
 
 
-def _load_snapshot():
+def _load_snapshot(device_id=None):
     import json
+    from . import directory
     try:
-        with open(_snapshot_path()) as fh:
+        with open(directory.snapshot_path(device_id)) as fh:
             return json.load(fh)
     except (OSError, ValueError):
         return None
 
 
-def _save_snapshot(cat):
+def _save_snapshot(cat, device_id=None):
     import json
     from . import directory
     try:
         out = dict(cat)
         out.setdefault("_counts", directory.counts(cat))
-        with open(_snapshot_path(), "w") as fh:
+        with open(directory.snapshot_path(device_id), "w") as fh:
             json.dump(out, fh, indent=1)
     except (OSError, TypeError):
         pass
@@ -1964,15 +2067,33 @@ def _catalog(refresh=False):
     catalog in ~12s). Falls back to the on-disk snapshot if the live read is worse than
     the snapshot (e.g. interrupted stream). A good live read refreshes the snapshot,
     keeping it warm. Cached per session; refresh=True re-pulls."""
+    with _lock:
+        return _read_catalog(refresh)
+
+
+def _read_catalog(refresh):
     global _catalog_cache, _catalog_source
     if _catalog_cache is not None and not refresh:
+        if _qc is None and _target_device_id() is None:
+            _require_single_bridge_device()
+        elif _qc is not None and (_qc.bridge or (_qc.attached and not _qc.device_id)):
+            _require_single_bridge_device()
         return _catalog_cache
+    device_id = _target_device_id()
+    live = None
     try:
-        live = _conn().list_directory()
+        qc = _conn()
     except Exception:
-        live = None
+        if device_id is None:
+            _require_single_bridge_device()
+    else:
+        device_id = qc.device_id
+        try:
+            live = qc.list_directory()
+        except Exception:
+            pass
     live_n = _catalog_file_count(live) if live else 0
-    snap = _load_snapshot()
+    snap = _load_snapshot(device_id)
     snap_n = _catalog_file_count(snap) if snap else 0
     # Bridge reads often return only a partial trickle (e.g. 0 presets, a few
     # captures), so a nonzero count isn't enough — trust the live read only when it's
@@ -1980,7 +2101,7 @@ def _catalog(refresh=False):
     # read refreshes the snapshot, keeping it warm for later bridge sessions.
     if live and live_n >= snap_n and live_n > 0:
         _catalog_cache, _catalog_source = live, "device"
-        _save_snapshot(live)
+        _save_snapshot(live, device_id)
     elif snap and snap_n > 0:
         _catalog_cache, _catalog_source = snap, "snapshot"
     else:
@@ -2003,9 +2124,12 @@ def directory_summary(refresh: bool = False) -> dict:
     captures, each as {folders, files}. Read-only. Cached per session. If source is
     'empty', the returned bootstrap hint explains how to (re)generate the snapshot."""
     from . import directory
-    out = directory.counts(_catalog(refresh))
-    out["source"] = _catalog_source   # 'device' | 'snapshot' | 'empty'
-    if _catalog_source == "empty":
+    with _lock:
+        cat = _read_catalog(refresh)
+        source = _catalog_source
+    out = directory.counts(cat)
+    out["source"] = source
+    if source == "empty":
         out["bootstrap"] = _BOOTSTRAP_HINT
     return out
 
@@ -2044,10 +2168,11 @@ def list_favorites(favorites: bool = True, kind: str = "preset") -> list:
     via switch_preset. CorOS 4.1 keeps three separate lists — `kind` is
     'preset', 'ir' or 'capture' (64 entries each); on 4.0 the device ignores it
     and answers with its single combined list. Read-only."""
-    items = _conn().list_recents_favorites(favorites=favorites, kind=kind)
+    qc = _conn()
+    items = qc.list_recents_favorites(favorites=favorites, kind=kind)
     if not items and kind == "preset":
         # bridge read empty -> fall back to the snapshot's captured favorites/recents
-        snap = _load_snapshot() or {}
+        snap = _load_snapshot(qc.device_id) or {}
         items = (snap.get("_favorites") or {}).get(
             "favorites" if favorites else "recents", [])
     return [{"name": it["name"], "folder_name": it["folder_name"],
@@ -2533,8 +2658,54 @@ def current_preset_position() -> dict:
 register_cloud_tools(mcp)
 
 
+def _transfer_preset_main(argv):
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(
+        prog="qc-mcp transfer-preset",
+        description="Copy the active preset between two USB devices into an empty slot.",
+    )
+    parser.add_argument("--source", required=True, metavar="ID",
+                        help="source device ID from qc-mcp --list-devices")
+    parser.add_argument("--destination", required=True, metavar="ID",
+                        help="destination device ID from qc-mcp --list-devices")
+    parser.add_argument("--destination-setlist", required=True, metavar="KEY",
+                        help="destination user setlist key, such as '/media/p4/Presets/My Presets'")
+    parser.add_argument("--destination-position", required=True, metavar="SLOT", type=int,
+                        help="zero-based empty destination slot, 0 to 255")
+    parser.add_argument("--name", help="name for the copy (defaults to the source name)")
+    args = parser.parse_args(argv)
+
+    if not args.source.strip() or not args.destination.strip():
+        parser.error("--source and --destination require nonempty device IDs")
+    if args.source == args.destination:
+        parser.error("--source and --destination must be different devices")
+    if not args.destination_setlist.strip():
+        parser.error("--destination-setlist requires a nonempty key")
+    if not 0 <= args.destination_position < 256:
+        parser.error("--destination-position must be from 0 to 255")
+    if args.name is not None and not args.name.strip():
+        parser.error("--name requires a nonempty preset name")
+
+    from .transfer import transfer_preset
+
+    try:
+        result = transfer_preset(source_id=args.source, destination_id=args.destination,
+                                 destination_setlist=args.destination_setlist,
+                                 destination_position=args.destination_position, name=args.name)
+    except KeyboardInterrupt as exc:
+        print(f"qc-mcp transfer-preset: {str(exc) or 'Transfer interrupted.'}", file=sys.stderr)
+        return 130
+    except (QCError, backend.BridgeError, OSError, RuntimeError) as exc:
+        print(f"qc-mcp transfer-preset: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def main(argv=None):
-    """Three ways to run, one binary.
+    """Quad Cortex server and command-line operations.
 
         qc-mcp                                 stdio MCP server (the default;
                                                opens the device itself)
@@ -2543,6 +2714,7 @@ def main(argv=None):
                                                daemon's session
         qc-mcp --leveling --socket PATH        preset-leveling bench on stdio,
                                                riding the daemon's session
+        qc-mcp transfer-preset --help          copy a preset between two USB devices
 
     The default is unchanged and takes no arguments, so every existing client
     registration keeps working exactly as before.
@@ -2553,14 +2725,21 @@ def main(argv=None):
     if argv and argv[0] == "cloud":
         from .cloud_auth import main as cloud_main
         return cloud_main(argv[1:])
+    if argv and argv[0] == "transfer-preset":
+        return _transfer_preset_main(argv[1:])
 
-    ap = argparse.ArgumentParser(prog="qc-mcp", description=__doc__)
+    ap = argparse.ArgumentParser(prog="qc-mcp", description=__doc__,
+                                 epilog="Use 'qc-mcp transfer-preset --help' to copy between USB devices.")
     ap.add_argument("--daemon", action="store_true",
                     help="run as the long-lived daemon that owns the device")
     ap.add_argument("--attach", action="store_true",
                     help="serve MCP over stdio, using a running daemon's session")
     ap.add_argument("--leveling", action="store_true",
                     help="serve the preset-leveling bench over stdio (Patchbay)")
+    ap.add_argument("--list-devices", action="store_true",
+                    help="list connected USB units as JSON and exit")
+    ap.add_argument("--device", metavar="ID",
+                    help="select a USB device ID from --list-devices (direct mode)")
     ap.add_argument("--socket", default=default_socket(),
                     help="daemon endpoint (default: %(default)s)")
     ap.add_argument("--mode", default="auto", choices=("auto", "bridge", "direct"),
@@ -2573,21 +2752,32 @@ def main(argv=None):
                          "daemon Patchbay started from one started by hand")
     args = ap.parse_args(argv)
 
-    if sum((args.daemon, args.attach, args.leveling)) > 1:
-        ap.error("--daemon, --attach and --leveling are alternatives; pick one")
+    if sum((args.daemon, args.attach, args.leveling, args.list_devices)) > 1:
+        ap.error("--daemon, --attach, --leveling and --list-devices are alternatives")
+    if args.device is not None and not args.device.strip():
+        ap.error("--device requires a nonempty ID from --list-devices")
+    if args.device and (args.list_devices or args.leveling):
+        ap.error("use --device with stdio, --daemon or --attach")
+    if args.daemon and args.device and args.mode == "bridge":
+        ap.error("--device requires direct USB-HID")
+
+    if args.list_devices:
+        import json
+        print(json.dumps(backend.list_devices(), indent=2))
+        return 0
 
     if args.daemon:
         from .daemon import serve
         return serve(args.socket, mode=args.mode, takeover=args.takeover,
-                     launched_by=args.launched_by)
+                     launched_by=args.launched_by, device_id=args.device)
 
     if args.leveling:
         from .leveling import serve as serve_leveling
         return serve_leveling(args.socket)
 
-    if args.attach:
-        global _attach_socket
-        _attach_socket = args.socket
+    global _attach_socket, _configured_device_id
+    _attach_socket = args.socket if args.attach else None
+    _configured_device_id = args.device
 
     mcp.run()
     return 0

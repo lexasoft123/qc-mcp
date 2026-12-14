@@ -194,14 +194,15 @@ class Bench:
         streamed `File` messages; falls back to the live read when there is no
         snapshot yet, and keeps the result for next time.
         """
-        cat = None if refresh else _snapshot()
+        device_id = getattr(self.qc, "device_id", None)
+        cat = None if refresh else _snapshot(device_id)
         if not cat or not cat.get("presets"):
             try:
                 live = self.qc.list_directory()
             except Exception:
                 live = None
             if live and live.get("presets"):
-                _save_snapshot(live)
+                _save_snapshot(live, device_id)
                 cat = live
         if not cat:
             cat = {"presets": []}
@@ -338,14 +339,21 @@ def measure_ops(bench, emit):
                                   "revert_levels", "measure_many",
                                   "measure_scenes", "level_scenes")}
 
+    device_id = getattr(bench.qc, "device_id", None)
+
     def audio(m):
         try:
             devs = audio_io.list_devices()
         except Exception as exc:                   # noqa: BLE001
             return _audio_unavailable(exc)
         qc = [d for d in devs if d["is_quad_cortex"]]
+        try:
+            audio_io.require_unambiguous(device_id)
+        except RuntimeError as exc:
+            return {"available": False, "devices": devs, "error": str(exc)}
         import os
-        return {"available": True, "devices": devs, "quad_cortex": qc[0] if qc else None,
+        return {"available": True, "devices": devs,
+                "quad_cortex": qc[0] if len(qc) == 1 else None,
                 "sample": (audio_io.DEFAULT_SAMPLE_PATH
                            if os.path.exists(audio_io.DEFAULT_SAMPLE_PATH) else None)}
 
@@ -365,6 +373,7 @@ def measure_ops(bench, emit):
         opposite of a measurement, which taps the output away and is silent.
         """
         import threading
+        audio_io.require_unambiguous(device_id)
         stim, rate = audio_io.load_wav(m.get("path") or audio_io.DEFAULT_SAMPLE_PATH)
         expected = autolevel.require_active(bench.qc)
         in_row, out_row = autolevel.measurement_rows(bench.qc)
@@ -374,7 +383,7 @@ def measure_ops(bench, emit):
             try:
                 with autolevel.reamp_routing(bench.qc, in_row=in_row, out_row=out_row,
                                              tap=False, expected=expected):
-                    audio_io.play(stim, rate=rate, blocking=True)
+                    audio_io.play(stim, rate=rate, blocking=True, device_id=device_id)
             except Exception as exc:                          # noqa: BLE001
                 emit({"event": "play", "error": str(exc)})
             else:
@@ -400,6 +409,8 @@ def measure_ops(bench, emit):
         rows = []
         cancelled = m.get("_cancel", threading.Event())
         presets = m.get("presets") or []
+        if presets and not cancelled.is_set():
+            audio_io.require_unambiguous(device_id)
         for i, p in enumerate(presets):
             if cancelled.is_set():
                 break
@@ -416,7 +427,7 @@ def measure_ops(bench, emit):
                 with autolevel.reamp_routing(bench.qc, in_row=in_row, out_row=out_row,
                                              expected=expected):
                     res = autolevel.measure(di_path=m.get("di_path") or None,
-                                            perceived=perceived)
+                                            perceived=perceived, device_id=device_id)
                 row = {"position": int(p["position"]), "name": p.get("name"),
                        "row": out_row, "error": res.get("error")}
                 if not res.get("error"):
@@ -453,6 +464,7 @@ def measure_ops(bench, emit):
             return {"error": "scenes must be numbered 0–7"}
         if not want:
             return {"target": target, "rows": []}
+        audio_io.require_unambiguous(device_id)
         expected = autolevel.require_active(bench.qc)
         state = bench.preset_state()
         labels = state.get("scene_labels") or []
@@ -478,7 +490,7 @@ def measure_ops(bench, emit):
                         rows.append(row)
                         emit({"event": "scene_measured", "row": row})
                         break
-                    res = autolevel.measure(di_path=m.get("di_path") or None)
+                    res = autolevel.measure(di_path=m.get("di_path") or None, device_id=device_id)
                     if res.get("error"):
                         row["error"] = res["error"]
                     else:
@@ -500,6 +512,7 @@ def measure_ops(bench, emit):
 
     def do_level_scenes(m):
         """Write the per-scene trims. Explicit — nothing here happens by default."""
+        audio_io.require_unambiguous(device_id)
         return autolevel.level_scenes(
             bench.qc, scenes=m.get("scenes"),
             target=float(m.get("target", autolevel.DEFAULT_TARGET_LUFS)),
@@ -508,13 +521,14 @@ def measure_ops(bench, emit):
     def do_measure(m):
         # The signal enters on one lane and leaves on another; feeding and tapping
         # the same row would cut the chain and measure a dead end.
+        audio_io.require_unambiguous(device_id)
         expected = autolevel.require_active(bench.qc)
         in_row, out_row = autolevel.measurement_rows(bench.qc)
         with autolevel.reamp_routing(bench.qc, in_row=in_row, out_row=out_row,
                                      expected=expected):
             return {"measurement": autolevel.measure(
                 di_path=m.get("di_path") or None,
-                perceived=bool(m.get("perceived")))}
+                perceived=bool(m.get("perceived")), device_id=device_id)}
 
     #: What each lane read before a trim was applied, so it can be put back. Keyed by
     #: (preset identity, row), since different slots can use the same name.
@@ -665,6 +679,7 @@ def measure_ops(bench, emit):
         # Trim the lane the sound leaves by, not row 0: a preset that enters on one
         # lane and exits on another would otherwise have its head trimmed while its
         # tail is what gets measured.
+        audio_io.require_unambiguous(device_id)
         in_row, tail = autolevel.measurement_rows(bench.qc)
         row = int(m["row"]) if m.get("row") is not None else tail
         # The lane's own output volume is the right knob here: it is stored in the
@@ -701,7 +716,7 @@ def measure_ops(bench, emit):
         "sample_arm": guard(lambda m: sampler().arm(
             threshold_dbfs=float(m.get("threshold_dbfs", -40.0)),
             max_seconds=float(m.get("max_seconds", 30.0)),
-            silence_seconds=float(m.get("silence_seconds", 1.5)))),
+            silence_seconds=float(m.get("silence_seconds", 1.5)), device_id=device_id)),
         # A take recorded this session, or failing that whatever is on disk — so a
         # relaunch shows the riff it already has instead of a blank waveform.
         "sample_status": guard(lambda m: (
@@ -725,28 +740,22 @@ def measure_ops(bench, emit):
     }
 
 
-def _snapshot_path():
-    import os
-    return os.environ.get("QC_CATALOG_JSON") or os.path.join(
-        os.path.dirname(__file__), "..", "..", "interceptor", "catalog.json")
-
-
-def _snapshot():
+def _snapshot(device_id=None):
     """The gitignored on-disk DIRECTORY snapshot, if one has been written."""
     try:
-        with open(_snapshot_path()) as fh:
+        with open(directory.snapshot_path(device_id)) as fh:
             return json.load(fh)
     except (OSError, ValueError):
         return None
 
 
-def _save_snapshot(cat):
+def _save_snapshot(cat, device_id=None):
     """Keep a good live listing warm — it holds personal library names, so it
     stays gitignored, exactly like the MCP server's own snapshot."""
     try:
         out = dict(cat)
         out.setdefault("_counts", directory.counts(cat))
-        with open(_snapshot_path(), "w") as fh:
+        with open(directory.snapshot_path(device_id), "w") as fh:
             json.dump(out, fh, indent=1)
     except (OSError, TypeError):
         pass

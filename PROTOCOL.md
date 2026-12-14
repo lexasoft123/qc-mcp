@@ -271,6 +271,16 @@ quirk or that session's device state is unresolved — so a client should treat
   folder read, verifies the commit even when reusing the name. A verified Downloads
   or plugin grid can be saved to an explicitly supplied local folder and slot.
 
+### Direct USB preset transfer
+
+`RecallPreset`(15) UPDATE with `reason=UNDO` and a complete `preset` replaces
+the working grid while retaining the selected setlist position. Verified between
+the Quad Cortex Mini and full-size Quad Cortex on CorOS 4.1.1. The transfer
+selects a confirmed empty slot, checks a fresh full preset read, and saves with
+the normal `File CREATE` request. It then recalls another slot and reloads the
+copy to verify the persisted preset. Name, timestamp and file hash belong to
+the destination file; the remaining protobuf content is compared as-is.
+
 ### 6a. DIRECTORY — catalog listing, captures & IRs
 
 The full DIRECTORY (presets + neural captures + IRs) is reversed in **docs/DIRECTORY.md**.

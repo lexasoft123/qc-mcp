@@ -3,7 +3,7 @@ import { Button } from '@singz/ui'
 import type {
   AutoStep, BenchSlot, LevelEvent, MeterOutput, PresetState, ReportRow, SceneRow, Snapshot
 } from '@shared/types'
-import { cleanError } from '../derive.js'
+import { cleanError, isLinked } from '../derive.js'
 import {
   activeSlot, attribute, appliedIds, focusIndex, forget, isDirty, leave, markSaved, nextStep,
   note, noteApply, savePlan, saveTrim, slotId, unsavedIds
@@ -150,7 +150,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   /** Resolves when the riff has finished (or failed) — the `play` event. */
   const played = (): Promise<void> => new Promise((res) => playWaiters.current.push(res))
 
-  const live = snap.daemon.state === 'running'
+  const live = isLinked(snap)
   /** The recorder. Owned here, not by the transport that draws it: the input
    *  rail follows the DI while it is armed or rolling, and the drawer's tools
    *  need to know a take exists. */

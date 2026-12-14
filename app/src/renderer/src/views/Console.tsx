@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Modal, ModalActions, SegmentedControl, StatusDot } from '@singz/ui'
 import type { Mode, Snapshot } from '@shared/types'
 import { clash, isMac, sessionFact, sharedWriters, staleClients, uptime } from '../derive.js'
+import { deviceIssue } from '@shared/session'
 import { act, say, useProgress } from '../store.js'
 import { T, t, tn } from '../i18n.js'
 import { Facts, Strip, Tag } from '../components/Bits.js'
@@ -54,7 +55,7 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
         <div className="device-id">
           <div className={online ? 'qc-mark' : 'qc-mark off'}>QC</div>
           <div>
-            <h1>{t('console.device')}</h1>
+            <h1>{snap.device.model ?? t('console.device')}</h1>
             <div className="sub">
               <span className="fine mono">
                 {snap.device.present
@@ -126,17 +127,17 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
                   that is asked for with Stop, not with a selector. */}
               <SegmentedControl
                 options={modes()}
-                value={snap.prefs.mode}
+                value={snap.prefs.deviceId ? 'direct' : snap.prefs.mode}
                 aria-label={t('aria.mode')}
                 // Locked while a session is open: changing the mode under a
                 // live one is a reconnect, asked for with Stop, not a selector.
-                disabled={snap.daemon.state !== 'stopped'}
+                disabled={Boolean(snap.prefs.deviceId) || snap.daemon.state !== 'stopped'}
                 onChange={(m) => { void act(() => window.patchbay.setMode(m)) }}
               />
               <Button
                 variant={live ? 'danger' : 'primary'}
                 size={live ? 'sm' : 'md'}
-                disabled={snap.daemon.state === 'starting'}
+                disabled={snap.daemon.state === 'starting' || (!live && Boolean(deviceIssue(snap)))}
                 onClick={() => void act(() => (live ? window.patchbay.daemonStop() : window.patchbay.daemonStart()))}
               >
                 {live ? t('console.stop') : snap.daemon.state === 'starting' ? t('console.starting') : t('console.start')}

@@ -16,7 +16,19 @@ is_factory) via SetlistPosition — see transport.recall(). Captures/IRs are use
 referencing their file key (hash) as a block model in the grid.
 """
 
+import hashlib
+import os
+
 FILE_TYPE = {0: "presets", 1: "irs", 2: "captures"}
+
+
+def snapshot_path(device_id=None):
+    """The local directory snapshot for this physical device."""
+    path = os.environ.get("QC_CATALOG_JSON") or os.path.join(
+        os.path.dirname(__file__), "..", "..", "interceptor", "catalog.json")
+    if device_id is None:
+        return path
+    return f"{path}.{hashlib.sha256(device_id.encode()).hexdigest()}"
 
 
 def _file_dict(f, position):

@@ -16,6 +16,7 @@ import { Prefs } from './modals/Prefs.js'
 import { Shortcuts } from './modals/Shortcuts.js'
 import { matches, shortcut, typing } from './keys.js'
 import { Cloud } from './modals/Cloud.js'
+import { DeviceSelector } from './components/DeviceSelector.js'
 
 type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs'
 
@@ -112,9 +113,10 @@ export function App(): React.JSX.Element {
         <span className="logo">Patch<span>bay</span></span>
         <SegmentedControl options={views()} value={view} onChange={setView} aria-label={t('aria.view')} />
         <span className="grow" />
+        <DeviceSelector snap={snap} />
         <div className="tb-status">
           <StatusDot tone={live ? 'ok' : 'idle'} />
-          <span>
+          <span className="tb-session-label">
             {live
               ? t('tb.session', { mode: sessionWord(snap), clients: tn('clients', n) })
               : snap.daemon.state === 'starting'
@@ -133,7 +135,7 @@ export function App(): React.JSX.Element {
         <Button size="sm" title={cloudLabel} aria-label={t('cloud.buttonStatus', { status: cloudLabel })}
                 onClick={() => setCloud(true)}>
           <StatusDot tone={!cloudStatus ? 'idle' : cloudStatus.authenticated && !cloudStatus.error ? 'ok' : 'warn'} className="cloud-status-dot" />
-          {t('cloud.button')}
+          <span className="tb-cloud-label">{t('cloud.button')}</span>
         </Button>
         <Button size="sm" icon title={t('prefs.open')} aria-label={t('prefs.open')} onClick={() => setPrefs(true)}>
           <Gear />
@@ -143,7 +145,7 @@ export function App(): React.JSX.Element {
 
       {view === 'home' && <Home snap={snap} goto={(v) => setView(v as View)} />}
       {view === 'console' && <Console snap={snap} />}
-      {view === 'leveling' && <Leveling snap={snap} />}
+      {view === 'leveling' && <Leveling key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
       {view === 'setup' && <Setup snap={snap} />}
       {view === 'logs' && <Logs snap={snap} />}
 

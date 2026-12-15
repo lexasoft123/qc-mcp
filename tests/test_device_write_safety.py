@@ -52,6 +52,8 @@ class OfflineDevice(QuadCortex):
                 self.frame(command, cls(request_id=rid, folder_key=FOLDER, position=0))
         elif command == "RecallPreset":
             self.frame(command, cls(request_id=rid, preset=self.bp))
+        elif command == "Scene" and message.action == P.ACTION["READ"]:
+            self.frame(command, cls(request_id=rid, selected_scene=0))
         elif command == "File" and message.action == P.ACTION["READ"]:
             response = cls(request_id=rid, action=P.ACTION["UPDATE"], type=0)
             response.folder.key = FOLDER
@@ -315,7 +317,9 @@ class OtherSafetyTests(unittest.TestCase):
                 qc.sent.clear()
                 with self.assertRaisesRegex(QCError, "could not confirm"):
                     write()
-                self.assertEqual([m.selected_scene for c, m in qc.sent if c == "Scene"], [0, 1])
+                switches = [m.selected_scene for c, m in qc.sent
+                            if c == "Scene" and m.action == P.ACTION["UPDATE"]]
+                self.assertEqual(switches, [0, 1])
                 self.assertEqual(sum(c == "Grid" for c, _ in qc.sent), 2)  # assign + scene A
 
     def test_snapshot_ignores_write_echo_and_preserves_serializable_fields(self):

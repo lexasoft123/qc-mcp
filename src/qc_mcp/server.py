@@ -1825,8 +1825,13 @@ def set_parameter_scenes(row: int, column: int, param_index: int, values: list,
     Pass device_hash for display units. Without the hash, send wire values directly,
     usually normalized 0–1."""
     vals = [_norm(device_hash, param_index, v) if device_hash else v for v in values]
-    _conn().set_param_scenes(row, column, param_index, vals)
-    return f"Set param {param_index} across {len(vals)} scenes at row{row} col{column}."
+    home = _conn().set_param_scenes(row, column, param_index, vals)
+    return (f"Set param {param_index} across {len(vals)} scenes at row{row} col{column}"
+            f"{_scene_note(home)}.")
+
+
+def _scene_note(scene):
+    return f" (active scene: {_switch_name(scene)})" if isinstance(scene, int) else ""
 
 
 @mcp.tool()
@@ -1922,16 +1927,24 @@ def assign_expression(row: int, column: int, param_index: int, expression: int,
 
 @mcp.tool()
 def set_block_bypass(row: int, column: int, bypassed: bool = True,
-                     scenes: list = None) -> str:
+                     scenes: list = None, shared: bool = False) -> str:
     """WRITE: bypass (bypassed=True) or re-enable a block at grid (row, column).
     scenes: omit to apply to the current scene, or pass up to 8 booleans for explicit
     per-scene (A-H) bypass states. Per-scene bypass reads the block's bypass param
     index off the device (it is one past the block's last readable param), assigns it
     to scenes, then writes each scene — verified on amps, captures, reverbs AND delays.
-    It walks all 8 scenes, so it takes a few seconds."""
-    _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes)
-    state = "bypassed" if (bypassed and scenes is None) else ("per-scene" if scenes else "enabled")
-    return f"Block at row{row} col{column} -> {state}."
+    It walks all 8 scenes (a few seconds) and returns to the scene that was active.
+    Per-scene bypass makes the block's footswitch scene-local: a stomp then changes
+    only the scene it is pressed in. shared=True undoes that: on/off is shared by
+    every scene again, set to `bypassed`."""
+    home = _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes,
+                                    shared=shared)
+    if shared:
+        state = "bypassed in every scene" if bypassed else "enabled in every scene"
+    else:
+        state = ("bypassed" if (bypassed and scenes is None)
+                 else ("per-scene" if scenes else "enabled"))
+    return f"Block at row{row} col{column} -> {state}{_scene_note(home)}."
 
 
 @mcp.tool()

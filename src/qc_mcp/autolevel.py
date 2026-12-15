@@ -525,7 +525,7 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
         return {"target": target, "metric": metric, "row": row, "scenes": [], "written": False}
     expected = require_active(qc, expected)
     try:
-        home = qc._active_scene()       # the run leaves the unit where it found it
+        home = qc._active_scene()
     except QCError as e:
         raise LevelingError(str(e)) from e
     if in_row is None or out_row is None:

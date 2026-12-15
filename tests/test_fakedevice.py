@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from fakedevice import FakeQuadCortex, keep_protocol_version  # noqa: E402
+from fakedevice import FakeQuadCortex, buffered, keep_protocol_version  # noqa: E402
 from qc_mcp import protocol as P  # noqa: E402
 from qc_mcp import transport as T  # noqa: E402
 
@@ -35,9 +35,9 @@ class FakeDeviceTest(unittest.TestCase):
     def test_a_frame_arrives_on_the_read_it_was_scheduled_for(self):
         self.fake.push("Scene", read=1, selected_scene=2)
         self.qc._collect(0)
-        self.assertEqual(self.qc._pending, [])
+        self.assertEqual(buffered(self.qc), [])
         self.qc._collect(0)
-        self.assertEqual([t[1].selected_scene for t in self.qc._pending], [2])
+        self.assertEqual([obj.selected_scene for _cmd, obj in buffered(self.qc)], [2])
 
     def test_a_message_split_across_reads_is_reassembled(self):
         preset = P.message_class("RecallPreset")(action=P.ACTION["UPDATE"], request_id=5)
@@ -45,15 +45,15 @@ class FakeDeviceTest(unittest.TestCase):
         self.fake.push("RecallPreset", preset, spread=True)
         for _ in range(3):
             self.qc._collect(0)
-        self.assertEqual(self.qc._pending, [])
+        self.assertEqual(buffered(self.qc), [])
         for _ in range(5):
             self.qc._collect(0)
-        self.assertEqual([t[1].preset.name for t in self.qc._pending], ["x" * 400])
+        self.assertEqual([obj.preset.name for _cmd, obj in buffered(self.qc)], ["x" * 400])
 
     def test_a_body_that_does_not_parse_is_buffered_without_a_message(self):
         self.fake.push_raw("Scene", b"\xff\xff\xff")
         self.qc._collect(0)
-        self.assertEqual([(cmd, obj) for cmd, obj, _r, _p in self.qc._pending], [(SCENE, None)])
+        self.assertEqual(buffered(self.qc), [(SCENE, None)])
 
     def test_attached_open_takes_the_firmware_from_the_cache(self):
         self.qc.open()

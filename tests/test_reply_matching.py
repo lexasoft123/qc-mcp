@@ -3,8 +3,7 @@
 These pin today's matching rules through the shared fake device, one reader
 at a time, so a change to how incoming frames are buffered has to keep them.
 Each test scripts the frames, calls the public reader, and checks what it
-returned and what a later reader can still get. `buffered()` is the only
-place that looks inside the transport's buffer. No device needed.
+returned and what a later reader can still get. No device needed.
 """
 import os
 import sys
@@ -13,18 +12,13 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from fakedevice import FakeQuadCortex, keep_protocol_version  # noqa: E402
+from fakedevice import FakeQuadCortex, buffered, keep_protocol_version  # noqa: E402
 from qc_mcp import protocol as P  # noqa: E402
 from qc_mcp import transport as T  # noqa: E402
 
 SCENE = P.NAME_TO_CMD["Scene"]
 GRID = P.NAME_TO_CMD["Grid"]
 UNPARSEABLE = b"\xff\xff\xff"
-
-
-def buffered(qc):
-    """(command, decoded message or None) for every frame still buffered."""
-    return [(cmd, obj) for cmd, obj, _raw, _pb in qc._pending]
 
 
 def recall_preset(rid, name):

@@ -15,7 +15,7 @@ import threading
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from qc_mcp import protocol as P  # noqa: E402
 from qc_mcp import transport as T  # noqa: E402
-from fakedevice import FakeQuadCortex  # noqa: E402
+from fakedevice import FakeQuadCortex, buffered  # noqa: E402
 
 SCENE = P.NAME_TO_CMD["Scene"]
 GRID = P.NAME_TO_CMD["Grid"]
@@ -47,7 +47,7 @@ def _push_echoes(fake, ids):
 
 
 def _buffered_ids(qc):
-    return [(cmd, obj.request_id) for cmd, obj, _raw, _pb in qc._pending]
+    return [(cmd, obj.request_id) for cmd, obj in buffered(qc)]
 
 
 def test_reply_is_consumed_and_the_rest_kept_once():
@@ -69,7 +69,7 @@ def test_buffer_does_not_grow_over_many_requests():
     fake.on("Scene", lambda m: fake.reply(m, selected_scene=0))
     for _ in range(20):
         qc.request("Scene", _scene_read(qc), timeout_ms=500)
-    assert len(qc._pending) == 3, len(qc._pending)   # was 3 * 2**20 before the fix
+    assert len(buffered(qc)) == 3, len(buffered(qc))   # was 3 * 2**20 before the fix
 
 
 def test_await_scene_retries_a_slow_read_instead_of_raising():
@@ -105,7 +105,7 @@ def test_a_push_of_the_same_kind_is_left_for_the_listener():
     fake.on("Scene", answer)
     _cmd, obj, _raw = qc.request("Scene", _scene_read(qc), timeout_ms=500)
     assert obj.selected_scene == 3
-    assert [(c, o.selected_scene) for c, o, _r, _p in qc._pending] == [(SCENE, 5)]
+    assert [(c, o.selected_scene) for c, o in buffered(qc)] == [(SCENE, 5)]
 
 
 def test_a_push_used_as_the_fallback_reply_is_not_left_too():
@@ -115,7 +115,7 @@ def test_a_push_used_as_the_fallback_reply_is_not_left_too():
     fake.push("Scene", action=P.ACTION["UPDATE"], selected_scene=5)
     _cmd, obj, _raw = qc.request("Scene", _scene_read(qc), timeout_ms=200)
     assert obj.selected_scene == 5
-    assert qc._pending == []
+    assert buffered(qc) == []
 
 
 if __name__ == "__main__":

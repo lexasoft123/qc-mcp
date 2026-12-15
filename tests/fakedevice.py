@@ -134,6 +134,12 @@ class FakeQuadCortex:
                 self._schedule.setdefault(slot, []).append((P.REPORT_QC_TO_HOST, report))
 
 
+def buffered(qc):
+    """(command, decoded message or None) for every frame `qc` has received and
+    not yet consumed. The one place the tests look inside the transport's buffer."""
+    return [(cmd, obj) for cmd, obj, _raw, _pb in qc._pending]
+
+
 def keep_protocol_version(testcase):
     """Restore the process-wide protocol generation when `testcase` ends.
 

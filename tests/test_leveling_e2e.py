@@ -191,6 +191,9 @@ class Device:
         self.scene = scene
         return True
 
+    def _active_scene(self):
+        return self.scene
+
 
 def wire(device, source="chords"):
     """Point autolevel.measure at the model instead of an audio interface."""

@@ -297,6 +297,19 @@ class OtherSafetyTests(unittest.TestCase):
         block = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
         self.assertEqual(block["params"]["HPF"], 75.0)
 
+    def test_summary_names_a_capture_block_by_its_capture(self):
+        """A capture block's catalog name is a placeholder ("Eltron 30" for every
+        V1 block), so two different drive captures read back as the same block."""
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=14000)
+        for _ in range(5):
+            model.params.add().param_values.add(float_value=0.5)
+        model.params.add().param_values.add(string_value="ab" * 32 + "TS 3 Kilt v2 - Blue")
+        empty = qc.bp.chains[0].models.add(hash=14001)
+        block, unloaded = server._preset_summary(qc.bp)["chains"][0]["blocks"]
+        self.assertEqual(block["name"], "TS 3 Kilt v2 - Blue")
+        self.assertEqual(unloaded["name"], "Capture 2")
+
     def test_summary_labels_an_unresolved_taper_as_raw(self):
         qc = OfflineDevice()
         model = qc.bp.chains[0].models.add(hash=18007)

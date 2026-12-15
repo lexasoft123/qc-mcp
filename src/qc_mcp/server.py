@@ -449,6 +449,20 @@ def _summary_params(model, info):
     return out
 
 
+def _capture_name(model):
+    """The capture loaded in a Neural Capture block: its file_name param after
+    the 64-hex key. The catalog's name for these blocks is a placeholder
+    ("Eltron 30" for every V1 block), so it cannot tell two captures apart."""
+    if model.hash not in (QuadCortex.CAPTURE_V1, QuadCortex.CAPTURE_V2):
+        return None
+    params = model.params
+    idx = QuadCortex.CAPTURE_FILE_NAME_PARAM
+    if len(params) <= idx or not params[idx].param_values:
+        return None
+    name = params[idx].param_values[0].string_value[64:].strip()
+    return name or None
+
+
 def _preset_summary(bp):
     bypass = {(row, col): value for row, r in enumerate(bp.bypass)
               for col, value in enumerate(r.colBypass)}
@@ -460,7 +474,7 @@ def _preset_summary(bp):
                 continue
             info = catalog.lookup(m.hash) or {}
             b = {"slot": i, "model_hash": m.hash,
-                 "name": info.get("name", f"unknown#{m.hash}"),
+                 "name": _capture_name(m) or info.get("name", f"unknown#{m.hash}"),
                  "category": info.get("category"), "based_on": info.get("tm", ""),
                  **_summary_params(m, info)}
             flags = bypass.get((row, i))

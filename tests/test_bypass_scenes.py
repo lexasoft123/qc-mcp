@@ -150,6 +150,55 @@ def test_scene_walk_refuses_when_the_active_scene_is_unreadable():
     raise AssertionError("expected QCError when the active scene cannot be read")
 
 
+def test_a_failed_walk_still_returns_to_the_players_scene():
+    """A scene switch that is not confirmed raises, but the unit goes back to
+    the scene it was on rather than staying wherever the walk stopped."""
+    walks = {
+        "set_block_bypass": lambda qc: qc.set_block_bypass(0, 4, scenes=[True] * 8),
+        "set_param_scenes": lambda qc: qc.set_param_scenes(0, 4, 1, [0.5] * 8),
+    }
+    for name, walk in walks.items():
+        qc, rec = _qc({4: 7}, start_scene=4)
+        qc._await_scene = lambda s, **k: s != 2      # scene C never confirms
+        try:
+            walk(qc)
+        except QCError:
+            assert rec.active == 4, f"{name} stopped on scene {'ABCDEFGH'[rec.active]}"
+            continue
+        raise AssertionError(f"{name} should raise when a scene is not confirmed")
+
+
+def test_a_walk_does_not_switch_scenes_on_a_preset_it_no_longer_owns():
+    """If the active preset changed mid-walk, the scene is not touched again."""
+    qc, rec = _qc({4: 7}, start_scene=4)
+    calls = {"n": 0, "switches_when_lost": None}
+
+    def position():
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            return "ours"
+        if calls["switches_when_lost"] is None:
+            calls["switches_when_lost"] = len(rec.scenes)
+        return "someone else's"
+    qc.get_setlist_position = position
+    try:
+        qc.set_param_scenes(0, 4, 1, [0.5] * 8, expected="ours")
+    except QCError:
+        assert len(rec.scenes) == calls["switches_when_lost"], rec.scenes
+        return
+    raise AssertionError("expected QCError when the preset changed")
+
+
+def test_shared_and_scenes_together_are_refused():
+    qc, rec = _qc({4: 7})
+    try:
+        qc.set_block_bypass(0, 4, scenes=[True], shared=True)
+    except QCError:
+        assert not rec.sent
+        return
+    raise AssertionError("expected QCError for scenes + shared")
+
+
 def test_shared_bypass_unassigns_then_writes_one_value():
     """Undo of per-scene bypass, as Cortex Control sends it: the same param
     message with scene_mode:false, then one plain bypass for every scene."""

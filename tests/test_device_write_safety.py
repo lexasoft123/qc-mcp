@@ -297,6 +297,19 @@ class OtherSafetyTests(unittest.TestCase):
         block = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
         self.assertEqual(block["params"]["HPF"], 75.0)
 
+    def test_scene_tools_say_which_scene_the_unit_is_on(self):
+        class Device:
+            def set_block_bypass(self, *a, **k):
+                return 4
+
+            def set_param_scenes(self, *a, **k):
+                return 4
+        with patch.object(server, "_conn", return_value=Device()):
+            self.assertTrue(server.set_block_bypass(0, 1, scenes=[True] * 8)
+                            .endswith("(active scene: E)."))
+            self.assertTrue(server.set_parameter_scenes(0, 1, 2, [0.5] * 8)
+                            .endswith("(active scene: E)."))
+
     def test_summary_names_a_capture_block_by_its_capture(self):
         """A capture block's catalog name is a placeholder ("Eltron 30" for every
         V1 block), so two different drive captures read back as the same block."""
@@ -332,7 +345,7 @@ class OtherSafetyTests(unittest.TestCase):
                     write()
                 switches = [m.selected_scene for c, m in qc.sent
                             if c == "Scene" and m.action == P.ACTION["UPDATE"]]
-                self.assertEqual(switches, [0, 1])
+                self.assertEqual(switches, [0, 1, 0])  # stops at B, returns to A
                 self.assertEqual(sum(c == "Grid" for c, _ in qc.sent), 2)  # assign + scene A
 
     def test_snapshot_ignores_write_echo_and_preserves_serializable_fields(self):

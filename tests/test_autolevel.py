@@ -322,6 +322,20 @@ def test_scene_run_returns_to_the_scene_the_player_was_on():
     assert qc.active == 4, f"left the unit on scene {'ABCDEFGH'[qc.active]}, not E"
 
 
+def test_scene_run_refuses_when_the_active_scene_is_unreadable():
+    qc = FakeQC()
+
+    def unreadable():
+        raise leveling.QCError("could not read the active scene; nothing was written")
+    qc._active_scene = unreadable
+    try:
+        leveling.level_scenes(qc, scenes=[0, 1], target=-18.0)
+    except leveling.LevelingError:
+        assert qc.scenes_set == [] and qc.routing_calls == [], (qc.scenes_set, qc.routing_calls)
+        return
+    raise AssertionError("expected LevelingError")
+
+
 def test_scene_dry_run_writes_nothing():
     qc = FakeQC()
     script(m(-24.9), m(-23.2))

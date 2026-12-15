@@ -6,6 +6,7 @@ The macOS and Windows backends specify which report statuses are benign for
 the Quad Cortex.
 """
 from __future__ import annotations
+import contextlib
 import functools
 import itertools
 import math
@@ -1165,6 +1166,22 @@ class QuadCortex:
             raise QCError("could not read the active scene; nothing was written")
         return home
 
+    @contextlib.contextmanager
+    def _returning_home(self, home, expected):
+        """Run a scene walk; if it fails partway, put the unit back on `home`
+        before the error goes up, unless the active preset changed (then the
+        scene belongs to someone else's preset and is left alone)."""
+        try:
+            yield
+        except QCError:
+            try:
+                if expected is None or self.get_setlist_position() == expected:
+                    self.set_scene(home)
+                    self._await_scene(home)
+            except QCError:
+                pass                    # the walk's own error is the one to report
+            raise
+
     def confirm_scene(self, scene):
         if not 0 <= int(scene) < 8:
             raise QCError(f"invalid scene: {scene}")
@@ -1181,20 +1198,22 @@ class QuadCortex:
             return
         self._check_scene_target(expected)
         home = self._active_scene()
-        self.confirm_scene(0)
-        self._check_scene_target(expected)
-        self.assign_param_to_scenes(row, column, param_index)
-        time.sleep(0.05)
-        self._write_scene_values(row, column, param_index, enumerate(vals), expected,
-                                 home, active=0)
+        with self._returning_home(home, expected):
+            self.confirm_scene(0)
+            self._check_scene_target(expected)
+            self.assign_param_to_scenes(row, column, param_index)
+            time.sleep(0.05)
+            self._write_scene_values(row, column, param_index, enumerate(vals),
+                                     expected, home, active=0)
         return home
 
     @_serialized
     def set_assigned_param_scenes(self, row, column, param_index, changes, *, expected=None):
         """Update only named scenes of a parameter already assigned to scenes."""
         home = self._active_scene()
-        self._write_scene_values(row, column, param_index, changes.items(), expected,
-                                 home, active=home)
+        with self._returning_home(home, expected):
+            self._write_scene_values(row, column, param_index, changes.items(),
+                                     expected, home, active=home)
         return home
 
     def _write_scene_values(self, row, column, param_index, values, expected, home,
@@ -1329,18 +1348,19 @@ class QuadCortex:
         idx = self.bypass_param_index(row, column) if bypass_param is None else bypass_param
         # 1. assign the bypass param to scenes. Without this the device keeps ONE
         #    bypass value for the block and every per-scene write overwrites it.
-        self.confirm_scene(0)
-        self.assign_param_to_scenes(row, column, idx)
-        time.sleep(0.05)
-        # 2. per scene: make it active (confirmed — a fixed sleep drops values),
-        #    then write the plain bypass map entry the app sends.
-        for scene, want in enumerate(flags):
-            if scene:
-                self.confirm_scene(scene)
-            self._write_bypass(row, column, want)
-            time.sleep(0.04)
-        if len(flags) - 1 != home:          # the walk ended on the last flag's scene
-            self.confirm_scene(home)
+        with self._returning_home(home, None):
+            self.confirm_scene(0)
+            self.assign_param_to_scenes(row, column, idx)
+            time.sleep(0.05)
+            # 2. per scene: make it active (confirmed — a fixed sleep drops values),
+            #    then write the plain bypass map entry the app sends.
+            for scene, want in enumerate(flags):
+                if scene:
+                    self.confirm_scene(scene)
+                self._write_bypass(row, column, want)
+                time.sleep(0.04)
+            if len(flags) - 1 != home:      # the walk ended on the last flag's scene
+                self.confirm_scene(home)
         return home
 
     def _write_bypass(self, row, column, bypassed):

@@ -1,6 +1,5 @@
 """The shared fake Quad Cortex (tests/fakedevice.py) behaves like the device
-where the reply-matching tests depend on it: framing, read timing, and both
-ways a QuadCortex can be opened on it. No device needed."""
+where the reply-matching tests depend on it."""
 import os
 import sys
 import time
@@ -42,7 +41,7 @@ class FakeDeviceTest(unittest.TestCase):
 
     def test_a_message_split_across_reads_is_reassembled(self):
         preset = P.message_class("RecallPreset")(action=P.ACTION["UPDATE"], request_id=5)
-        preset.preset.name = "x" * 400            # several reports long
+        preset.preset.name = "x" * 400
         self.fake.push("RecallPreset", preset, spread=True)
         for _ in range(3):
             self.qc._collect(0)

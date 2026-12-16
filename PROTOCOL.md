@@ -403,7 +403,7 @@ MCP `get_io_settings`.
 ## 10. Device catalog — `ModelRepo`
 
 - `ModelRepo`(51) READ returns a gzip+tar containing **`ModelRepo.xml`** — the full
-  catalog: **633 devices on CorOS 4.1** (was 533 on 4.0). Each `<Model>` has `id`,
+  catalog: **651 devices on CorOS 4.2** (633 on 4.1, 533 on 4.0). Each `<Model>` has `id`,
   `name`, a `tm="Based on …®"` real-gear reference, and full `<Parameter>` schema.
 - **A block's `Model.hash` equals the catalog `id`.** So any block resolves to name +
   emulated gear + parameter names/ranges.

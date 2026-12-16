@@ -54,6 +54,7 @@ class FakeQC:
         self.scenes_set = []
         self.added = []
         self.fail_scene = set()
+        self.active = 0             # the scene the player is on
 
     def get_setlist_position(self):
         return {"folder_key": "f", "position": 0}
@@ -88,9 +89,14 @@ class FakeQC:
         # Like the real QuadCortex.set_scene: fire-and-forget, returns None.
         # Returning a bool here once hid a bug where level_scenes gated on it.
         self.scenes_set.append(scene)
+        if scene not in self.fail_scene:
+            self.active = scene
 
     def _await_scene(self, scene, timeout_s=2.0):
         return scene not in self.fail_scene
+
+    def _active_scene(self):
+        return self.active
 
 
 def script(*results):
@@ -308,11 +314,26 @@ def test_unconfirmed_scene_switch_is_skipped_not_written():
     assert "not confirmed" in skipped[0]["skipped"], skipped
 
 
-def test_scene_run_returns_to_scene_zero():
+def test_scene_run_returns_to_the_scene_the_player_was_on():
     qc = FakeQC()
+    qc.active = 4
     script(m(-24.9), m(-23.2))
     leveling.level_scenes(qc, scenes=[0, 1], target=-18.0)
-    assert qc.scenes_set[-1] == 0, qc.scenes_set
+    assert qc.active == 4, f"left the unit on scene {'ABCDEFGH'[qc.active]}, not E"
+
+
+def test_scene_run_refuses_when_the_active_scene_is_unreadable():
+    qc = FakeQC()
+
+    def unreadable():
+        raise leveling.QCError("could not read the active scene; nothing was written")
+    qc._active_scene = unreadable
+    try:
+        leveling.level_scenes(qc, scenes=[0, 1], target=-18.0)
+    except leveling.LevelingError:
+        assert qc.scenes_set == [] and qc.routing_calls == [], (qc.scenes_set, qc.routing_calls)
+        return
+    raise AssertionError("expected LevelingError")
 
 
 def test_scene_dry_run_writes_nothing():

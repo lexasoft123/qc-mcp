@@ -210,7 +210,15 @@ scene-varying in two steps, both plain `Grid` UPDATEs:
    scene mode on the param (`transport.assign_param_to_scenes`).
 2. **Per-scene value**: set the active scene (`Scene` UPDATE), then write a plain
    `params{index, param_values{float}}` — once assigned, a plain write lands on the
-   **active** scene. Repeat per scene A–H, restore A.
+   **active** scene. Repeat per scene A–H, then return to the scene that was
+   active before (read it first; ending on a fixed scene A moved players off
+   theirs).
+3. **Unassign** (back to one value for every scene): the same message as step 1
+   with `scene_mode:false` (`transport.unassign_param_from_scenes`; the bypass
+   form is `set_block_bypass(shared=True)`). Captured from Cortex Control and
+   verified on a full-size QC (CorOS 4.1.1): the unassign clears the block's
+   `sceneMode`, and the plain write that follows sets one value for all eight
+   scenes; nothing else in the preset changes.
 
 `transport.set_param_scenes` now does this and is verified: 8 distinct values
 `[0.1…0.8]` round-trip, and the Fender test shows VOLUME clean=2.0 / lead=8.5 across

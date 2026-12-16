@@ -32,10 +32,19 @@ from qc_mcp.transport import QuadCortex, QCError   # noqa: E402
 
 class _Recorder:
     """A QuadCortex that records what it would send, and walks scenes instantly."""
-    def __init__(self, by_column):
+    def __init__(self, by_column, start_scene=0):
         self.sent = []
         self.scenes = []
         self.by_column = by_column          # {column: param slots}; absent = empty slot
+        self.active = start_scene           # the scene the player is on
+
+    def set_scene(self, scene):
+        self.scenes.append(scene)
+        self.active = scene
+
+    def read_scene(self, command, **_):
+        assert command == "Scene", command
+        return P.message_class("Scene")(selected_scene=self.active)
 
     def _preset(self):
         bp = P.message_class("Grid")().preset
@@ -51,15 +60,17 @@ class _Recorder:
         return bp
 
 
-def _qc(by_column=None):
+def _qc(by_column=None, start_scene=0):
     qc = QuadCortex.__new__(QuadCortex)          # no device, no handshake
     qc._io_lock = threading.RLock()
-    rec = _Recorder(by_column or {0: 7})
+    rec = _Recorder(by_column or {0: 7}, start_scene)
     qc._request_id = 0
     qc.next_request_id = lambda: 1
     qc.send = lambda cmd, msg=None, **kw: rec.sent.append((cmd, msg))
     qc.get_current_preset = lambda *a, **k: rec._preset()
-    qc.set_scene = lambda s: rec.scenes.append(s)
+    qc.set_scene = rec.set_scene
+    qc.get_setlist_position = lambda: {"folder_key": "f", "position": 0}
+    qc.read_state = rec.read_scene
     qc._await_scene = lambda s, **k: True
     return qc, rec
 
@@ -108,8 +119,100 @@ def test_per_scene_bypass_assigns_then_writes_each_scene():
         assert cb.sceneBypass[0].bypass is want
         assert not cb.sceneMode, "sceneMode is not writable — the param assign does it"
 
-    # each scene made active before its write, and scene A restored afterwards
+    # each scene made active before its write, and the starting scene restored
     assert rec.scenes == [0, 1, 2, 3, 4, 5, 6, 7, 0], rec.scenes
+
+
+def test_scene_walks_return_to_the_scene_the_player_was_on():
+    """Every scene walk used to end on a hardcoded scene A. A player on scene E
+    was moved to A without being told, and the next recording ran on the wrong
+    scene (QC Mini, 2026-12-15)."""
+    walks = {
+        "set_block_bypass": lambda qc: qc.set_block_bypass(0, 4, scenes=[True] * 8),
+        "set_param_scenes": lambda qc: qc.set_param_scenes(0, 4, 1, [0.5] * 8),
+        "set_assigned_param_scenes":
+            lambda qc: qc.set_assigned_param_scenes(0, 4, 1, {2: 0.5}),
+    }
+    for name, walk in walks.items():
+        qc, rec = _qc({4: 7}, start_scene=4)
+        walk(qc)
+        assert rec.active == 4, f"{name} left the unit on scene {'ABCDEFGH'[rec.active]}, not E"
+
+
+def test_scene_walk_refuses_when_the_active_scene_is_unreadable():
+    """No way back means no walk: nothing is written."""
+    qc, rec = _qc({4: 7})
+    qc.read_state = lambda *a, **k: None
+    try:
+        qc.set_block_bypass(0, 4, scenes=[True, False])
+    except QCError:
+        assert not rec.sent and not rec.scenes, (rec.sent, rec.scenes)
+        return
+    raise AssertionError("expected QCError when the active scene cannot be read")
+
+
+def test_a_failed_walk_still_returns_to_the_players_scene():
+    """A scene switch that is not confirmed raises, but the unit goes back to
+    the scene it was on rather than staying wherever the walk stopped."""
+    walks = {
+        "set_block_bypass": lambda qc: qc.set_block_bypass(0, 4, scenes=[True] * 8),
+        "set_param_scenes": lambda qc: qc.set_param_scenes(0, 4, 1, [0.5] * 8),
+    }
+    for name, walk in walks.items():
+        qc, rec = _qc({4: 7}, start_scene=4)
+        qc._await_scene = lambda s, **k: s != 2      # scene C never confirms
+        try:
+            walk(qc)
+        except QCError:
+            assert rec.active == 4, f"{name} stopped on scene {'ABCDEFGH'[rec.active]}"
+            continue
+        raise AssertionError(f"{name} should raise when a scene is not confirmed")
+
+
+def test_a_walk_does_not_switch_scenes_on_a_preset_it_no_longer_owns():
+    """If the active preset changed mid-walk, the scene is not touched again."""
+    qc, rec = _qc({4: 7}, start_scene=4)
+    calls = {"n": 0, "switches_when_lost": None}
+
+    def position():
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            return {"folder_key": "f", "position": 0}
+        if calls["switches_when_lost"] is None:
+            calls["switches_when_lost"] = len(rec.scenes)
+        return {"folder_key": "f", "position": 1}
+    qc.get_setlist_position = position
+    try:
+        qc.set_param_scenes(0, 4, 1, [0.5] * 8, expected={"folder_key": "f", "position": 0})
+    except QCError:
+        assert len(rec.scenes) == calls["switches_when_lost"], rec.scenes
+        return
+    raise AssertionError("expected QCError when the preset changed")
+
+
+def test_shared_and_scenes_together_are_refused():
+    qc, rec = _qc({4: 7})
+    try:
+        qc.set_block_bypass(0, 4, scenes=[True], shared=True)
+    except QCError:
+        assert not rec.sent
+        return
+    raise AssertionError("expected QCError for scenes + shared")
+
+
+def test_shared_bypass_unassigns_then_writes_one_value():
+    """Undo of per-scene bypass, as Cortex Control sends it: the same param
+    message with scene_mode:false, then one plain bypass for every scene."""
+    qc, rec = _qc({4: 7}, start_scene=4)
+    qc.set_block_bypass(0, 4, bypassed=False, shared=True)
+    grids = _grids(rec)
+    assert len(grids) == 2, len(grids)
+    p = grids[0].preset.chains[0].models[0].params[0]
+    assert (p.index, p.HasField("scene_mode"), p.scene_mode) == (7, True, False)
+    assert not p.param_values
+    cb = grids[1].preset.bypass[0].colBypass[0]
+    assert [x.bypass for x in cb.sceneBypass] == [False]
+    assert not rec.scenes, "no scene walk: the value is shared"
 
 
 def test_single_scene_bypass_is_one_plain_message():

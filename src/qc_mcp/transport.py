@@ -11,7 +11,8 @@ import itertools
 import math
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
+from ctypes import c_float
 
 from . import protocol as P
 from .backend import open_bridge, open_hid
@@ -1095,6 +1096,16 @@ class QuadCortex:
         """Make a param scene-varying — the "Assign to Scenes" right-click action in
         Cortex Control. Verified message: Grid UPDATE with the param carrying only
         scene_mode:true (no param_values)."""
+        self._set_param_scene_mode(row, column, param_index, True)
+
+    def unassign_param_from_scenes(self, row, column, param_index):
+        """Make a scene-assigned param shared by every scene again: the same message
+        as the assign with scene_mode:false, captured from Cortex Control (see
+        tests/test_bypass_scenes.py). scene_mode tracks presence, so an explicit
+        false goes on the wire."""
+        self._set_param_scene_mode(row, column, param_index, False)
+
+    def _set_param_scene_mode(self, row, column, param_index, enabled):
         g = P.message_class("Grid")()
         g.action = P.ACTION["UPDATE"]
         g.request_id = self.next_request_id()
@@ -1104,7 +1115,7 @@ class QuadCortex:
         m.column = column
         p = m.params.add()
         p.index = param_index
-        p.scene_mode = True
+        p.scene_mode = bool(enabled)
         self.send("Grid", g)
 
     def _write_active_scene_param(self, row, column, param_index, value):
@@ -1119,7 +1130,7 @@ class QuadCortex:
         m.column = column
         p = m.params.add()
         p.index = param_index
-        p.param_values.add().float_value = float(value)
+        p.param_values.add().float_value = value
         self.send("Grid", g)
 
     def _await_scene(self, scene, timeout_s=4.0):
@@ -1128,6 +1139,11 @@ class QuadCortex:
         scene — found live when a batch scene write dropped a value.
         A slow reply raises QCError from read_state; that is a retry, not a failure
         (seen on a QC Mini mid-build, CorOS 4.1.1)."""
+        return self._poll_scene(lambda s: s == int(scene), timeout_s) is not None
+
+    def _poll_scene(self, accept, timeout_s):
+        """Scene READ until `accept(selected_scene)` holds; that scene, or None at
+        the deadline."""
         deadline = time.time() + timeout_s
         while time.time() < deadline:
             try:
@@ -1137,10 +1153,18 @@ class QuadCortex:
                     raise
                 st = None
             if (st is not None and st.HasField("selected_scene")
-                    and st.selected_scene == int(scene)):
-                return True
+                    and accept(st.selected_scene)):
+                return int(st.selected_scene)
             time.sleep(0.05)
-        return False
+        return None
+
+    def _active_scene(self, timeout_s=4.0):
+        """The scene the unit is on now. Scene walks return here when done, and
+        refuse before writing anything when it cannot be read."""
+        home = self._poll_scene(lambda s: 0 <= s < 8, timeout_s)
+        if home is None:
+            raise QCError("could not read the active scene; nothing was written")
+        return home
 
     def confirm_scene(self, scene):
         if not 0 <= int(scene) < 8:
@@ -1153,37 +1177,76 @@ class QuadCortex:
     @_serialized
     def set_param_scenes(self, row, column, param_index, values, *, expected=None):
         """Assign a parameter to scenes and set up to eight scene values."""
-        vals = list(values)[:8]
-        if not vals:
-            return
-        self._check_scene_target(expected)
-        self.confirm_scene(0)
-        self._check_scene_target(expected)
-        self.assign_param_to_scenes(row, column, param_index)
-        time.sleep(0.05)
-        self._write_scene_values(row, column, param_index, enumerate(vals), expected,
-                                 active=0)
+        return self._write_scene_values(row, column, param_index, enumerate(list(values)[:8]),
+                                        expected=expected)
 
     @_serialized
     def set_assigned_param_scenes(self, row, column, param_index, changes, *, expected=None):
         """Update only named scenes of a parameter already assigned to scenes."""
-        self._write_scene_values(row, column, param_index, changes.items(), expected)
+        return self._write_scene_values(row, column, param_index, changes.items(),
+                                        expected=expected, assign=False)
 
-    def _write_scene_values(self, row, column, param_index, values, expected, active=None):
+    def _write_scene_values(self, row, column, param_index, values, *, expected=None,
+                            assign=True, bypass=False):
+        # Validate the entire batch in wire precision before assigning or switching.
+        edits = []
         for scene, value in values:
-            self._check_scene_target(expected)
-            if active != scene:
-                self.confirm_scene(scene)
-            self._check_scene_target(expected)
-            self._write_active_scene_param(row, column, param_index, value)
-            active = scene
-            time.sleep(0.04)
-        self._check_scene_target(expected)
-        self.confirm_scene(0)
+            if not isinstance(scene, int) or not 0 <= scene < 8:
+                raise QCError(f"invalid scene: {scene}")
+            if not bypass:
+                try:
+                    value = c_float(float(value)).value
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise QCError(f"invalid parameter value for scene {scene + 1}") from exc
+                if not math.isfinite(value):
+                    raise QCError(f"parameter value for scene {scene + 1} must be finite")
+            edits.append((scene, value))
+        if not edits:
+            return
 
-    def _check_scene_target(self, expected):
-        if expected is not None and self.get_setlist_position() != expected:
+        expected = self._check_scene_target(expected)
+        home = self._active_scene()
+        if bypass and param_index is None:
+            param_index = self.bypass_param_index(row, column)
+        active = home
+        try:
+            if assign:
+                self._check_scene_target(expected)
+                self.confirm_scene(0)
+                active = 0
+                self._check_scene_target(expected)
+                self.assign_param_to_scenes(row, column, param_index)
+                time.sleep(0.05)
+            for scene, value in edits:
+                if active != scene:
+                    self._check_scene_target(expected)
+                    self.confirm_scene(scene)
+                    active = scene
+                self._check_scene_target(expected)
+                if bypass:
+                    self._write_bypass(row, column, value)
+                else:
+                    self._write_active_scene_param(row, column, param_index, value)
+                time.sleep(0.04)
+        except Exception:
+            # Preserve the edit error if the preset changed or recovery also fails.
+            with suppress(Exception):
+                self._check_scene_target(expected)
+                self.confirm_scene(home)
+            raise
+        self._check_scene_target(expected)
+        if active != home:
+            self.confirm_scene(home)
+        return home
+
+    def _check_scene_target(self, expected=None):
+        pointer = self.get_setlist_position() or {}
+        if not (self._is_local_pointer(pointer) or pointer.get("downloads_key")
+                or pointer.get("plugin_key")):
+            raise QCError("could not identify the active preset for the scene edit")
+        if expected is not None and pointer != expected:
             raise QCError("the active preset changed during the scene edit")
+        return pointer
 
     # Neural Capture block model ids (Neural Capture catalog category).
     CAPTURE_V1 = 14000
@@ -1260,7 +1323,7 @@ class QuadCortex:
 
     @_serialized
     def set_block_bypass(self, row, column, bypassed=True, scenes=None,
-                         bypass_param=None):
+                         bypass_param=None, shared=False):
         """Bypass or re-enable the block at (row, column).
 
         scenes=None -> one sceneBypass flag for the CURRENT scene, which is
@@ -1269,29 +1332,34 @@ class QuadCortex:
         shared value otherwise) and then each scene is made active and given a
         plain single-flag bypass, the same two steps a per-scene param needs.
 
+        Per-scene bypass makes the block's footswitch scene-local: a stomp then
+        changes only the scene it is pressed in. shared=True undoes that: the
+        bypass param is unassigned from scenes (scene_mode:false, as the app
+        sends it) and `bypassed` is written once, for every scene.
+
+        A per-scene walk returns to the scene that was active before it and
+        returns that scene's index; it refuses before writing when the active
+        scene cannot be read.
+
         `bypass_param` overrides the index this looks up per block; leave it
         None so it is read from the device.
         """
+        if shared:
+            if scenes is not None:
+                raise QCError("pass scenes or shared=True, not both")
+            expected = self._check_scene_target()
+            idx = self.bypass_param_index(row, column) if bypass_param is None else bypass_param
+            self._check_scene_target(expected)
+            self.unassign_param_from_scenes(row, column, idx)
+            time.sleep(0.05)
+            self._check_scene_target(expected)
+            self._write_bypass(row, column, bool(bypassed))
+            return
         if scenes is None:
             self._write_bypass(row, column, bool(bypassed))
             return
         flags = [bool(s) for s in list(scenes)[:8]]
-        if not flags:
-            return
-        idx = self.bypass_param_index(row, column) if bypass_param is None else bypass_param
-        # 1. assign the bypass param to scenes. Without this the device keeps ONE
-        #    bypass value for the block and every per-scene write overwrites it.
-        self.confirm_scene(0)
-        self.assign_param_to_scenes(row, column, idx)
-        time.sleep(0.05)
-        # 2. per scene: make it active (confirmed — a fixed sleep drops values),
-        #    then write the plain bypass map entry the app sends.
-        for scene, want in enumerate(flags):
-            if scene:
-                self.confirm_scene(scene)
-            self._write_bypass(row, column, want)
-            time.sleep(0.04)
-        self.confirm_scene(0)
+        return self._write_scene_values(row, column, bypass_param, enumerate(flags), bypass=True)
 
     def _write_bypass(self, row, column, bypassed):
         g = P.message_class("Grid")()

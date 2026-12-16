@@ -30,6 +30,7 @@ import contextlib
 import time
 
 from . import loudness
+from .transport import QCError
 
 #: The device does not apply a routing change instantly. Playing into it too soon
 #: captures part of the OLD routing — silence, since the tap is not live yet — which
@@ -523,6 +524,10 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
     if not wanted:
         return {"target": target, "metric": metric, "row": row, "scenes": [], "written": False}
     expected = require_active(qc, expected)
+    try:
+        home = qc._active_scene()
+    except QCError as e:
+        raise LevelingError(str(e)) from e
     if in_row is None or out_row is None:
         found_in, found_out = measurement_rows(qc)
         in_row = found_in if in_row is None else in_row
@@ -565,9 +570,9 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
                 out["scenes"].append(result)
         finally:
             require_active(qc, expected)
-            qc.set_scene(0)
-            if not qc._await_scene(0):
-                raise LevelingError("could not restore scene A")
+            qc.set_scene(home)
+            if not qc._await_scene(home):
+                raise LevelingError(f"could not restore scene {'ABCDEFGH'[home]}")
 
         if trims and not out.get("error"):
             require_active(qc, expected)

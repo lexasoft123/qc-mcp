@@ -52,6 +52,8 @@ class OfflineDevice(QuadCortex):
                 self.frame(command, cls(request_id=rid, folder_key=FOLDER, position=0))
         elif command == "RecallPreset":
             self.frame(command, cls(request_id=rid, preset=self.bp))
+        elif command == "Scene" and message.action == P.ACTION["READ"]:
+            self.frame(command, cls(request_id=rid, selected_scene=0))
         elif command == "File" and message.action == P.ACTION["READ"]:
             response = cls(request_id=rid, action=P.ACTION["UPDATE"], type=0)
             response.folder.key = FOLDER
@@ -295,6 +297,32 @@ class OtherSafetyTests(unittest.TestCase):
         block = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
         self.assertEqual(block["params"]["HPF"], 75.0)
 
+    def test_scene_tools_say_which_scene_the_unit_is_on(self):
+        class Device:
+            def set_block_bypass(self, *a, **k):
+                return 4
+
+            def set_param_scenes(self, *a, **k):
+                return 4
+        with patch.object(server, "_conn", return_value=Device()):
+            self.assertTrue(server.set_block_bypass(0, 1, scenes=[True] * 8)
+                            .endswith("(active scene: E)."))
+            self.assertTrue(server.set_parameter_scenes(0, 1, 2, [0.5] * 8)
+                            .endswith("(active scene: E)."))
+
+    def test_summary_names_a_capture_block_by_its_capture(self):
+        """A capture block's catalog name is a placeholder ("Eltron 30" for every
+        V1 block), so two different drive captures read back as the same block."""
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=14000)
+        for _ in range(5):
+            model.params.add().param_values.add(float_value=0.5)
+        model.params.add().param_values.add(string_value="ab" * 32 + "TS 3 Kilt v2 - Blue")
+        empty = qc.bp.chains[0].models.add(hash=14001)
+        block, unloaded = server._preset_summary(qc.bp)["chains"][0]["blocks"]
+        self.assertEqual(block["name"], "TS 3 Kilt v2 - Blue")
+        self.assertEqual(unloaded["name"], "Capture 2")
+
     def test_summary_labels_an_unresolved_taper_as_raw(self):
         qc = OfflineDevice()
         model = qc.bp.chains[0].models.add(hash=18007)
@@ -304,6 +332,64 @@ class OtherSafetyTests(unittest.TestCase):
         summary = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
         self.assertEqual(summary["params"]["HIGH PASS"], 0.25)
         self.assertIn("LOG_SKEW", summary["raw_params"]["HIGH PASS"])
+
+    def test_scene_tools_stop_on_preset_change_even_without_an_explicit_target(self):
+        for bypass in (True, False):
+            for confirmed in (True, False):
+                qc = OfflineDevice()
+                qc.bp.chains[0].models.add(hash=1011)
+                position = {"folder_key": FOLDER, "position": 0}
+
+                def switch(scene):
+                    nonlocal position
+                    if scene == 1:
+                        position = dict(position, position=1)
+                        return confirmed
+                    return True
+
+                with self.subTest(bypass=bypass, confirmed=confirmed), \
+                     patch.object(server, "_conn", return_value=qc), \
+                     patch.object(qc, "get_setlist_position", side_effect=lambda: position), \
+                     patch.object(qc, "_active_scene", return_value=4), \
+                     patch.object(qc, "_await_scene", side_effect=switch), \
+                     patch("qc_mcp.transport.time.sleep"):
+                    with self.assertRaises(QCError):
+                        if bypass:
+                            server.set_block_bypass(0, 0, scenes=[True, False])
+                        else:
+                            server.set_parameter_scenes(0, 0, 0, [0.2, 0.4])
+                    self.assertEqual([m.selected_scene for c, m in qc.sent if c == "Scene"], [0, 1])
+                    self.assertEqual(sum(c == "Grid" for c, _ in qc.sent), 2)
+
+    def test_scene_batch_rejects_bad_values_before_any_edit(self):
+        qc = OfflineDevice()
+        with patch.object(server, "_conn", return_value=qc), \
+             patch.object(qc, "_await_scene", return_value=True), patch("qc_mcp.transport.time.sleep"):
+            for bad in (None, "bad", float("nan"), float("inf"), 1e60):
+                with self.subTest(bad=bad), self.assertRaises(QCError):
+                    server.set_parameter_scenes(0, 0, 0, [0.25, bad])
+            for changes in ({0: 0.25, 2: None}, {0: 0.25, 8: 0.5}):
+                with self.subTest(changes=changes), self.assertRaises(QCError):
+                    qc.set_assigned_param_scenes(0, 0, 0, changes)
+        self.assertFalse(any(m.action == P.ACTION["UPDATE"] for _, m in qc.sent))
+
+    def test_shared_bypass_stops_if_preset_changes_after_unassign(self):
+        qc = OfflineDevice()
+        original = {"folder_key": FOLDER, "position": 0}
+        other = dict(original, position=1)
+        with patch.object(qc, "get_setlist_position", side_effect=lambda: other if qc.sent else original):
+            with self.assertRaisesRegex(QCError, "preset changed"):
+                qc.set_block_bypass(0, 0, bypass_param=7, shared=True)
+        self.assertEqual(len(qc.sent), 1)
+        self.assertFalse(qc.sent[0][1].preset.bypass)
+
+    def test_scene_walk_refuses_an_unidentified_preset(self):
+        qc = OfflineDevice()
+        with patch.object(qc, "get_setlist_position", return_value=qc._pointer(
+                P.message_class("SetlistPosition")())):
+            with self.assertRaises(QCError):
+                qc.set_param_scenes(0, 0, 0, [0.25])
+        self.assertFalse(qc.sent)
 
     def test_scene_param_and_bypass_stop_before_failed_scene(self):
         qc = OfflineDevice()
@@ -315,7 +401,9 @@ class OtherSafetyTests(unittest.TestCase):
                 qc.sent.clear()
                 with self.assertRaisesRegex(QCError, "could not confirm"):
                     write()
-                self.assertEqual([m.selected_scene for c, m in qc.sent if c == "Scene"], [0, 1])
+                switches = [m.selected_scene for c, m in qc.sent
+                            if c == "Scene" and m.action == P.ACTION["UPDATE"]]
+                self.assertEqual(switches, [0, 1, 0])  # stops at B, returns to A
                 self.assertEqual(sum(c == "Grid" for c, _ in qc.sent), 2)  # assign + scene A
 
     def test_snapshot_ignores_write_echo_and_preserves_serializable_fields(self):

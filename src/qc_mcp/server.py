@@ -449,6 +449,20 @@ def _summary_params(model, info):
     return out
 
 
+def _capture_name(model):
+    """The capture loaded in a Neural Capture block: its file_name param after
+    the 64-hex key. The catalog's name for these blocks is a placeholder
+    ("Eltron 30" for every V1 block), so it cannot tell two captures apart."""
+    if model.hash not in (QuadCortex.CAPTURE_V1, QuadCortex.CAPTURE_V2):
+        return None
+    params = model.params
+    idx = QuadCortex.CAPTURE_FILE_NAME_PARAM
+    if len(params) <= idx or not params[idx].param_values:
+        return None
+    name = params[idx].param_values[0].string_value[64:].strip()
+    return name or None
+
+
 def _preset_summary(bp):
     bypass = {(row, col): value for row, r in enumerate(bp.bypass)
               for col, value in enumerate(r.colBypass)}
@@ -460,7 +474,7 @@ def _preset_summary(bp):
                 continue
             info = catalog.lookup(m.hash) or {}
             b = {"slot": i, "model_hash": m.hash,
-                 "name": info.get("name", f"unknown#{m.hash}"),
+                 "name": _capture_name(m) or info.get("name", f"unknown#{m.hash}"),
                  "category": info.get("category"), "based_on": info.get("tm", ""),
                  **_summary_params(m, info)}
             flags = bypass.get((row, i))
@@ -1258,7 +1272,7 @@ def level_scenes(target_lufs: float = -18.0, scenes: list = None,
     or that cannot be measured, are reported as skipped and left untouched.
 
     Per-scene values require the parameter to be assigned to scenes first; that is done
-    for you. Returns to scene 0 when finished."""
+    for you. Returns to the original scene if the same preset is still active."""
     try:
         from . import autolevel as leveling
     except Exception as e:
@@ -1825,8 +1839,13 @@ def set_parameter_scenes(row: int, column: int, param_index: int, values: list,
     Pass device_hash for display units. Without the hash, send wire values directly,
     usually normalized 0–1."""
     vals = [_norm(device_hash, param_index, v) if device_hash else v for v in values]
-    _conn().set_param_scenes(row, column, param_index, vals)
-    return f"Set param {param_index} across {len(vals)} scenes at row{row} col{column}."
+    home = _conn().set_param_scenes(row, column, param_index, vals)
+    return (f"Set param {param_index} across {len(vals)} scenes at row{row} col{column}"
+            f"{_scene_note(home)}.")
+
+
+def _scene_note(scene):
+    return f" (active scene: {_switch_name(scene)})" if isinstance(scene, int) else ""
 
 
 @mcp.tool()
@@ -1922,16 +1941,24 @@ def assign_expression(row: int, column: int, param_index: int, expression: int,
 
 @mcp.tool()
 def set_block_bypass(row: int, column: int, bypassed: bool = True,
-                     scenes: list = None) -> str:
+                     scenes: list = None, shared: bool = False) -> str:
     """WRITE: bypass (bypassed=True) or re-enable a block at grid (row, column).
     scenes: omit to apply to the current scene, or pass up to 8 booleans for explicit
     per-scene (A-H) bypass states. Per-scene bypass reads the block's bypass param
     index off the device (it is one past the block's last readable param), assigns it
     to scenes, then writes each scene — verified on amps, captures, reverbs AND delays.
-    It walks all 8 scenes, so it takes a few seconds."""
-    _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes)
-    state = "bypassed" if (bypassed and scenes is None) else ("per-scene" if scenes else "enabled")
-    return f"Block at row{row} col{column} -> {state}."
+    It walks all 8 scenes (a few seconds) and returns to the scene that was active.
+    Per-scene bypass makes the block's footswitch scene-local: a stomp then changes
+    only the scene it is pressed in. shared=True undoes that: on/off is shared by
+    every scene again, set to `bypassed`."""
+    home = _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes,
+                                    shared=shared)
+    if shared:
+        state = "bypassed in every scene" if bypassed else "enabled in every scene"
+    else:
+        state = ("bypassed" if (bypassed and scenes is None)
+                 else ("per-scene" if scenes else "enabled"))
+    return f"Block at row{row} col{column} -> {state}{_scene_note(home)}."
 
 
 @mcp.tool()

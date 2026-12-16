@@ -671,8 +671,8 @@ class QuadCortex:
     def set_preset_midi_out_value(self, preset_name, source, slot, expected, value,
                                   preset_position):
         """Change param3 of one existing Preset MIDI Out slot and verify readback."""
-        if self.device_type != "ATMA" or P.parse_version(self.firmware) != (4, 1, 1):
-            raise QCError("MIDI Out writes are validated on Quad Cortex Mini with CorOS 4.1.1")
+        if self.device_type != "ATMA" or P.parse_version(self.firmware) not in ((4, 1, 1), (4, 2, 0)):
+            raise QCError("MIDI Out writes are validated on Quad Cortex Mini with CorOS 4.1.1 and 4.2.0")
         if not (preset_name and -1 <= source <= 9 and 0 <= slot < 12 and 0 <= value <= 127):
             raise QCError("Expected a preset name, source -1–9, slot 0–11 and value 0–127")
 

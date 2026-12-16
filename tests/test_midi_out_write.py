@@ -52,6 +52,17 @@ class MidiOutWriteTests(unittest.TestCase):
                 self.assertEqual(list(group.msg), list(changed_slots[start:start + 12]))
                 self.assertEqual(result["current"]["param3"], 100)
 
+    def test_only_the_versions_it_was_tried_on(self):
+        with patch.object(self.qc, "send") as send:
+            for firmware, reason in (("4.1.1", "differs"), ("4.2.0", "differs"),
+                                     ("4.1.0", "validated"), ("4.2.1", "validated")):
+                self.qc.firmware = firmware
+                with self.subTest(firmware=firmware), \
+                     patch.object(self.qc, "get_current_preset", return_value=self.response.preset), \
+                     self.assertRaisesRegex(QCError, reason):
+                    self.qc.set_preset_midi_out_value("Synthetic", 0, 0, {}, 100, self.position)
+            send.assert_not_called()
+
     def test_refuses_stale_expected_slot_without_sending(self):
         with patch.object(self.qc, "get_current_preset", return_value=self.response.preset), \
              patch.object(self.qc, "send") as send:

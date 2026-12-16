@@ -301,7 +301,7 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `get_current_preset` | read | full preset: blocks, positions, routing, params (display units) |
 | `list_connected_devices` | read | connected physical Quad Cortex units and their device IDs |
 | `get_preset_midi_out` | read | preset-load, footswitch and expression MIDI Out slots |
-| `set_preset_midi_out_value` | write | edit and verify an existing slot value on Quad Cortex Mini with CorOS 4.1.1 |
+| `set_preset_midi_out_value` | write | edit and verify an existing slot value on Quad Cortex Mini with CorOS 4.1.1 or 4.2.0 |
 | `get_io_settings` | read | hardware inputs/outputs, headphones, USB |
 | `output_meter` | read | live output meters + limiter flags (IOMeter telemetry) |
 | `audio_devices` | read | CoreAudio devices, flagging the Quad Cortex |

@@ -81,16 +81,21 @@ export function findRepo(override?: string | null): string {
   return join(HOME, 'Dev', 'qc-mcp')
 }
 
-export const DEFAULT_CORTEX = IS_MAC
-  ? '/Applications/Neural DSP/Cortex Control.app'
-  : 'C:\\Program Files\\Neural DSP\\Cortex Control\\Cortex Control.exe'
+/** Cortex Control is "Quad Cortex Control" since 4.2.0, in a folder of that name. */
+const CORTEX_PATHS = IS_MAC
+  ? ['/Applications/Neural DSP/Quad Cortex Control.app', '/Applications/Neural DSP/Cortex Control.app']
+  : ['C:\\Program Files\\Neural DSP\\Quad Cortex Control\\Quad Cortex Control.exe',
+     'C:\\Program Files\\Neural DSP\\Cortex Control\\Cortex Control.exe']
+
+/** The one installed, the newer first. */
+export const defaultCortex = (): string => CORTEX_PATHS.find((p) => existsSync(p)) ?? CORTEX_PATHS[0]
 
 export function pathsFor(repo: string, cortexOverride?: string | null): Paths {
   const p = {
     repo,
     bin: IS_MAC ? join(repo, '.venv', 'bin', 'qc-mcp') : join(repo, '.venv', 'Scripts', 'qc-mcp.exe'),
     python: IS_MAC ? join(repo, '.venv', 'bin', 'python') : join(repo, '.venv', 'Scripts', 'python.exe'),
-    cortex: cortexOverride || DEFAULT_CORTEX,
+    cortex: cortexOverride || defaultCortex(),
     // macOS logs through the interposer next to it; Windows has no interposer,
     // so the daemon writes its own log under LocalAppData.
     logPath: IS_MAC

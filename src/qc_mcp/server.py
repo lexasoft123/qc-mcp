@@ -273,7 +273,8 @@ def _cortex_running():
         import subprocess
         # Match the executable name so commands inspecting the bundle do not
         # appear to be a running instance.
-        return subprocess.run(["pgrep", "-x", "Cortex Control"],
+        # It is "Quad Cortex Control" since 4.2.0; pgrep may see only a name's first 16 characters.
+        return subprocess.run(["pgrep", "-x", "(Quad )?Cortex Cont(rol)?"],
                               capture_output=True, timeout=2).returncode == 0
     return _app_running("Cortex Control.app" if sys.platform != "win32"
                         else "Cortex Control.exe")
@@ -2413,6 +2414,8 @@ def _io_snapshot(qc):
                  **{key: getattr(p, field) for field, key in aliases.items()
                     if p.HasField(field)}} for p in entries]
 
+    # CorOS 4.2 moved MIDI Thru to GeneralSettings.midi_thru: the I/O settings have no MIDI port there.
+    has_midi = "midi_port" in settings.DESCRIPTOR.fields_by_name
     combo = ("level", "ground_lift", "input_type", "input_zmode")
     returns = ("level", "ground_lift")
     inputs = ports(settings.in_port, "input_port_id", {1: combo, 2: combo, 4: returns, 5: returns},
@@ -2429,13 +2432,14 @@ def _io_snapshot(qc):
             or not settings.hp_port.hp_feed
             or any(not feed.output_port_id or not math.isfinite(feed.level) for feed in settings.hp_port.hp_feed)
             or not has_values(settings.usb_port, ("level", "hp_select", "dry_wet"))
-            or not has_values(settings.midi_port, ("midi_thru",))
+            or (has_midi and not has_values(settings.midi_port, ("midi_thru",)))
             or len(settings.exp_port) != 2 or {p.exp_port_id for p in settings.exp_port} != {1, 2}
             or any(not has_values(p, ("level", "calibrating")) for p in settings.exp_port)):
         return {"error": "incomplete or invalid I/O snapshot for undo"}
     return {"in_ports": inputs, "out_ports": outputs,
             "headphones": MessageToDict(settings.hp_port), "usb": MessageToDict(settings.usb_port),
-            "midi": MessageToDict(settings.midi_port), "exp_ports": [MessageToDict(p) for p in settings.exp_port],
+            **({"midi": MessageToDict(settings.midi_port)} if has_midi else {}),
+            "exp_ports": [MessageToDict(p) for p in settings.exp_port],
             "xlr1_2_linked": io.xlr1_2_linked, "out3_4_linked": io.out3_4_linked}
 
 

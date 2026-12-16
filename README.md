@@ -50,7 +50,7 @@ server itself, and still works standalone.
   momentary), including 4.1's secondary/dual assignments.
 - **Two connection modes** — seize the device directly, or on macOS and Windows run
   **alongside a live Cortex Control** via a shared session (bridge mode).
-- **Works across firmware** — CorOS 4.0 and 4.1 both supported; the wire schema is
+- **Works across firmware** — CorOS 4.0, 4.1 and 4.2 supported; the wire schema is
   chosen per connection from the device's version, and newer‑only tools say so
   rather than failing silently.
 
@@ -61,7 +61,8 @@ Settings presets, and 100 new devices: see **[docs/COROS-4.1.md](docs/COROS-4.1.
 
 - **macOS** (IOKit HID via ctypes), **Windows** (setupapi + hid.dll via ctypes) or
   **Linux** (hidraw, direct mode only)
-- A Quad Cortex on USB, and **Cortex Control** installed (CorOS 4.0 or 4.1; not
+- A Quad Cortex on USB, and **Cortex Control** installed (CorOS 4.0 to 4.2; since
+  4.2.0 it is called Quad Cortex Control; not
   needed on Linux, where it doesn't exist)
 - Python 3.10+ — *unless* you use the Patchbay launcher, which brings its own
   (see [docs/PACKAGING.md](docs/PACKAGING.md))

@@ -109,7 +109,7 @@ async function readInstrumented(repo: string): Promise<InstrumentedInfo> {
 /** pid of a running Cortex Control, instrumented or stock. Cheap: polled. */
 export async function cortexPid(repo: string): Promise<{ pid: number | null; instrumented: boolean }> {
   if (IS_MAC) {
-    const r = await run('pgrep', ['-x', 'Cortex Control'], { timeout: 5000 })
+    const r = await run('pgrep', ['-x', '(Quad )?Cortex Cont(rol)?'], { timeout: 5000 })
     const pids = r.out.trim().split('\n').filter(Boolean).map(Number)
     for (const pid of pids) {
       const c = await run('ps', ['-o', 'command=', '-p', String(pid)], { timeout: 5000 })
@@ -117,7 +117,7 @@ export async function cortexPid(repo: string): Promise<{ pid: number | null; ins
     }
     return { pid: pids[0] ?? null, instrumented: false }
   }
-  const out = await ps('(Get-Process -Name "Cortex Control" -ErrorAction SilentlyContinue | Select-Object -First 1).Id')
+  const out = await ps('(Get-Process -Name "Quad Cortex Control","Cortex Control" -ErrorAction SilentlyContinue | Select-Object -First 1).Id')
   const pid = Number(out)
   return { pid: Number.isFinite(pid) && pid > 0 ? pid : null, instrumented: false }
 }

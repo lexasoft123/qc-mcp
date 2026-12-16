@@ -146,7 +146,7 @@ export { cortexPid } from './system.js'
  */
 export async function quit(repo: string): Promise<void> {
   if (!IS_MAC) {
-    await run('taskkill', ['/IM', 'Cortex Control.exe'], { timeout: 10000 })
+    await run('taskkill', ['/IM', 'Quad Cortex Control.exe', '/IM', 'Cortex Control.exe'], { timeout: 10000 })
     return
   }
   await run('osascript', ['-e', 'quit app "Cortex Control"'], { timeout: 10000 })

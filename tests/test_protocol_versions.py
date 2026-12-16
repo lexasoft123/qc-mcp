@@ -17,6 +17,7 @@ def test_parse_and_generation():
     assert P.parse_version("") == ()
     assert P.generation("4.0.1") == "4.0"
     assert P.generation("4.1.0") == "4.1"
+    assert P.generation("4.2.0") == "4.2"
     # unknown-but-newer firmware uses the newest schema we ship
     assert P.generation("4.9.2") == P.LATEST_VERSION
     # a build hash isn't a version: fall back rather than mis-detect
@@ -71,6 +72,20 @@ def test_globaleq_field_5_differs_between_generations():
         names[version] = desc.fields_by_number[5].name
     assert names["4.0"] == "has_user_defaults"
     assert names["4.1"] == "model_preset_to_load"
+
+
+def test_io_settings_field_5_differs_between_generations():
+    """4.2 gave the MIDI port's number to the expression pedals: read with 4.1's schema, a 4.2 unit has a MIDI
+    port and no pedals, and an I/O snapshot is never complete."""
+    cls = P.message_class("IOSettings", "4.2")
+    msg = cls()
+    for ident in (1, 2):
+        msg.settings.exp_port.add(exp_port_id=ident, level=0.0, calibrating=False)
+    assert "midi_port" not in msg.settings.DESCRIPTOR.fields_by_name
+    old = P.message_class("IOSettings", "4.1").FromString(msg.SerializeToString())
+    assert old.settings.HasField("midi_port") and not old.settings.exp_port
+    general = P.message_class("GeneralSettings", "4.2").DESCRIPTOR.fields_by_name
+    assert "midi_thru" in general
 
 
 if __name__ == "__main__":

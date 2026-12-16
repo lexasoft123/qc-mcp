@@ -19,8 +19,13 @@ static int fail(const char *what) {
 int wmain(int argc, wchar_t **argv) {
     wchar_t app[MAX_PATH], dll[MAX_PATH];
     if (argc > 1) wcscpy_s(app, MAX_PATH, argv[1]);
-    else wcscpy_s(app, MAX_PATH,
-                  L"C:\\Program Files\\Neural DSP\\Cortex Control\\Cortex Control.exe");
+    else {                                    // "Quad Cortex Control" since 4.2.0
+        wcscpy_s(app, MAX_PATH,
+                 L"C:\\Program Files\\Neural DSP\\Quad Cortex Control\\Quad Cortex Control.exe");
+        if (GetFileAttributesW(app) == INVALID_FILE_ATTRIBUTES)
+            wcscpy_s(app, MAX_PATH,
+                     L"C:\\Program Files\\Neural DSP\\Cortex Control\\Cortex Control.exe");
+    }
     if (argc > 2) {
         wcscpy_s(dll, MAX_PATH, argv[2]);
     } else {                                  // default: next to this executable

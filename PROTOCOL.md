@@ -486,7 +486,7 @@ Footswitch Assignments or the eight new devices — those are release-notes only
 
 ---
 
-## 12. Protocol versioning — CorOS 4.0 vs 4.1
+## 12. Protocol versioning — CorOS 4.0, 4.1 and 4.2
 
 The wire schema is **not frozen across CorOS releases**, so the MCP ships one
 descriptor set per generation in `src/qc_mcp/descriptors/qc_descriptors-<gen>.pb`
@@ -529,6 +529,20 @@ Mostly additive, with **one genuinely incompatible field**:
 | `FileMessage` | `+omit_factory_content`, `+user_content_estimate` (backup scoping) |
 | `GeneralSettingsMessage` | `+external_midi_clock_tempo`, `+external_midi_clock_out_of_range`; `cloud_endpoint` moved to `VersionMessage` field 19 |
 | `SOC2ARMCommsDiagnosticsMessage` | four USB-audio gap/reset counters |
+
+### What 4.2 changed on the wire
+
+Read from the descriptors in Quad Cortex Control 4.2.0 (Cortex Control's name since that release) and checked on a
+Quad Cortex Mini on CorOS 4.2.0 (2026-12-16). The preset is unchanged: 77 presets read before and after the update
+were the same to the byte.
+
+| change | detail |
+|---|---|
+| **`IOSettings.Settings` field 5** | `midi_port` → `exp_port` (was 6). **A field number reused**: with the 4.1 schema a 4.2 unit seems to have a MIDI port and no expression ports, so an I/O snapshot was never complete and every tool needing one refused. |
+| `GeneralSettings.midi_thru` (42) | where MIDI Thru went; an enum: 0 off, 1 on, 2 merge. **Do not write 2**: the Mini echoed it, then answered nothing for up to a minute (twice in two tries). Quad Cortex Control offers Off and On only. |
+| `NewModels`(50) | READ returns the ids of the models the unit marks as new; the unit sends DELETE with an id once that block is first used |
+| Preset MIDI Out, type 11 | CC Relative, footswitches only: channel, `param1` the CC number, `param3` 127 as Quad Cortex Control sends it |
+| not looked into | `ModuleStatsItem.has_internal_sidechain` (14), `RemoteControlMessage.stomp_event` (6) and `encoder_event` (7) |
 
 ## 12a. Device presets — `ModelPreset`(71), CorOS 4.1
 

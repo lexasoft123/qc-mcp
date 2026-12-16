@@ -50,7 +50,7 @@ NAME_TO_CMD = {v: k for k, v in COMMANDS.items()}
 # The QC's wire schema changes between CorOS releases, so we ship one descriptor
 # set per *generation* (major.minor) and pick from the connected firmware. Add a
 # generation with `tools/build_descriptors.py build <gen>`; see PROTOCOL.md 12.
-PROTOCOL_VERSIONS = ("4.0", "4.1")   # oldest -> newest
+PROTOCOL_VERSIONS = ("4.0", "4.1", "4.2")   # oldest -> newest
 LATEST_VERSION = PROTOCOL_VERSIONS[-1]
 
 # Commands that only exist from a given generation on.

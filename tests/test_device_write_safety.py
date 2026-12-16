@@ -98,7 +98,8 @@ class OfflineDevice(QuadCortex):
             settings = response.settings
             settings.hp_port.level = 0.5
             settings.hp_port.hp_feed.add(output_port_id=1, level=0.5)
-            settings.midi_port.midi_thru = 0.0
+            if "midi_port" in settings.DESCRIPTOR.fields_by_name:   # to CorOS 4.1
+                settings.midi_port.midi_thru = 0.0
             settings.usb_port.level = settings.usb_port.hp_select = settings.usb_port.dry_wet = 0.5
             for ident in (1, 2):
                 settings.exp_port.add(exp_port_id=ident, level=0.0, plugged=False, calibrating=False)
@@ -408,9 +409,10 @@ class OtherSafetyTests(unittest.TestCase):
 
     def test_snapshot_ignores_write_echo_and_preserves_serializable_fields(self):
         self.addCleanup(P.set_version, P.active_version())
-        for version in ("4.0", "4.1"):
+        for version in P.PROTOCOL_VERSIONS:
             P.set_version(version)
             snap = server._io_snapshot(OfflineDevice())
+            self.assertEqual("midi" in snap, version in ("4.0", "4.1"))
             self.assertNotIn("error", json.dumps(snap, allow_nan=False))
             self.assertEqual(len(snap["in_ports"]), 4)
             self.assertEqual(snap["in_ports"][0]["level"], 0.25)

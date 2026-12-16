@@ -110,6 +110,54 @@ def register_cloud_tools(mcp):
                      size=size, scope="owned")
 
     @mcp.tool()
+    def cloud_my_presets(query: str = "", page: int = 0, size: int = 20) -> dict:
+        """Read the signed-in user's own Cortex Cloud presets, including private
+        ones. Pages start at zero; requires login. Use product IDs with
+        cloud_get_product and cloud_publish_preset."""
+        return _call("search", category="presets", query=query, page=page,
+                     size=size, sort="recent", scope="owned")
+
+    @mcp.tool()
+    def cloud_my_irs(query: str = "", page: int = 0, size: int = 20) -> dict:
+        """Read the signed-in user's own impulse responses on Cortex Cloud.
+        Pages start at zero, 50 per page at most; requires login. An IR here is
+        not on the Quad Cortex until it is downloaded there."""
+        return _call("my_irs", query=query, page=page, size=size)
+
+    @mcp.tool()
+    def cloud_home(section: str = "") -> dict:
+        """Read the Cortex Cloud website's Home. Without a section, the titles
+        and sizes (such as Staff Picks, Capture Packs, Latest Presets); with a
+        title, its entries. Requires login. Inspect a product with
+        cloud_get_product."""
+        return _call("home", section=section)
+
+    @mcp.tool()
+    def cloud_feed(page: int = 0, size: int = 20) -> dict:
+        """Read the latest presets and captures of the users the signed-in
+        account follows. Pages start at zero, 50 per page at most."""
+        return _call("feed", page=page, size=size)
+
+    @mcp.tool()
+    def cloud_people(which: str = "friends", username: str = "", page: int = 0) -> dict | list:
+        """Read the signed-in account's friends (users following each other), or
+        the 'followers' or 'followings' of a username, 50 per page from zero."""
+        return _call("people", which, username=username, page=page)
+
+    @mcp.tool()
+    def cloud_publish_preset(product_id: str, published: bool = True) -> dict:
+        """WRITE: Publish an owned Cortex Cloud preset publicly, or make it
+        private with published=False. Requires login and verifies ownership."""
+        return _call("publish_preset", product_id, published=published)
+
+    @mcp.tool()
+    def cloud_upload_ir(path: str) -> dict:
+        """WRITE: Upload one .wav impulse response from this computer to the
+        signed-in account, private, named after its file. Cortex Cloud keeps its
+        first 1024 samples. This does not put the IR on the Quad Cortex."""
+        return _call("upload_ir", path)
+
+    @mcp.tool()
     def cloud_queue_download(product_id: str) -> dict:
         """WRITE: Add a Cortex Cloud preset/capture to the account download queue.
         Requires login. This does not prove device download or load. After

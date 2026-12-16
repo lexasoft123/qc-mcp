@@ -121,7 +121,7 @@ def test_invalid_search_arguments_do_not_make_requests():
     http = HTTP()
     client = CloudClient(opener=http, access_token="token")
     for kwargs in ({"category": "unknown"}, {"page": -1}, {"size": 0},
-                   {"size": 10001}, {"sort_dir": "sideways"}):
+                   {"size": 51}, {"sort_dir": "sideways"}):
         expect_error(lambda kwargs=kwargs: client.search(**kwargs))
     assert not http.requests
 
@@ -328,6 +328,69 @@ def test_publish_unpublish_and_delete_use_owned_product_routes():
         else:
             client.publish_capture("capture-id", operation == "publish")
         assert http.last() == (method, "/api/v1/user/products/capture-id" + suffix, {}, None)
+
+
+def test_preset_visibility_checks_the_type_and_the_owner():
+    preset = {**CAPTURE, "id": "preset-id", "type": "preset"}
+    for published, method in ((True, "POST"), (False, "DELETE")):
+        http = HTTP(preset, PROFILE, {})
+        CloudClient(opener=http, access_token="token").publish_preset("preset-id", published)
+        assert http.last() == (method, "/api/v1/user/products/preset-id/publish", {}, None)
+    http = HTTP(CAPTURE)
+    expect_error(lambda: CloudClient(opener=http, access_token="token").publish_preset("capture-id"), "preset")
+    http = HTTP({**preset, "author_username": "someoneelse"}, PROFILE)
+    expect_error(lambda: CloudClient(opener=http, access_token="token").publish_preset("preset-id"), "own")
+    assert all(r.method == "GET" for r in http.requests)
+
+
+def test_home_feed_irs_and_people_routes():
+    home = {"sections": [
+        {"title": "Staff Picks", "entries": [{"title": "Pack", "description": "Text", "products": [
+            {"productId": "p1", "name": "One", "type": "preset", "authorUsername": "a", "images": ["big"]}]}]},
+        {"title": "Featured Users", "entries": [{"type": "user", "username": "a", "followers": 3}]}]}
+    http = HTTP(home, home, home, {}, {}, [], [])
+    client = CloudClient(opener=http, access_token="token")
+    assert client.home() == {"sections": [{"title": "Staff Picks", "entries": 1},
+                                          {"title": "Featured Users", "entries": 1}]}
+    assert client.home("staff picks") == {"title": "Staff Picks", "entries": [
+        {"title": "Pack", "description": "Text", "products": [
+            {"id": "p1", "name": "One", "type": "preset", "author": "a"}]}]}
+    assert client.home("Featured Users")["entries"] == [{"username": "a", "type": "user"}]
+    assert http.last()[:2] == ("GET", "/homefeed/v1")
+    client.feed()
+    assert http.last()[1] == "/search/v1/for/product" and http.last()[2]["byFollowing"] == ["true"]
+    client.my_irs()
+    assert http.last()[1] == "/search/v1/for/impulseResponse" and http.last()[2]["ownedByMe"] == ["true"]
+    client.people("friends")
+    assert http.last()[1] == "/api/v1/user/friends"
+    client.people("followers", "artist", page=1)
+    assert http.last()[1:3] == ("/api/v1/users/artist/followers", {"page": ["1"], "size": ["50"]})
+    for call in (lambda: client.people("everyone"), lambda: client.people("followers"), lambda: client.feed(size=51)):
+        expect_error(call)
+    assert len(http.requests) == 7
+
+
+def test_ir_upload_sends_the_file_once_and_explains_refusals():
+    wav = b"RIFF\x04\x00\x00\x00WAVE"
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "My cab.wav"
+        path.write_bytes(wav)
+        http = HTTP({"id": "ir-id", "name": "My cab"})
+        assert CloudClient(opener=http, access_token="token").upload_ir(path)["id"] == "ir-id"
+        request = http.requests[0]
+        assert request.method == "POST" and request.full_url.endswith("/api/v1/user/products/impulse_response")
+        kind, boundary = request.get_header("Content-type").split("; boundary=")
+        assert kind == "multipart/form-data" and request.data.count(b"--" + boundary.encode()) == 2
+        assert b'name="file"; filename="My cab.wav"' in request.data and wav in request.data
+        for code, text in ((409, "already has"), (412, "no room")):
+            refused = HTTPError("https://cloud-api.neuraldsp.com", code, "", {}, io.BytesIO(b""))
+            expect_error(lambda: CloudClient(opener=HTTP(refused), access_token="token").upload_ir(path), text)
+        path.write_bytes(b"not audio")
+        http = HTTP()
+        client = CloudClient(opener=http, access_token="token")
+        for bad in (path, Path(directory) / "missing.wav", Path(directory) / "notes.txt"):
+            expect_error(lambda bad=bad: client.upload_ir(bad))
+        assert not http.requests
 
 
 def test_explicit_session_persistence_is_private_and_logout_clears_it():

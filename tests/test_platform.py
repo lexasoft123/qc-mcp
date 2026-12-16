@@ -8,6 +8,7 @@ author's machine only ever exercise one of them.
 import ctypes
 import inspect
 import os
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -469,6 +470,20 @@ def test_server_hides_bridge_mode_where_it_cannot_run():
         assert S._launch_bridge() == S._NO_BRIDGE
     finally:
         B.bridge_supported = real
+
+
+def test_a_process_list_that_never_comes_is_not_an_exception():
+    """`tasklist` takes over 2 s on a Windows PC with some 430 processes: connect() raised TimeoutExpired."""
+    real, platform = subprocess.run, sys.platform
+
+    def never(cmd, timeout=None, **_):
+        assert cmd[0] == "tasklist" and timeout >= 10
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    try:
+        subprocess.run, sys.platform = never, "win32"
+        assert S._app_running("Cortex Control.exe") is False
+    finally:
+        subprocess.run, sys.platform = real, platform
 
 
 def test_connect_docstring_states_the_platform_limits():

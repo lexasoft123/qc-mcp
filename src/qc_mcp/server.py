@@ -256,8 +256,8 @@ def _app_running(pattern):
         # so "Cortex Control.exe" and "CortexControl.exe" both hit.
         try:
             out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
-                                 capture_output=True, text=True, timeout=2).stdout
-        except OSError:
+                                 capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
             return False
         needle = pattern.lower().replace(" ", "").removesuffix(".app")
         return any(needle in line.lower().replace(" ", "") for line in out.splitlines())

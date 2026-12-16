@@ -1272,7 +1272,7 @@ def level_scenes(target_lufs: float = -18.0, scenes: list = None,
     or that cannot be measured, are reported as skipped and left untouched.
 
     Per-scene values require the parameter to be assigned to scenes first; that is done
-    for you. Returns to scene 0 when finished."""
+    for you. Returns to the original scene if the same preset is still active."""
     try:
         from . import autolevel as leveling
     except Exception as e:

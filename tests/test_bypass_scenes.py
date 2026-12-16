@@ -69,6 +69,7 @@ def _qc(by_column=None, start_scene=0):
     qc.send = lambda cmd, msg=None, **kw: rec.sent.append((cmd, msg))
     qc.get_current_preset = lambda *a, **k: rec._preset()
     qc.set_scene = rec.set_scene
+    qc.get_setlist_position = lambda: {"folder_key": "f", "position": 0}
     qc.read_state = rec.read_scene
     qc._await_scene = lambda s, **k: True
     return qc, rec
@@ -176,13 +177,13 @@ def test_a_walk_does_not_switch_scenes_on_a_preset_it_no_longer_owns():
     def position():
         calls["n"] += 1
         if calls["n"] <= 3:
-            return "ours"
+            return {"folder_key": "f", "position": 0}
         if calls["switches_when_lost"] is None:
             calls["switches_when_lost"] = len(rec.scenes)
-        return "someone else's"
+        return {"folder_key": "f", "position": 1}
     qc.get_setlist_position = position
     try:
-        qc.set_param_scenes(0, 4, 1, [0.5] * 8, expected="ours")
+        qc.set_param_scenes(0, 4, 1, [0.5] * 8, expected={"folder_key": "f", "position": 0})
     except QCError:
         assert len(rec.scenes) == calls["switches_when_lost"], rec.scenes
         return

@@ -333,6 +333,64 @@ class OtherSafetyTests(unittest.TestCase):
         self.assertEqual(summary["params"]["HIGH PASS"], 0.25)
         self.assertIn("LOG_SKEW", summary["raw_params"]["HIGH PASS"])
 
+    def test_scene_tools_stop_on_preset_change_even_without_an_explicit_target(self):
+        for bypass in (True, False):
+            for confirmed in (True, False):
+                qc = OfflineDevice()
+                qc.bp.chains[0].models.add(hash=1011)
+                position = {"folder_key": FOLDER, "position": 0}
+
+                def switch(scene):
+                    nonlocal position
+                    if scene == 1:
+                        position = dict(position, position=1)
+                        return confirmed
+                    return True
+
+                with self.subTest(bypass=bypass, confirmed=confirmed), \
+                     patch.object(server, "_conn", return_value=qc), \
+                     patch.object(qc, "get_setlist_position", side_effect=lambda: position), \
+                     patch.object(qc, "_active_scene", return_value=4), \
+                     patch.object(qc, "_await_scene", side_effect=switch), \
+                     patch("qc_mcp.transport.time.sleep"):
+                    with self.assertRaises(QCError):
+                        if bypass:
+                            server.set_block_bypass(0, 0, scenes=[True, False])
+                        else:
+                            server.set_parameter_scenes(0, 0, 0, [0.2, 0.4])
+                    self.assertEqual([m.selected_scene for c, m in qc.sent if c == "Scene"], [0, 1])
+                    self.assertEqual(sum(c == "Grid" for c, _ in qc.sent), 2)
+
+    def test_scene_batch_rejects_bad_values_before_any_edit(self):
+        qc = OfflineDevice()
+        with patch.object(server, "_conn", return_value=qc), \
+             patch.object(qc, "_await_scene", return_value=True), patch("qc_mcp.transport.time.sleep"):
+            for bad in (None, "bad", float("nan"), float("inf"), 1e60):
+                with self.subTest(bad=bad), self.assertRaises(QCError):
+                    server.set_parameter_scenes(0, 0, 0, [0.25, bad])
+            for changes in ({0: 0.25, 2: None}, {0: 0.25, 8: 0.5}):
+                with self.subTest(changes=changes), self.assertRaises(QCError):
+                    qc.set_assigned_param_scenes(0, 0, 0, changes)
+        self.assertFalse(any(m.action == P.ACTION["UPDATE"] for _, m in qc.sent))
+
+    def test_shared_bypass_stops_if_preset_changes_after_unassign(self):
+        qc = OfflineDevice()
+        original = {"folder_key": FOLDER, "position": 0}
+        other = dict(original, position=1)
+        with patch.object(qc, "get_setlist_position", side_effect=lambda: other if qc.sent else original):
+            with self.assertRaisesRegex(QCError, "preset changed"):
+                qc.set_block_bypass(0, 0, bypass_param=7, shared=True)
+        self.assertEqual(len(qc.sent), 1)
+        self.assertFalse(qc.sent[0][1].preset.bypass)
+
+    def test_scene_walk_refuses_an_unidentified_preset(self):
+        qc = OfflineDevice()
+        with patch.object(qc, "get_setlist_position", return_value=qc._pointer(
+                P.message_class("SetlistPosition")())):
+            with self.assertRaises(QCError):
+                qc.set_param_scenes(0, 0, 0, [0.25])
+        self.assertFalse(qc.sent)
+
     def test_scene_param_and_bypass_stop_before_failed_scene(self):
         qc = OfflineDevice()
         qc._await_scene = lambda scene: scene != 1

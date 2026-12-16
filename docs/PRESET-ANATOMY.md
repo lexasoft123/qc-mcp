@@ -101,8 +101,8 @@ documents them.
 |---|---|---|---|
 | 1 | `hash` | model id (catalog) | verified |
 | 2 | `params[]` | see `Param` | verified in the block message |
-| 3 | `bypass_expression[]` | **Expression Bypass**: pedal, min/max (manual p.33) | unknown (sent inside the block message, never checked) |
-| 4 | `expression_bypass_info[]` | Heel-Toe / Switch / Stop, invert, switch delay ms, latch emulation | unknown |
+| 3 | `bypass_expression[]` | **Expression Bypass**: pedal, min/max (manual p.33) | verified (PROTOCOL.md 12b) |
+| 4 | `expression_bypass_info[]` | Heel-Toe / Switch / Stop, invert, switch delay ms, latch emulation | verified (PROTOCOL.md 12b) |
 | 5 | `column` | 0–7 | verified |
 | 6 | `notify_flag` | "model updated" | n/a |
 | 7–8 | `sidechain_sink_flag`, `sidechain_source_flag` | sidechain links (compressors, gates) | unknown |

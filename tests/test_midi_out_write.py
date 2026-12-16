@@ -12,7 +12,7 @@ class MidiOutWriteTests(unittest.TestCase):
         self.qc.firmware = "4.1.1"
         self.position = {"folder_key": "Test", "position": 3}
         self.qc.get_setlist_position = Mock(return_value=self.position)
-        self.preset_class = protocol.message_class("RecallPreset", "4.1")
+        self.preset_class = protocol.message_class("RecallPreset")
         self.response = self.preset_class()
         bp = self.response.preset
         bp.name = "Synthetic"

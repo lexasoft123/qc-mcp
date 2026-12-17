@@ -13,9 +13,18 @@ export function Choice({ label, items, value, disabled, disabledValue, onChange 
   }
   useDismissable(panel, close, { enabled: open })
   useLayoutEffect(() => {
-    if (!open || !panel.current) return
-    panel.current.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true })
-    panel.current.scrollIntoView({ block: 'nearest' })
+    const menu = panel.current
+    if (!open || !menu) return
+    menu.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true })
+    // The grid can move between columns while the menu stays the same size.
+    // Reveal the whole panel without resetting keyboard focus to the saved value.
+    const reveal = () => menu.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    const view = menu.closest('.view')
+    if (!view) return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(view)
+    return () => observer.disconnect()
   }, [open])
   if (items.length <= 4) return <SegmentedControl aria-label={label} disabled={disabled}
     options={items.map((label, value) => ({ label, value, disabled: value === disabledValue }))}

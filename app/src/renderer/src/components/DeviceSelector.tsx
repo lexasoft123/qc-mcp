@@ -90,7 +90,7 @@ export function DeviceSelector({ snap }: { snap: Snapshot }): React.JSX.Element 
         </svg>
       </button>
       {open && (
-        <div className="device-list" id="header-devices" role="group" aria-label={t('device.select')}>
+        <div className="device-list" id="header-devices" data-sz-popover="" role="group" aria-label={t('device.select')}>
           {devices.map((d, index) => (
             <button type="button" key={d.id} aria-current={d.id === selected ? 'true' : undefined}
               disabled={changing || snap.daemon.state === 'starting'} onClick={() => void choose(d.id)}>

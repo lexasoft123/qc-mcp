@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  activeSlot, appliedIds, attribute, focusIndex, forget, forgetApplied, isDirty, leave, markSaved, nextStep, note, noteApply,
+  activeSlot, appliedIds, applyPlan, attribute, focusIndex, forget, forgetApplied, isDirty, leave, markSaved, nextStep, note, noteApply,
   savePlan, saveTrim, slotId, unsavedIds
 } from '../src/renderer/src/bench.ts'
 import type { BenchSlot, PresetState, ReportRow } from '../src/shared/types.ts'
@@ -14,6 +14,20 @@ const dl1 = slot({ name: 'Cloud A', folderKey: 'downloads', position: 0, cloudId
 const dl2 = slot({ name: 'Cloud B', folderKey: 'downloads', position: 0, cloudId: 'c-bbb' })
 const s3 = slot({ name: 'Third', position: 3 })
 const s7 = slot({ name: 'Seventh', position: 7 })
+
+test('Apply includes only selected finite corrections and preserves zero overrides', () => {
+  const rows = {
+    [slotId(dl1)]: { position: 0, error: 'silence' },
+    [slotId(dl2)]: { position: 0, correction_db: 2, row: 1 },
+    [slotId(s3)]: { position: 3, correction_db: -1.5, row: 0 },
+    [slotId(s7)]: { position: 7, correction_db: 3 }
+  }
+  assert.deepEqual(applyPlan([dl1, dl2, s3], rows, { [slotId(dl2)]: 0 }), [
+    { slot: dl2, db: 0, row: 1 }, { slot: s3, db: -1.5, row: 0 }
+  ])
+  assert.deepEqual(applyPlan([dl1], rows, {}), [])
+  assert.deepEqual(applyPlan([dl1, dl2], {}, { [slotId(dl1)]: NaN }), [])
+})
 
 test('two Downloads presets are two slots, not one', () => {
   assert.notEqual(slotId(dl1), slotId(dl2))

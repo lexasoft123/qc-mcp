@@ -147,6 +147,7 @@ export interface BenchTableProps {
   /** Slot id -> the correction that will be written, measured or edited. */
   proposals: Record<string, number>
   selected: string[]
+  applyCount: number
   /** The preset loaded on the device, if it is one of ours. */
   focusId: string | null
   /** A recall in flight towards this slot: its row shows the drawer's skeleton. */
@@ -182,7 +183,7 @@ export interface BenchTableProps {
 }
 
 export function BenchTable({
-  slots, rows, metric, busy, progress, listening, written, proposals, selected,
+  slots, rows, metric, busy, progress, listening, written, proposals, selected, applyCount,
   focusId, pendingId, drawerOpen, drawer, nowDb, meter, autoSave, primary, footline, onDismissFootline,
   canSaveRow, onAutoSave, onToggle, onPropose, onNudge, onResetProposal, onUndoOne, onSaveRow,
   onFocus, onOpen, onMeasure, onListen, onApply, onSave, onRevert, onAdd
@@ -191,6 +192,29 @@ export function BenchTable({
   useLayoutEffect(() => {
     active.current?.scrollIntoView({ block: drawerOpen ? 'start' : 'nearest' })
   }, [focusId, drawerOpen])
+
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const scroller = body.current
+    if (!scroller) return
+    // Resizing can hide a live editor on a different row from the loaded preset.
+    // Scroll only the table, leaving room for the sticky labels and focus ring.
+    const observer = new ResizeObserver(() => {
+      const focused = document.activeElement
+      if (!focused || focused === scroller || !scroller.contains(focused)) return
+      const box = focused.getBoundingClientRect()
+      const viewport = scroller.getBoundingClientRect()
+      const top = scroller.querySelector('.bt-colhead')?.getBoundingClientRect().bottom ?? viewport.top
+      const ring = 5 // 2px outline, 2px offset and fractional scroll rounding
+      const dy = Math.min(0, box.top - ring - top) ||
+        Math.max(0, box.bottom + ring - viewport.top - scroller.clientHeight)
+      const dx = Math.min(0, box.left - ring - viewport.left) ||
+        Math.max(0, box.right + ring - viewport.left - scroller.clientWidth)
+      if (dx || dy) scroller.scrollBy(dx, dy)
+    })
+    observer.observe(scroller)
+    return () => observer.disconnect()
+  }, [])
 
   const ids = slots.map(slotId)
   const measured = slots.filter((s) => rows[slotId(s)]?.measured !== undefined)
@@ -224,19 +248,19 @@ export function BenchTable({
         </div>
         <span className="grow" />
         <Button size="sm" variant={primary === 'measure' ? 'primary' : undefined}
-                disabled={busy || slots.length === 0} onClick={onMeasure}
+                disabled={busy || selected.length === 0} onClick={onMeasure}
                 title={t('rep.measureHint')}>
           {t('lvl.measureAll')} <kbd>M</kbd>
         </Button>
-        <Button size="sm" disabled={slots.length === 0 || busy} onClick={onListen}
+        <Button size="sm" disabled={busy || (!listening && selected.length === 0)} onClick={onListen}
                 title={t('lvl.listenHint')}>
           {listening ? t('lvl.stop') : t('lvl.listen')} <kbd>L</kbd>
         </Button>
         <span className="bt-sep" />
         <Button size="sm" variant={primary === 'apply' ? 'primary' : undefined}
-                disabled={busy || selected.length === 0 || measured.length === 0}
+                disabled={busy || applyCount === 0}
                 onClick={onApply} title={t('rep.applyHint')}>
-          {t('lvl.applyN', { n: String(selected.length) })} <kbd>{MOD}↵</kbd>
+          {t('lvl.applyN', { n: String(applyCount) })} <kbd>{MOD}↵</kbd>
         </Button>
         <Button size="sm" variant="ghost" disabled={applied.length === 0} onClick={onRevert}>
           {t('lvl.undo')}
@@ -260,7 +284,7 @@ export function BenchTable({
       </div>
 
       {/* ── the only scroller on the page ── */}
-      <div className="bt-body">
+      <div className="bt-body" ref={body}>
         {slots.length === 0 ? (
           <div className="empty">
             <h2>{t('lvl.emptyTitle')}</h2>

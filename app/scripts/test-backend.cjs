@@ -62,6 +62,7 @@ async function main() {
   assert.equal(calls[0][0], paths.python)
   assert.equal(calls[0][1][0], '-c')
   assert.match(calls[0][1][1], /import certifi/)
+  assert.match(calls[0][1][1], /pyloudnorm/)
   platform.IS_MAC = false
   assert.match(calls[0][1][1], /'verify' in inspect.signature\(CloudClient.status\).parameters/)
   exitCode = 0
@@ -77,15 +78,16 @@ async function main() {
 
   assert.match(calls[1][1][1], /from rtmidi import MidiIn, MidiOut/)
   const installs = []
+  const installPlatform = { IS_MAC: false, UV_PYTHON: '3.12' }
   const { createVenv } = await load('install', {
-    './paths.js': { IS_MAC: false, UV_PYTHON: '3.12' },
+    './paths.js': installPlatform,
     './system.js': { backendReady: async () => false },
     './util.js': { exists: () => true },
     '../shared/i18n/index.js': { t: key => key },
     'node:child_process': { spawn(_cmd, args) {
       installs.push(args)
       const child = new EventEmitter()
-      queueMicrotask(() => child.emit('close', args.includes('.[midi]') ? 1 : 0))
+      queueMicrotask(() => child.emit('close', args.some(arg => arg.endsWith('midi]')) ? 1 : 0))
       return child
     } }
   })
@@ -95,6 +97,16 @@ async function main() {
   assert.equal(installs.length, 4, 'no Windows HID-only fallback')
   assert.ok(installs[0].includes('3.12'))
   console.log('PASS Windows setup requires MIDI support')
+
+  installPlatform.IS_MAC = true
+  installPlatform.UV_PYTHON = '3.15'
+  for (const python of [{ path: 'uv', uv: true }, { path: 'python3', uv: false }]) {
+    installs.length = 0
+    assert.equal(await createVenv(paths, python, () => {}), null)
+    assert.equal(installs[1].at(-1), '.[audio,midi]')
+    assert.equal(installs[2].at(-1), '.[audio]')
+  }
+  console.log('PASS packaged Mac setup retains audio when MIDI installation fails')
 
   let ready = false
   let probes = 0

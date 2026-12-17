@@ -32,10 +32,15 @@ function stream(
  * bundled uv (fetches its own CPython, ~8s from nothing on a machine with no
  * usable Python), or a system interpreter that already satisfies >=3.10.
  *
- * Only macOS permits a HID-only fallback when RtMidi needs a compiler.
+ * Only macOS permits a fallback without MIDI when RtMidi needs a compiler.
  */
 export async function createVenv(paths: Paths, python: PythonInfo, emit: Emit): Promise<string | null> {
   const venv = join(paths.repo, '.venv')
+  // The macOS package stages its own CoreAudio backend. Keep the audio
+  // dependencies even if RtMidi can't be built on a particular Python.
+  const audio = IS_MAC && exists(join(paths.repo, 'src', 'qc_mcp', '_coreaudio'))
+  const extras = audio ? '.[audio,midi]' : '.[midi]'
+  const fallback = audio ? '.[audio]' : '.'
   if (python.uv) {
     // VIRTUAL_ENV so `uv pip` cannot pick some other environment, and
     // UV_PYTHON_DOWNLOADS so an interpreter is fetched when none matches —
@@ -47,12 +52,12 @@ export async function createVenv(paths: Paths, python: PythonInfo, emit: Emit): 
     )
     if (mk !== 0) return t('install.uvVenvFail', { version: UV_PYTHON })
     const midi = await stream(
-      python.path, ['pip', 'install', '--python', paths.python, '-e', '.[midi]'],
+      python.path, ['pip', 'install', '--python', paths.python, '-e', extras],
       paths.repo, t('midi.install'), emit, env
     )
     if (!IS_MAC && midi) return t('midi.installFailed')
     const code = midi || !exists(paths.bin) ? await stream(
-      python.path, ['pip', 'install', '--python', paths.python, '-e', '.'],
+      python.path, ['pip', 'install', '--python', paths.python, '-e', fallback],
       paths.repo, t('install.qcmcp'), emit, env
     ) : 0
     if (code !== 0) return t('install.uvPipFail')
@@ -61,9 +66,9 @@ export async function createVenv(paths: Paths, python: PythonInfo, emit: Emit): 
     const mk = await stream(cmd, [...pre, '-m', 'venv', venv], paths.repo, t('install.venv'), emit)
     if (mk !== 0) return t('install.venvFail')
     const pip = IS_MAC ? join(venv, 'bin', 'pip') : join(venv, 'Scripts', 'pip.exe')
-    const midi = await stream(pip, ['install', '-e', '.[midi]'], paths.repo, t('midi.install'), emit)
+    const midi = await stream(pip, ['install', '-e', extras], paths.repo, t('midi.install'), emit)
     if (!IS_MAC && midi) return t('midi.installFailed')
-    const code = midi ? await stream(pip, ['install', '-e', '.'], paths.repo, t('install.qcmcp'), emit) : 0
+    const code = midi ? await stream(pip, ['install', '-e', fallback], paths.repo, t('install.qcmcp'), emit) : 0
     if (code !== 0) return t('install.pipFail')
   }
   if (!IS_MAC && !await backendReady(paths)) return t('midi.installFailed')

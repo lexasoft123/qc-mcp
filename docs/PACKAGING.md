@@ -11,20 +11,41 @@ line falls where it does.
 | qc-mcp sources (`src/`, `proto/`, `pyproject.toml`) | ✅ | |
 | interceptor sources (`interpose.c`, `build.sh`, `run-bridge.sh`) | ✅ | |
 | `uv` (one binary, arch-matched) | ✅ | |
+| Private CoreAudio backend (macOS, universal) | ✅ | |
 | Native Windows MIDI helper (x64) | ✅ | Built during Windows packaging |
 | **Python interpreter** | ❌ | uv downloads CPython 3.12 x64 on Windows and 3.15 on macOS |
-| **`.venv` + dependencies** | ❌ | `uv venv` + `uv pip install -e ".[midi]"` |
+| **`.venv` + dependencies** | ❌ | `uv venv` and an editable install with `[audio,midi]` on macOS or `[midi]` on Windows |
 | `interpose.dylib` + the instrumented Cortex Control | ❌ | `interceptor/build.sh` (macOS) |
 
 Roughly: **~110 MB installer**, of which Electron is the bulk and uv is ~40 MB.
-First run adds ~55 MB in `~/.local/share/uv` (the interpreter) plus a 30 MB
-`.venv`.
+First run adds the interpreter and a virtual environment. The macOS environment
+includes the numerical and audio libraries used by Leveling.
 
 Windows packaging requires Visual Studio C++ Build Tools and Windows SDK
 26100 or newer. The packaging hook checks the Microsoft SDK archive and WinMD
 hashes, then generates C++/WinRT headers and builds `patchbay-midi.exe`.
 Only the helper ships. Windows provides the MIDI runtime. See
 [Windows MIDI setup](WINDOWS.md#patchbay-midi) for supported configurations.
+
+## macOS audio
+
+The [build hook](../app/resources/coreaudio/build.sh) verifies pinned PortAudio
+19.7.0 and sounddevice 0.5.6 downloads, then builds both Mac architectures with
+Xcode before signing. It needs network access at packaging time. The user does
+not need a compiler for audio.
+
+PortAudio asks CoreAudio for the device-wide nominal rate. Querying the output
+scope on input-only devices such as LoopZ can return `who?` and a zero rate.
+Patchbay loads the adjacent dylib through its private sounddevice binding in
+`qc_mcp._coreaudio`. Staging refreshes this directory independently of the
+virtual environment. Standalone checkouts still use their installed sounddevice.
+When updating either upstream pin, review both patches and drop the rate patch
+once the upstream lookup uses global scope.
+
+From `app/`, after the arm64 build, run
+`node --import ./tests/hooks.mjs scripts/check-coreaudio.mjs` to test setup,
+a same-version refresh and a rebuilt environment in temporary user data. The
+test enumerates devices and analyzes a generated riff without playing it.
 
 ## Why no Python environment in the package
 

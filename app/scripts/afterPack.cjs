@@ -106,6 +106,8 @@ module.exports = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return
   execFileSync('/bin/bash', [path.join(__dirname, '../resources/midi/build.sh'),
     path.join(resourcesDir(context), 'PatchbayQC.plugin')], { stdio: 'inherit' })
+  execFileSync('/bin/bash', [path.join(__dirname, '../resources/coreaudio/build.sh'),
+    path.join(resourcesDir(context), 'qc-mcp', 'src', 'qc_mcp', '_coreaudio')], { stdio: 'inherit' })
   // Real signing configured? electron-builder signs AFTER this hook (afterPack
   // then signApp, in platformPackager), so an ad-hoc pass here would just be
   // ~200 MB of deep-signing thrown away moments later. CSC_KEYCHAIN is in the

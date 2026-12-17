@@ -1,0 +1,15 @@
+diff --git a/src/hostapi/coreaudio/pa_mac_core.c b/src/hostapi/coreaudio/pa_mac_core.c
+index 26b814c..9c1d79c 100644
+--- a/src/hostapi/coreaudio/pa_mac_core.c
++++ b/src/hostapi/coreaudio/pa_mac_core.c
+@@ -698,6 +698,9 @@ static PaError InitializeDeviceInfo( PaMacAUHAL *auhalHostApi,
+     /* Try to get the default sample rate.  Don't fail if we can't get this. */
+     propSize = sizeof(Float64);
+-    err = ERR(PaMacCore_AudioDeviceGetProperty(macCoreDeviceId, 0, 0, kAudioDevicePropertyNominalSampleRate, &propSize, &sampleRate));
++    /* Nominal rate belongs to the device. Input-only drivers may reject output scope. */
++    const AudioObjectPropertyAddress rateAddress = { kAudioDevicePropertyNominalSampleRate,
++        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
++    err = ERR(AudioObjectGetPropertyData(macCoreDeviceId, &rateAddress, 0, NULL, &propSize, &sampleRate));
+     if (err)
+         deviceInfo->defaultSampleRate = 0.0;
+     else

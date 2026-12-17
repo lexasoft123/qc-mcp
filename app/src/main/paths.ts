@@ -45,7 +45,7 @@ function stagedRepo(): string | null {
   if (!existsSync(src)) return staged
   const dest = join(app.getPath('userData'), 'qc-mcp')
   const stamp = join(dest, '.staged')
-  const version = app.getVersion()
+  const version = app.getVersion() + (IS_MAC ? '-cloud-ca1' : '')
   try {
     if (!existsSync(stamp) || readFileSync(stamp, 'utf8').trim() !== version) {
       mkdirSync(dest, { recursive: true })

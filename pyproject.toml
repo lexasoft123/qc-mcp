@@ -16,6 +16,7 @@ dependencies = [
     "protobuf>=5.0",
     "keyring>=25.6,<26",
     "cryptography>=44",
+    "certifi; sys_platform == 'darwin'",   # root certificates for Cortex Cloud
 ]
 
 [project.optional-dependencies]

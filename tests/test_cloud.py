@@ -67,6 +67,28 @@ def expect_error(fn, text=None):
     raise AssertionError("expected CloudError")
 
 
+def test_https_verifies_and_has_root_certificates():
+    """On a Mac without its own root certificates the sign-in failed at once: certifi's are loaded there."""
+    import ssl
+    from qc_mcp import cloud
+    context = cloud._tls_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    if sys.platform == "darwin":
+        assert context.cert_store_stats()["x509_ca"] > 50
+    handlers = CloudClient(session_store=None)._opener.handlers
+    https = [h for h in handlers if isinstance(h, cloud.urllib.request.HTTPSHandler)]
+    assert len(https) == 1 and https[0]._context.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_an_unverified_certificate_is_not_called_a_network_failure():
+    import ssl
+    for error in (URLError(ssl.SSLCertVerificationError("private diagnostic")),
+                  ssl.SSLCertVerificationError("private diagnostic")):
+        said = expect_error(lambda: CloudClient(opener=HTTP(error), access_token="account-secret").search(),
+                            "certificate")
+        assert "private" not in said and "account-secret" not in said
+
+
 def test_login_posts_credentials_and_never_returns_tokens():
     http = HTTP({"access_token": "login-secret", "refresh_token": "refresh-secret"})
     client = CloudClient(opener=http)

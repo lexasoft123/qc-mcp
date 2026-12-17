@@ -58,6 +58,7 @@ export async function backendReady(paths: Paths): Promise<boolean> {
   const result = await run(paths.python, [
     '-c', [
       'import inspect, keyring',
+      ...(IS_MAC ? ['import certifi'] : []),
       'from cryptography.fernet import Fernet',
       'from qc_mcp.backend import list_devices',
       'from qc_mcp.cloud_auth import CloudClient',

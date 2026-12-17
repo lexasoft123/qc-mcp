@@ -27,9 +27,10 @@ async function main() {
   let exitCode = 1
   let pythonOutput = ''
   const calls = []
+  const platform = { IS_MAC: true }
   const system = load('system', {
     '../shared/i18n/index.js': { t: (key) => key },
-    './paths.js': {},
+    './paths.js': platform,
     './util.js': {
       exists: () => installed,
       run: async (...args) => { calls.push(args); return { code: exitCode, out: pythonOutput, err: 'missing dependency' } }
@@ -39,9 +40,12 @@ async function main() {
   assert.equal(await system.backendReady(paths), false)
   assert.equal(calls[0][0], paths.python)
   assert.equal(calls[0][1][0], '-c')
+  assert.match(calls[0][1][1], /import certifi/)
+  platform.IS_MAC = false
   assert.match(calls[0][1][1], /'verify' in inspect.signature\(CloudClient.status\).parameters/)
   exitCode = 0
   assert.equal(await system.backendReady(paths), true)
+  assert.doesNotMatch(calls[1][1][1], /import certifi/)
   installed = false
   assert.equal(await system.backendReady(paths), false)
   assert.equal(calls.length, 2, 'a missing environment should not spawn Python')

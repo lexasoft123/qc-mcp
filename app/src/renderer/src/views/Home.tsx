@@ -1,21 +1,16 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from '@singz/ui'
 import type { Snapshot } from '@shared/types'
-import type { Mode } from '@shared/types'
 import { BRIDGE_RETRY_LIMIT, deviceIssue, modeSwitch, planFor, setupRequired } from '@shared/session'
 import {
   cleanError, heldButUnreachable, heldByOther, isLinked, isMac, modeFacts, modePlan,
-  sessionMode, sessionWords, setupPending, sharedWriters
+  selectedMode, sessionMode, sessionWords, setupPending, sharedWriters
 } from '../derive.js'
 import { act, publish, say, useProgress } from '../store.js'
 import { T, t } from '../i18n.js'
 import { SignalPath } from '../components/SignalPath.js'
+import { AppWindow, Check, PatchCable } from '../components/Icons.js'
 import { Strip } from '../components/Bits.js'
-
-const MODES: { value: Mode; key: 'bridge' | 'direct' }[] = [
-  { value: 'bridge', key: 'bridge' },
-  { value: 'direct', key: 'direct' }
-]
 
 /**
  * Which mode is selected, and what that means for the press about to happen.
@@ -27,7 +22,8 @@ const MODES: { value: Mode; key: 'bridge' | 'direct' }[] = [
  */
 export function ModeChoice({ snap, live }: { snap: Snapshot; live: boolean }): React.JSX.Element {
   const pinned = Boolean(snap.prefs.deviceId)
-  const mode = pinned ? 'direct' : snap.prefs.mode
+  const mode = selectedMode(snap)
+  const group = useId()
   const mac = isMac(snap)
   const p = modePlan(snap)
   // A live session is not a setting. Changing the mode under one means tearing
@@ -37,35 +33,28 @@ export function ModeChoice({ snap, live }: { snap: Snapshot; live: boolean }): R
   const locked = !gate.allowed && !pinned
   // The chip belongs to the ROUTE, not the selection: it labels a sentence
   // about the session, and ties back to the colour running through the path.
-  const route = live ? sessionMode(snap) : p.will
+  const route = snap.daemon.state === 'running' ? sessionMode(snap) : p.will
+  const warning = !live && !locked && (p.blocked || (route === 'direct' && snap.cortex.running))
 
   return (
-    <div className={`home-mode r-${route}${p.blocked ? ' warn' : ''}`}>
+    <div className={`home-mode r-${route}${warning ? ' warn' : ''}`}>
       {!pinned && <div className="hm-tiles" role="radiogroup" aria-label={t('aria.mode')}>
-        {MODES.map((m) => {
-          const on = m.value === mode
-          return (
-            <button
-              key={m.value} type="button" role="radio" aria-checked={on}
-              className={`hm-tile m-${m.value}${on ? ' on' : ''}`}
-              disabled={locked && !on}
-              aria-disabled={locked || undefined}
-              onClick={() => {
-                if (on) return
-                if (locked) { say(t('mode.locked'), true); return }
-                // Nothing is running, so this changes a preference and the
-                // picture above it. No app is opened, no daemon is started.
-                void act(() => window.patchbay.setMode(m.value))
-              }}
-            >
-              <b><i className="dot" />{t(`mode.${m.key}` as Parameters<typeof t>[0])}</b>
-              <span>{t(`mode.${m.key}.${mac ? 'mac' : 'win'}` as Parameters<typeof t>[0])}</span>
-            </button>
-          )
-        })}
+        {(['bridge', 'direct'] as const).map(value => (
+          <label key={value} className={`hm-tile m-${value}${mode === value ? ' on' : ''}`}>
+            <input type="radio" name={group} value={value} checked={mode === value} disabled={locked}
+              aria-describedby={group + '-plan'}
+              onChange={() => { void act(() => window.patchbay.setMode(value)) }} />
+            <b>
+              {value === 'bridge' ? <AppWindow /> : <PatchCable />}
+              {t(`mode.${value}`)}
+              <i aria-hidden>{mode === value && <Check />}</i>
+            </b>
+            <span>{t(`mode.${value}.${mac ? 'mac' : 'win'}`)}</span>
+          </label>
+        ))}
       </div>}
 
-      <p className="hm-plan">
+      <p className="hm-plan" id={group + '-plan'} aria-live="polite">
         {live
           ? <><i>{t('mode.openNow')}</i> {sessionWords(snap, sessionMode(snap))}
               {snap.daemon.external ? ` · ${t('mode.adopted')}` : ''}
@@ -202,6 +191,10 @@ export function Home({ snap, goto }: { snap: Snapshot; goto: (v: string) => void
           </div>
         )}
 
+        {!busy && snap.device.present && !issue && (
+          <ModeChoice snap={snap} live={linked} />
+        )}
+
         <div className="home-actions">
           <Button
             variant={action === 'disconnect' ? 'danger' : 'primary'}
@@ -218,10 +211,6 @@ export function Home({ snap, goto }: { snap: Snapshot; goto: (v: string) => void
             </Button>
           )}
         </div>
-
-        {!busy && snap.device.present && !pending && !issue && (
-          <ModeChoice snap={snap} live={linked} />
-        )}
 
         {/* What the connected state is FOR. The reward for finishing setup used
             to be one sentence, for a product with two halves — the bench was

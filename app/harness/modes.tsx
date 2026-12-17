@@ -1,5 +1,5 @@
-import '@fontsource-variable/bricolage-grotesque'
-import '@fontsource-variable/martian-mono'
+import '@fontsource-variable/bricolage-grotesque/standard.css'
+import '@fontsource-variable/martian-mono/standard.css'
 import '@singz/ui/kit.css'
 import '../src/renderer/src/styles.css'
 import './stub'
@@ -27,7 +27,7 @@ function snap(over: {
   session?: SessionMode | null
   external?: boolean
 }): Snapshot {
-  const o = { platform: 'mac' as const, mode: 'auto' as Mode, built: true, ...over }
+  const o = { platform: 'mac' as const, mode: 'bridge' as Mode, built: true, ...over }
   return {
     platform: o.platform,
     device: { present: true },
@@ -49,18 +49,18 @@ function snap(over: {
 }
 
 const ALL: [string, Snapshot, boolean][] = [
-  ['mac · auto · nothing running', snap({ mode: 'auto' }), false],
-  ['mac · auto · instrumented app already up', snap({ mode: 'auto', running: true, instrumented: true }), false],
-  ['mac · auto · stock app holding the device', snap({ mode: 'auto', running: true }), false],
+  ['mac · direct · app running', snap({ mode: 'direct', running: true }), false],
+  ['mac · bridge · instrumented app already up', snap({ mode: 'bridge', running: true, instrumented: true }), false],
+  ['mac · bridge · stock app holding the device', snap({ mode: 'bridge', running: true }), false],
   ['mac · bridge · app closed', snap({ mode: 'bridge' }), false],
   ['mac · bridge · no instrumented copy built', snap({ mode: 'bridge', built: false }), false],
   ['mac · direct · app closed', snap({ mode: 'direct' }), false],
-  ['mac · direct · app holding the device (blocked)', snap({ mode: 'direct', running: true }), false],
-  ['mac · connected, bridge session', snap({ mode: 'auto', running: true, instrumented: true, daemon: 'running', session: 'bridge' }), true],
-  ['mac · connected, adopted direct session', snap({ mode: 'direct', daemon: 'running', session: 'direct', external: true }), true],
-  ['win · auto · app closed', snap({ platform: 'win', mode: 'auto' }), false],
-  ['win · auto · app open', snap({ platform: 'win', mode: 'auto', running: true }), false],
-  ['win · bridge · app closed (blocked)', snap({ platform: 'win', mode: 'bridge' }), false]
+  ['mac · connected, direct session', snap({ mode: 'direct', daemon: 'running', session: 'direct' }), true],
+  ['mac · connected, bridge session', snap({ mode: 'bridge', running: true, instrumented: true, daemon: 'running', session: 'bridge' }), true],
+  ['mac · connected, adopted direct session', snap({ mode: 'bridge', daemon: 'running', session: 'direct', external: true }), true],
+  ['win · bridge · app closed', snap({ platform: 'win', mode: 'bridge' }), false],
+  ['win · bridge · app open', snap({ platform: 'win', mode: 'bridge', running: true }), false],
+  ['win · direct · app closed', snap({ platform: 'win', mode: 'direct' }), false]
 ]
 
 // ?only=1,7 narrows the page down when you are looking at one thing.

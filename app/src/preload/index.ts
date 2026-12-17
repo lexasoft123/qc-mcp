@@ -58,6 +58,9 @@ const api: Api = {
     check: () => ipcRenderer.invoke('update:check') as Promise<UpdateState>,
     install: () => ipcRenderer.send('update:install'),
     download: () => ipcRenderer.invoke('update:download') as Promise<void>,
+    openNotes: () => ipcRenderer.invoke('update:notes') as Promise<void>,
+    openTelegram: () => ipcRenderer.invoke('update:telegram') as Promise<void>,
+    dismissNotes: () => ipcRenderer.send('update:dismiss-notes'),
     onState: (cb) => on<UpdateState>('update', cb)
   },
 

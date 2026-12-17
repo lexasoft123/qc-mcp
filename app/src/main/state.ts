@@ -9,6 +9,7 @@ import { IS_MAC, PLATFORM, QC_PIDS, QC_VID, findRepo, pathsFor } from './paths.j
 import * as lock from './lock.js'
 import { backendReady, cortexPid, findPython, hasClang, pythonDetail, readCortex, readDevice, readUsbDevices } from './system.js'
 import { clear as clearUpdate, version } from './updater.js'
+import { unseenReleases } from './release-notes.js'
 import { exists } from './util.js'
 
 /** 0x880a — how the checklist prints a USB id. */
@@ -18,6 +19,7 @@ let prefs: prefsStore.SavedPrefs = prefsStore.DEFAULTS
 let paths = pathsFor(process.cwd())
 let daemon: Daemon
 let snapshot: Snapshot | null = null
+let pendingNotes: Snapshot['unseenReleases'] = []
 
 /** Set by the poll when the bridge retry budget runs out; cleared on Connect. */
 let bridgeGaveUp = false
@@ -69,7 +71,8 @@ function applyLocale(): void {
 }
 
 export function init(): void {
-  prefs = prefsStore.load()
+  prefs = prefsStore.load(version())
+  pendingNotes = app.isPackaged ? unseenReleases(version(), prefs.releaseNotesSeen) : []
   applyLocale()
   paths = pathsFor(findRepo(prefs.repo), prefs.cortex)
   daemon = new Daemon(paths)
@@ -80,11 +83,19 @@ export function init(): void {
 export const current = (): Snapshot | null => snapshot
 export const getPaths = (): typeof paths => paths
 export const getPrefs = (): Prefs => {
-  const { deviceBenches, ...visible } = prefs
+  const { deviceBenches, releaseNotesSeen, ...visible } = prefs
   return prefs.deviceId ? { ...visible, bench: deviceBenches?.[prefs.deviceId] ?? [] } : visible
 }
 export const getDaemon = (): Daemon => daemon
 export const readLock = () => lock.read(paths.socket, prefs.deviceId)
+
+export function dismissNotes(): void {
+  if (!pendingNotes.length) return
+  pendingNotes = []
+  if (snapshot) snapshot.unseenReleases = pendingNotes
+  prefs.releaseNotesSeen = version()
+  prefsStore.write(prefs)
+}
 
 function checksFrom(
   python: Awaited<ReturnType<typeof findPython>>,
@@ -220,6 +231,7 @@ export async function refresh(deep = false): Promise<Snapshot> {
     // running version", so PATCHBAY_FAKE_VERSION moves the rail and the check
     // together instead of leaving them disagreeing
     version: version(),
+    unseenReleases: pendingNotes,
     locale: getLocale(),
     systemLocale: systemLocale(),
     paths,

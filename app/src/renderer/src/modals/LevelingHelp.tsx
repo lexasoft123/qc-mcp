@@ -1,4 +1,5 @@
-import { Button, Modal, ModalActions } from '@singz/ui'
+import { Dialog } from '../components/Dialog.js'
+import { Button, ModalActions } from '@singz/ui'
 import { T, t } from '../i18n.js'
 
 /**
@@ -18,36 +19,36 @@ const NEEDS = ['connection', 'audio', 'usb'] as const
 
 export function LevelingHelp({ onClose }: { onClose: () => void }): React.JSX.Element {
   return (
-    <Modal onClose={onClose} cardClassName="help-card" aria-label={t('help.title')}>
-      <h2>{t('help.title')}</h2>
-      <p className="fine">{t('help.lede')}</p>
+    <Dialog onClose={onClose} cardClassName="help-card" title={t('help.title')}>
+      <div className="dialog-body">
+        <p className="fine">{t('help.lede')}</p>
 
-      <div className="steps">
-        {STEPS.map((id, i) => (
-          <div className="step" key={id}>
-            <span className="num">{i + 1}</span>
-            <div className="txt">
-              <h3>{t(`help.${id}` as Parameters<typeof t>[0])}</h3>
-              <p><T k={`help.${id}.body` as Parameters<typeof t>[0]} /></p>
+        <div className="steps">
+          {STEPS.map((id, i) => (
+            <div className="step" key={id}>
+              <span className="num">{i + 1}</span>
+              <div className="txt">
+                <h3>{t(`help.${id}` as Parameters<typeof t>[0])}</h3>
+                <p><T k={`help.${id}.body` as Parameters<typeof t>[0]} /></p>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
+
+        <dl className="facts" style={{ marginTop: 16 }}>
+          {NEEDS.map((id) => (
+            <div className="fact" key={id}>
+              <dt>{t(`help.need.${id}` as Parameters<typeof t>[0])}</dt>
+              <dd>{t(`help.need.${id}.value` as Parameters<typeof t>[0])}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <p className="fine" style={{ marginTop: 12 }}>{t('help.silence')}</p>
       </div>
-
-      <dl className="facts" style={{ marginTop: 16 }}>
-        {NEEDS.map((id) => (
-          <div className="fact" key={id}>
-            <dt>{t(`help.need.${id}` as Parameters<typeof t>[0])}</dt>
-            <dd>{t(`help.need.${id}.value` as Parameters<typeof t>[0])}</dd>
-          </div>
-        ))}
-      </dl>
-
-      <p className="fine" style={{ marginTop: 12 }}>{t('help.silence')}</p>
-
       <ModalActions>
         <Button variant="primary" onClick={onClose}>{t('gotIt')}</Button>
       </ModalActions>
-    </Modal>
+    </Dialog>
   )
 }

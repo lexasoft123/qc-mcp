@@ -35,3 +35,7 @@ prints the page's `#log` if it has one:
 npx electron harness/shot.mjs "http://localhost:4173/bench.html?s=measured&h=788" out.png 5000 1120 860
 npx electron harness/shot.mjs http://localhost:4173/nojump.html nojump.png 18000
 ```
+
+For the Home and changelog keyboard and layout checks, run `npm run build`
+then `node scripts/test-home.cjs` from `app/`. This opens a hidden Electron
+window with stubbed IPC in a temporary profile.

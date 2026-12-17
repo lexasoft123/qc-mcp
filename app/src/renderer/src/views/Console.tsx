@@ -1,8 +1,9 @@
+import { Dialog } from '../components/Dialog.js'
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Button, Modal, ModalActions, SegmentedControl, StatusDot } from '@singz/ui'
+import { Badge, Button, ModalActions, SegmentedControl, StatusDot } from '@singz/ui'
 import type { Mode, Snapshot } from '@shared/types'
-import { clash, isMac, sessionFact, sharedWriters, staleClients, uptime } from '../derive.js'
-import { deviceIssue } from '@shared/session'
+import { clash, isLinked, isMac, modeFacts, selectedMode, sessionFact, sharedWriters, staleClients, uptime } from '../derive.js'
+import { deviceIssue, planFor } from '@shared/session'
 import { act, say, useProgress } from '../store.js'
 import { T, t, tn } from '../i18n.js'
 import { Facts, Strip, Tag } from '../components/Bits.js'
@@ -33,7 +34,8 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
 
   const mac = isMac(snap)
   const live = snap.daemon.state === 'running'
-  const online = snap.device.present && (live || snap.cortex.running)
+  const launchBlocked = planFor('show-app', snap.prefs.mode, modeFacts(snap)).blocked
+  const online = isLinked(snap)
   const series = useSeries(snap.daemon.reportsPerSecond, live || snap.cortex.running)
   const installed = snap.clients.filter((c) => c.installed).length
   const stale = staleClients(snap)
@@ -68,8 +70,8 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
             </div>
           </div>
         </div>
-        <div className="device-now" style={{ opacity: online ? 1 : 0.4 }}>
-          <div className="fine">{sessionFact(snap)}</div>
+        <div className="device-now">
+          <div className="fine">{online ? sessionFact(snap) : t('console.noSession')}</div>
         </div>
       </section>
 
@@ -101,7 +103,7 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
                 <div className="client-row" key={c.id}>
                   <StatusDot tone={c.installed ? (c.stale ? 'warn' : 'ok') : 'idle'} />
                   <span className="name">{c.name}</span>
-                  <span className="path mono">{c.path}</span>
+                  <span className="path mono" title={c.path}>{c.path}</span>
                   <span className={c.installed && !c.stale ? 'state on' : 'state'}>
                     {!c.installed ? t('console.notInstalled') : c.stale ? t('console.opensItself') : t('console.installed')}
                   </span>
@@ -127,7 +129,7 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
                   that is asked for with Stop, not with a selector. */}
               <SegmentedControl
                 options={modes()}
-                value={snap.prefs.deviceId ? 'direct' : snap.prefs.mode}
+                value={selectedMode(snap)}
                 aria-label={t('aria.mode')}
                 // Locked while a session is open: changing the mode under a
                 // live one is a reconnect, asked for with Stop, not a selector.
@@ -163,7 +165,7 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
                 <span className="grow"><T k="console.noDaemon" vars={{ error: snap.daemon.error }} /></span>
               </Strip>
             )}
-            <div className="meter" style={{ opacity: live || snap.cortex.running ? 1 : 0.32 }}>
+            <div className="meter">
               <div className="box"><Sparkline series={series} live={live || snap.cortex.running} /></div>
               <div className="read">
                 <div className="n">{live || snap.cortex.running ? snap.daemon.reportsPerSecond : '—'}</div>
@@ -224,7 +226,8 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
               )}
               <Button
                 size="sm"
-                disabled={!snap.cortex.installed}
+                disabled={!snap.cortex.installed || (!snap.cortex.running && Boolean(launchBlocked))}
+                title={!snap.cortex.running ? launchBlocked ?? undefined : undefined}
                 onClick={() => void act(() => (snap.cortex.running ? window.patchbay.cortexQuit() : window.patchbay.cortexLaunch()))}
               >
                 {snap.cortex.running ? t('console.quitApp') : t('console.launch')}
@@ -280,17 +283,18 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
       {sheet === 'clients' && <Clients snap={snap} onClose={() => setSheet(null)} />}
 
       {sheet === 'rebuild' && (
-        <Modal onClose={() => setSheet(null)} busy={rebuilding} aria-label={t('rebuild.title')}>
-          <h2>{t('rebuild.title')}</h2>
-          <p className="fine">{t('rebuild.body', { version: snap.cortex.version ?? '' })}</p>
-          {rebuilding && <div className="build-list"><div className="build-row"><span className="mk">›</span>{progress?.label ?? t('home.working')}</div></div>}
+        <Dialog onClose={() => setSheet(null)} busy={rebuilding} title={t('rebuild.title')}>
+          <div className="dialog-body">
+            <p className="fine">{t('rebuild.body', { version: snap.cortex.version ?? '' })}</p>
+            {rebuilding && <div className="build-list"><div className="build-row"><span className="mk">›</span>{progress?.label ?? t('home.working')}</div></div>}
+          </div>
           <ModalActions>
+            <Button disabled={rebuilding} onClick={() => setSheet(null)}>{t('rebuild.notNow')}</Button>
             <Button variant="primary" disabled={rebuilding} onClick={() => void rebuild()}>
               {rebuilding ? t('rebuild.busy') : t('rebuild.go')}
             </Button>
-            <Button disabled={rebuilding} onClick={() => setSheet(null)}>{t('rebuild.notNow')}</Button>
           </ModalActions>
-        </Modal>
+        </Dialog>
       )}
     </div>
   )

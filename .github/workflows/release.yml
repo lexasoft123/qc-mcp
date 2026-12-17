@@ -85,6 +85,10 @@ jobs:
           TAG="${GITHUB_REF#refs/tags/}"
           npm version --no-git-tag-version --allow-same-version "${TAG#v}"
 
+      - name: Check changelog for the release version
+        working-directory: app
+        run: npm run check:changelog
+
       # Pinned version, pinned sha256 — see scripts/fetch-uv.mjs. Cached
       # because it is ~40 MB per target off GitHub releases on every run.
       - name: Cache uv

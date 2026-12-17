@@ -1,5 +1,6 @@
+import { Dialog } from '../components/Dialog.js'
 import { useEffect, useMemo, useState } from 'react'
-import { Badge, Button, Modal, ModalActions } from '@singz/ui'
+import { Badge, Button, ModalActions } from '@singz/ui'
 import type { BenchSlot, PresetFolder, PresetRef } from '@shared/types'
 import { slotId } from '../derive.js'
 import { t, tn } from '../i18n.js'
@@ -46,7 +47,7 @@ export function PresetPicker({
           ? f.presets.filter((p) => p.name.toLowerCase().includes(q))
           : f.presets
       }))
-      .filter((f) => f.presets.length > 0 && (!q || true))
+      .filter((f) => f.presets.length > 0)
       .slice(0, q ? 40 : 400)
   }, [folders, query])
 
@@ -64,13 +65,13 @@ export function PresetPicker({
   }
 
   return (
-    <Modal onClose={onClose} cardClassName="picker-card" aria-label={t('pick.title')}>
-      <h2>{t('pick.title')}</h2>
+    <Dialog onClose={onClose} cardClassName="picker-card" title={t('pick.title')}>
       <p className="fine">{t('pick.intro')}</p>
 
       <div className="pick-tools">
         <input
           className="pick-search"
+          aria-label={t('pick.search')}
           placeholder={t('pick.search')}
           value={query}
           autoFocus
@@ -99,11 +100,12 @@ export function PresetPicker({
                 <button
                   key={slotId(slotFor(f, p))}
                   className={has(slotId(slotFor(f, p))) ? 'pick on' : 'pick'}
+                  title={p.name} aria-pressed={has(slotId(slotFor(f, p)))}
                   onClick={() => toggle(f, p)}
                 >
                   {/* Downloads have no meaningful slot number — only a cloud id */}
                   {!f.isDownloads && <span className="mono">{p.position + 1}</span>}
-                  {p.name}
+                  <span className="pick-name">{p.name}</span>
                 </button>
               ))}
             </div>
@@ -121,6 +123,6 @@ export function PresetPicker({
           {picked.length ? tn('pick.add', picked.length) : t('pick.addNone')}
         </Button>
       </ModalActions>
-    </Modal>
+    </Dialog>
   )
 }

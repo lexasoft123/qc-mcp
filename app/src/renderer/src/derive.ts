@@ -21,6 +21,12 @@ export const setupPending = (s: Snapshot): boolean =>
 export const sessionMode = (s: Snapshot): SessionMode =>
   s.daemon.session ?? (s.prefs.deviceId || s.prefs.mode === 'direct' ? 'direct' : isMac(s) ? 'bridge' : 'shared')
 
+/** An adopted session can differ from the mode saved for the next connection. */
+export function selectedMode(s: Snapshot): Mode {
+  if (s.daemon.state === 'running') return sessionMode(s) === 'direct' ? 'direct' : 'bridge'
+  return s.prefs.deviceId ? 'direct' : s.prefs.mode
+}
+
 /**
  * Can the daemon really reach the device? Only a bridge session depends on the
  * app: it rides Cortex Control's own handle. Direct and Windows' shared handle
@@ -79,8 +85,10 @@ export interface ModePlan {
   blocked: string | null
 }
 
-export function modePlan(s: Snapshot, mode: Mode = s.prefs.mode): ModePlan {
+export function modePlan(s: Snapshot, mode: Mode = selectedMode(s)): ModePlan {
   const f = modeFacts(s)
+  // Home runs the required setup steps before connecting.
+  if (f.cortexInstalled && setupRequired(s).some(c => c.id === 'instrumented')) f.instrumentedBuilt = true
   const p = planFor('connect', mode, f, s.prefs.quitApp)
   return {
     mode,

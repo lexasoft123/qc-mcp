@@ -19,6 +19,11 @@ from .backend import open_bridge, open_hid
 from .directhid import DirectHID
 
 
+#: How often a READ looks for its reply. The device answers most reads within a few
+#: milliseconds, so looking every 0.15 s was most of the time a read took. Writes, and
+#: waits for what the device streams, keep their own longer pauses.
+READ_LOOK_S = 0.005
+
 _DIRECT_REQUEST_IDS = itertools.count(0x51C_00001)
 
 
@@ -547,7 +552,7 @@ class QuadCortex:
 
     @_serialized
     def request(self, command, proto_message=None, proto_bytes=None,
-                expect=None, timeout_ms=2000, strict=False):
+                expect=None, timeout_ms=2000, strict=False, look_s=0.1):
         want = command if isinstance(command, int) else P.NAME_TO_CMD[command]
         if expect is not None:
             want = expect if isinstance(expect, int) else P.NAME_TO_CMD[expect]
@@ -560,7 +565,7 @@ class QuadCortex:
         # prefer a response whose protobuf actually decodes (skip bare READ acks)
         best = None
         while time.time() < deadline:
-            self._collect(0.1)
+            self._collect(look_s)
             keep = []
             for n, (cmd, obj, raw, pb) in enumerate(self._pending):
                 if cmd == want:
@@ -655,7 +660,7 @@ class QuadCortex:
         self.send("RecallPreset", m)
         deadline = time.time() + timeout_ms / 1000.0
         while time.time() < deadline:
-            self._collect(0.15)
+            self._collect(READ_LOOK_S)
             for cmd, obj, raw, pb in list(self._pending):
                 # match our request_id so a buffered/older push or the app's own
                 # recall echo can't be mistaken for the response to THIS read.
@@ -964,7 +969,7 @@ class QuadCortex:
         rid = getattr(m, "request_id", 0)
         deadline = time.time() + timeout_ms / 1000.0
         while time.time() < deadline:
-            self._collect(0.15)
+            self._collect(READ_LOOK_S)
             for cmd, obj, raw, pb in list(self._pending):
                 if (cmd == want and obj is not None and len(pb) > 2
                         and (not strict or (rid and obj.request_id == rid))):
@@ -1897,5 +1902,6 @@ class QuadCortex:
             msg.action = P.ACTION["READ"]
         if "request_id" in [f.name for f in cls.DESCRIPTOR.fields]:
             msg.request_id = self.next_request_id()
-        _c, obj, _r = self.request(command, msg, timeout_ms=timeout_ms, strict=strict)
+        _c, obj, _r = self.request(command, msg, timeout_ms=timeout_ms, strict=strict,
+                                   look_s=READ_LOOK_S)
         return obj

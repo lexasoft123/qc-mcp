@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button, Chip, SegmentedControl, useDismissable } from '@singz/ui'
 
 export function Choice({ label, items, value, disabled, disabledValue, onChange }: {
@@ -12,8 +12,10 @@ export function Choice({ label, items, value, disabled, disabledValue, onChange 
     if (panel.current?.contains(document.activeElement)) trigger.current?.focus()
   }
   useDismissable(panel, close, { enabled: open })
-  useEffect(() => {
-    if (open) panel.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus()
+  useLayoutEffect(() => {
+    if (!open || !panel.current) return
+    panel.current.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true })
+    panel.current.scrollIntoView({ block: 'nearest' })
   }, [open])
   if (items.length <= 4) return <SegmentedControl aria-label={label} disabled={disabled}
     options={items.map((label, value) => ({ label, value, disabled: value === disabledValue }))}
@@ -36,7 +38,12 @@ export function Choice({ label, items, value, disabled, disabledValue, onChange 
         e.preventDefault()
         const options = Array.from(e.currentTarget.querySelectorAll('button'))
         const index = options.indexOf(document.activeElement as HTMLButtonElement)
-        options[Math.max(0, Math.min(index + step, options.length - 1))]?.focus()
+        // Omni and the first two setlists each span a full row.
+        const fullRows = isChannel ? items.length - 16 : 2
+        let next = index + step
+        if (step === 4 && index < fullRows) next = index + 1
+        if (step === -4 && next < fullRows) next = index < fullRows ? index - 1 : fullRows - 1
+        if (next >= 0 && next < options.length) options[next].focus()
       }}>
       {items.map((text, i) => <Chip key={i} wide active={i === value} aria-label={text} title={text}
         onClick={() => { onChange(i); close() }}>{isChannel || i < 2 ? text : i}</Chip>)}

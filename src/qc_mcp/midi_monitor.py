@@ -76,12 +76,9 @@ class Monitor:
     def _open(self, route, port):
         if route != "qcIn" and sys.platform == "win32":
             from .midi_windows import existing, matches, prepare
-            target = prepare(route, port, self.record)
+            target = prepare(route, port)
             if target is None:
                 return False
-            if not isinstance(target, str):
-                self.ports[route] = target
-                return True
         if route != "dawOut":
             port.ignore_types(sysex=False, timing=False, active_sense=False)
             port.set_callback(lambda event, _: self.record(route, event[0]))

@@ -25,8 +25,8 @@ async function check(page) {
   page.on('pageerror', e => errors.push(e.message))
   await page.addInitScript(() => {
     const snap = {
-      platform: 'mac', locale: 'en', version: '0.4.0',
-      unseenReleases: [{ version: '0.4.0', highlights: ['midi', 'pitch', 'usb', 'controls'] }],
+      platform: 'mac', locale: 'en', version: '0.5.0',
+      unseenReleases: [{ version: '0.5.0', highlights: ['coros42', 'liveMidi', 'scenes', 'devices'] }],
       prefs: { mode: 'bridge', bench: [], language: 'system' }, device: { present: true }, checks: [], clients: [],
       paths: { show: { repo: '/tmp/qc-mcp', cortex: '/Applications/Cortex Control.app' } },
       daemon: { state: 'running', session: 'direct', external: true, clients: [] },
@@ -87,6 +87,14 @@ async function check(page) {
   await thru.getByRole('button', { name: 'Off' }).click()
   assert.equal(await merge.getAttribute('aria-pressed'), 'false')
   assert.ok(await merge.isDisabled())
+  await page.click('.m-actions button:last-child')
+  await focused('.m-review .dialog-body')
+  await page.keyboard.press('Shift+Tab')
+  await focused('.m-review .modal-actions button:last-child')
+  await page.keyboard.press('Tab')
+  await focused('.m-review header button')
+  await page.keyboard.press('Escape')
+  await focused('.m-actions button:last-child')
   await page.getByRole('button', { name: 'Home', exact: true }).click()
   const checkSignalPath = async () => {
     await page.evaluate(() => document.fonts.ready)

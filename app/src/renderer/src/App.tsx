@@ -113,6 +113,7 @@ export function App(): React.JSX.Element {
     )
   }
 
+  const sessionLabel = railText(snap)
   const live = snap.daemon.state === 'running'
   const n = regCount(snap)
   const showNotes = notes === 'open' || (notes === 'auto' && snap.unseenReleases.length > 0)
@@ -169,7 +170,7 @@ export function App(): React.JSX.Element {
               tone={live && snap.device.present ? 'ok' : 'idle'}
               className={!snap.device.present ? 'bad' : ''}
             />
-            <span>{railText(snap)}</span>
+            <span title={sessionLabel}>{sessionLabel}</span>
           </div>
           <span className="grow" />
           <UpdateChip update={update} />

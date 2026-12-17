@@ -135,7 +135,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const [runAt, setRunAt] = useState<{ n: number; total: number } | null>(null)
   /** The one long-running thing, if any. `at` is the slot an audition is on. */
   const [run, setRun] = useState<Run | null>(null)
-  const busyAll = run !== null && run.kind !== 'audition'
+  const busyAll = sceneBusy || (run !== null && run.kind !== 'audition')
   const auditing = run?.kind === 'audition' ? run.at ?? null : null
   const [keysOpen, setKeysOpen] = useState(false)
   /**
@@ -157,6 +157,8 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const sampler = useSampler(live)
   const slot: BenchSlot | undefined = bench[focus]
   const level = levelOf(preset)
+  // Never offer a scene report from a different preset, target or reference.
+  useEffect(() => { setScenes({}) }, [focusId, target, sampler.sample?.path, sampler.state])
 
   const saveBench = useCallback(
     (next: BenchSlot[]) => act(() => window.patchbay.setPrefs({ bench: next })),
@@ -639,6 +641,10 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     const key = shortcut
     const onKey = (e: KeyboardEvent): void => {
       if (modalCoversApp() || typing(e) || e.repeat) return
+      if (sceneBusy) {
+        if (matches(e, key('keys.stopRun')) && sceneAt !== null) stopRun()
+        return
+      }
 
       if (matches(e, key('keys.record'))) {
         e.preventDefault()
@@ -743,7 +749,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
             </select>
           </label>
           <span className="grow" />
-          <Button size="sm" onClick={() => setPicking(true)}>{t('lvl.addPreset')} <kbd>{MOD}N</kbd></Button>
+          <Button size="sm" disabled={busyAll} onClick={() => setPicking(true)}>{t('lvl.addPreset')} <kbd>{MOD}N</kbd></Button>
           <Button size="sm" variant="ghost" onClick={() => setHelping(true)}>{t('lvl.howThisWorks')}</Button>
           <Button size="sm" variant="ghost" onClick={() => setKeysOpen(true)}>{t('keys.all')} <kbd>?</kbd></Button>
         </div>
@@ -780,7 +786,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
             // a row's error is dismissed off the row too, or it comes straight back
             setRows((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { ...v, error: null }])))
           }}
-          canSaveRow={(id) => id === focusId && dirty && busy === null}
+          canSaveRow={(id) => id === focusId && dirty && busy === null && !busyAll}
           onAutoSave={(on) => void act(() => window.patchbay.setPrefs({ benchAutoSave: on }))}
           onToggle={(id) => {
             const now = chosen ?? bench.map(slotId)
@@ -818,7 +824,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
               preset={preset}
               level={level}
               dirty={dirty}
-              busy={busy !== null}
+              busy={busy !== null || busyAll}
               saving={busy === 'save'}
               onLevel={applyLevel}
               onCommit={commit}
@@ -827,7 +833,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
               onSave={save}
               onRemove={() => drop(focus)}
               scenes={{
-                rows: scenes, busy: sceneBusy, progress: sceneAt, selected: sceneSel,
+                rows: scenes, busy: busyAll || !!busy || playing || !sampler.ready || auditing !== null, progress: sceneAt, selected: sceneSel,
                 onToggle: (sc) =>
                   setSceneSel((v) => (v.includes(sc) ? v.filter((x) => x !== sc) : [...v, sc])),
                 onMeasure: () => {
@@ -838,16 +844,22 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
                     .finally(() => { setSceneBusy(false); setSceneAt(null) })
                 },
                 onApply: () => {
-                  setSceneBusy(true)
+                  setSceneBusy(true); setError(null)
                   void window.patchbay.leveling
                     .levelScenes({ target, scenes: sceneSel })
-                    .then(() => window.patchbay.leveling.state().then(setPreset))
+                    .then(result => {
+                      if (result.written) {
+                        mark(true, 'scenes')
+                        setScenes({})
+                      }
+                      return window.patchbay.leveling.state().then(setPreset)
+                    })
                     .catch((e: Error) => setError(e.message))
-                    .finally(() => { setSceneBusy(false); mark(true, 'scenes') })
+                    .finally(() => setSceneBusy(false))
                 }
               }}
               tools={{
-                target, step: autoStep, ready: sampler.ready,
+                target, step: autoStep, ready: sampler.ready && !busyAll && !playing,
                 onTrimmed: () => {
                   // The run moved the fader on the device; re-read so the bench agrees.
                   setAutoStep(null)
@@ -860,7 +872,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         />
 
         <Dock outputs={meter} hpLimit={hpLimit}
-              run={runText ? { text: runText, onStop: stopRun } : null} />
+              run={runText && (!sceneBusy || sceneAt !== null) ? { text: runText, onStop: stopRun } : null} />
       </div>
 
       {helping && <LevelingHelp onClose={() => setHelping(false)} />}

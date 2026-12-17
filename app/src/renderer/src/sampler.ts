@@ -88,10 +88,12 @@ export function useSampler(live: boolean): Sampler {
      what learns about it. */
   const watch = useCallback((): void => {
     stopPoll()
-    poll.current = setInterval(() => {
+    const timer = setInterval(() => {
       window.patchbay.leveling
         .sampleStatus()
         .then((s) => {
+          // A stale poll after stop or discard must never keep another take.
+          if (poll.current !== timer) return
           setSample(s)
           if (s.state === 'recording') {
             const quiet = (s.input_dbfs ?? -99) < s.threshold_dbfs
@@ -103,6 +105,7 @@ export function useSampler(live: boolean): Sampler {
         })
         .catch(() => undefined)
     }, POLL_MS)
+    poll.current = timer
   }, [keep])
 
   const arm = useCallback(async (): Promise<void> => {
@@ -124,10 +127,12 @@ export function useSampler(live: boolean): Sampler {
   }, [])
 
   const pick = useCallback(async (name: string): Promise<void> => {
+    setError(null)
     setLoadingRiff(name)
     try {
       const s = await window.patchbay.leveling.useRiff(name)
-      setSample(s as SampleState)
+      if (s.error) throw new Error(s.error)
+      setSample(s)
       setAudio(await window.patchbay.leveling.audio())
       setRiffs(await window.patchbay.leveling.riffs())
     } catch (e) {
@@ -140,17 +145,17 @@ export function useSampler(live: boolean): Sampler {
   const state = (sample?.state ?? 'idle') as RecorderState
   const recording = state === 'recording'
   const armed = state === 'armed'
-  const ready = Boolean(audio?.sample) && !recording && !armed
+  const ready = Boolean(audio?.sample) && loadingRiff === null && !recording && !armed
   const silenceLeft = recording && quietSince.current !== null
     ? (sample?.silence_seconds ?? 1.5) - (Date.now() - quietSince.current) / 1000
     : null
 
   const foot = useCallback((): void => {
-    if (!live) return
+    if (!live || loadingRiff !== null) return
     if (recording) void keep()
     else if (armed) void discard()
     else void arm()
-  }, [live, recording, armed, keep, discard, arm])
+  }, [live, loadingRiff, recording, armed, keep, discard, arm])
 
   return {
     audio, sample, riffs, state, ready, silenceLeft, loadingRiff, error,

@@ -31,8 +31,8 @@ Mini 每组有四个预设位置。复制事件不会发送 MIDI。
 如需卸载，退出 Patchbay，仅删除 `~/Library/Audio/MIDI Drivers/PatchbayQC.plugin`，再注销并登录。
 
 若使用手动路由，macOS 在监视期间创建虚拟端口。
-Windows 可使用已安装的 virtualMIDI 驱动或 Windows MIDI Services Tools 自动创建
-**Patchbay In** 和 **Patchbay Out**，也会复用同名回环端口。请将带 Link 的端口留给 Patchbay。
+支持 Windows MIDI Services 的 Windows 11 可自动创建 **Patchbay In** 和 **Patchbay Out**。
+Windows 10 需要先创建同名回环端口。请先打开监视器，再启动 DAW，将带 Link 的端口留给 Patchbay。
 如需直接监听，安装 [USBPcap](https://github.com/desowin/usbpcap/releases)，重启 Windows，
 连接一台 QC，点击“通过 USB 监听 QC”并允许 Windows 授权。看到“电脑 → QC ✓”后，
 保持 REAPER 的硬件输出为 Quad Cortex。驱动读取该设备的 USB 传输，Patchbay 只解析 MIDI

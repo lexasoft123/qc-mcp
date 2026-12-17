@@ -44,7 +44,7 @@ export function Diagnostics({ foot, usb }: { foot: FootState; usb: boolean }) {
   const mapped = foot.slots.map((slots, i) => slots.some(s => s.type) ? letters[i] : '').join('')
   const press = foot.slots.some(slots => slots.some(s => [1, 2, 3].includes(s.type)))
   return <>
-    <p><b>{foot.name} · {t('midi.scene')} {letters[foot.scene]}</b><br />
+    <p><b>{foot.name.trim() && foot.name + ' · '}{t('midi.scene')} {letters[foot.scene]}</b><br />
       A–D {roleLabel(role(foot.mode, 0))} · E–H {roleLabel(role(foot.mode, 4))}</p>
     {!usb && <p className="m-warn">{t('foot.usb')}</p>}
     {mapped && <p>{t('foot.active')} {mapped.split('').join(' · ')}</p>}
@@ -68,6 +68,11 @@ function SlotEditor({ foot, session, source, slot, reload }: {
   const [error, setError] = useState('')
   if (original < 0) return <p>{t('foot.unsupported')} #{expected.type}</p>
   const message = footMessage(footKinds[kind], channel, values)
+  const invalid = (i: number) => {
+    if (kind === 3 && !values[i]) return false
+    return !/^\d{1,3}$/.test(values[i]) || Number(values[i]) > 127 ||
+      (kind === 2 && i > 0 && Number(values[1]) > Number(values[2]))
+  }
   const dirty = kind !== original || (kind !== 0 && (channel !== expected.channel ||
     footFields[footKinds[kind]].some((_, i) => values[i] !== fromSlot(expected)[i])))
   async function apply() {
@@ -84,23 +89,25 @@ function SlotEditor({ foot, session, source, slot, reload }: {
   return <>
     <h2>{t('foot.switch')} {letters[source]} · {t('foot.slot')} {slot + 1}</h2>
     <h3>{t('foot.kind')}</h3>
-    <div className="foot-types">{labels.map((k, i) =>
-      <Chip key={k} wide active={kind === i} onClick={() => {
+    <div className="foot-types" role="group" aria-label={t('foot.kind')}>{labels.map((k, i) =>
+      <Chip key={k} wide active={kind === i} disabled={busy} onClick={() => {
+        if (kind === i) return
         setKind(i); setValues(i === original ? fromSlot(expected) : i === 3 ? ['', '', '0'] : ['22', '0', '127'])
       }}>{t(k)}</Chip>)}</div>
     {kind !== 0 && <div className="m-fields">
-      <div>{t('mon.channel')}<Choice label={t('mon.channel')} items={channels}
+      <div>{t('mon.channel')}<Choice label={t('mon.channel')} items={channels} disabled={busy}
         value={channel - 1} onChange={i => setChannel(i + 1)} /></div>
       {footFields[footKinds[kind]].map((field, i) => <div key={field}>
         <label htmlFor={'foot-' + field}>{t(fields[field])}</label>
-        <input id={'foot-' + field} inputMode="numeric" maxLength={3} value={values[i]}
+        <input id={'foot-' + field} inputMode="numeric" maxLength={3} value={values[i]} disabled={busy}
+          aria-invalid={invalid(i)}
           placeholder={kind === 3 ? t('midi.off') : '0–127'}
           onChange={e => setValues(values.map((v, j) => i === j ? e.target.value : v))} />
       </div>)}
     </div>}
     {kind === 3 && <p>{t('foot.blank')}</p>}
     {kind === 4 && <p>{t('foot.turn')}</p>}
-    {!message && <p className="m-warn">{t('foot.range')}</p>}
+    {!message && <p className="m-warn" role="alert">{t('foot.range')}</p>}
     <p>{t('foot.note')}</p>
     {error && <p role="alert" className="m-warn">{error}</p>}
     <div className="mon-tools">
@@ -121,15 +128,18 @@ export function Footswitches({ data }: { data: MidiStatus }) {
     <section>
       <h2>{t('foot.diagnose')}</h2>
       <Diagnostics foot={foot} usb={data.settings.midi_over_usb} />
-      <h3>{t('foot.switch')}</h3>
-      <div className="m-scenes">{[...letters].map((letter, i) =>
-        <Chip key={letter} active={source === i} onClick={() => { setSource(i); setSlot(0) }}>{letter}</Chip>)}</div>
-      <h3>{t('foot.slots')}</h3>
-      <div className="foot-slots">{foot.slots[source]?.map((s, i) =>
-        <Chip key={i} wide active={i === slot} title={s.type ? t('mon.channel') + ' ' + s.channel : undefined}
-          onClick={() => setSlot(i)}>{i + 1} · {s.type === 0 ? '—' : s.type === 3 ? 'PC' : codes.includes(s.type) ? 'CC ' + s.param1 : '?'}</Chip>)}</div>
+      {foot.slots.length > 0 && <>
+        <h3>{t('foot.switch')}</h3>
+        <div className="m-scenes" role="group" aria-label={t('foot.switch')}>{[...letters].map((letter, i) =>
+          <Chip key={letter} active={source === i} onClick={() => { if (i !== source) { setSource(i); setSlot(0) } }}>{letter}</Chip>)}</div>
+        <h3>{t('foot.slots')}</h3>
+        <div className="foot-slots" role="group" aria-label={t('foot.slots')}>{foot.slots[source]?.map((s, i) =>
+          <Chip key={i} wide active={i === slot} title={s.type ? t('mon.channel') + ' ' + s.channel : undefined}
+            onClick={() => setSlot(i)}>{i + 1} · {s.type === 0 ? '—' : s.type === 3 ? 'PC' : codes.includes(s.type) ? 'CC ' + s.param1 : '?'}</Chip>)}</div>
+      </>}
     </section>
-    <section className="mon-test">{foot.slots[source]?.[slot] &&
-      <SlotEditor key={source + '-' + slot} {...{ foot, source, slot, reload }} session={data.session} />}</section>
+    {foot.slots[source]?.[slot] && <section className="mon-test">
+      <SlotEditor key={source + '-' + slot} {...{ foot, source, slot, reload }} session={data.session} />
+    </section>}
   </div>
 }

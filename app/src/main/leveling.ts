@@ -288,10 +288,11 @@ export class Leveling extends JsonService {
   }
 
   /** Write the per-scene trims. Explicit: nothing here happens by default. */
-  async levelScenes(o: { target?: number; scenes?: number[] } = {}): Promise<unknown> {
-    return await this.call('level_scenes', {
+  async levelScenes(o: { target?: number; scenes?: number[] } = {}): Promise<{ written: boolean }> {
+    const result = await this.call('level_scenes', {
       target: o.target ?? -18, scenes: o.scenes, dry_run: false
     }, 600000)
+    return { written: result.written === true }
   }
 
   /**
@@ -330,8 +331,7 @@ export class Leveling extends JsonService {
   }
 
   async useRiff(name: string): Promise<SampleState> {
-    // Rendering the first time takes a moment of pure numpy; after that it is
-    // a file copy.
+    // Built-ins render once into the cache. An empty name selects the recorded take.
     return (await this.call('use_riff', { name }, 60000)) as unknown as SampleState
   }
 

@@ -17,6 +17,16 @@ from qc_mcp import midi_monitor, midi_windows, midi_usbpcap, server
 assert sys.version_info[:2] == (3, 12)
 assert pathlib.Path(midi_monitor.__file__).resolve().is_relative_to(pathlib.Path.cwd())
 assert rtmidi.API_WINDOWS_MM in rtmidi.get_compiled_api()
+helper = pathlib.Path.cwd() / "src/qc_mcp/patchbay-midi.exe"
+assert helper.is_file() and helper == midi_windows.HELPER, helper
+for args in ([], ["qcIn"], ["dawIn", "extra"], ["dawout"]):
+    assert subprocess.run([helper, *args], timeout=5).returncode == 2, args
+availability = subprocess.run([helper, "--check"], timeout=5).returncode
+assert availability in (0, 3), availability
+if availability == 3:
+    for route in ("dawIn", "dawOut"):
+        assert subprocess.run([helper, route], timeout=5).returncode == 3, route
+print("Native Windows MIDI API available:", availability == 0)
 requests = [{"id": 1, "op": "start"}, {"id": 2, "op": "read"}]
 process = subprocess.run([sys.executable, "-m", "qc_mcp.midi_monitor"],
     input="".join(json.dumps(r)+"\n" for r in requests), text=True, capture_output=True,

@@ -39,15 +39,16 @@ the escaped backslashes JSON requires):
 In **MIDI → Live monitor**, the DAW test ports and direct capture work independently.
 
 * Patchbay reuses uniquely named **Patchbay In** and **Patchbay Out** loopbacks.
-  If absent, it creates them with an installed virtualMIDI system driver or the
-  [Windows MIDI Services console](https://microsoft.github.io/MIDI/tools/console/)
-  on systems supporting its loopback command. Patchbay creates no saved service
-  configuration. Use the public ports in REAPER and leave **Link** endpoints
-  alone. If the names are missing, restart the monitor after installing a
-  provider, then rescan MIDI devices in REAPER. The Windows 10 provider
-  loads the system virtualMIDI DLL installed with loopMIDI or rtpMIDI.
-  The SDK and driver are not bundled. Before distributing a build with
-  this integration, review the [vendor’s licensing requirements](https://www.tobias-erichsen.de/software/virtualmidi/virtualmidi-sdk.html).
+  Open the monitor before starting your DAW. If the ports are missing, the
+  packaged C++ helper asks Windows MIDI Services for temporary pairs. The
+  [native API](https://microsoft.github.io/MIDI/kb/minimum-requirements/)
+  requires Windows 11 25H2 or newer with MIDI Services enabled. When the API
+  is unavailable, Patchbay tries the installed [MIDI console](https://microsoft.github.io/MIDI/tools/console/)
+  if it supports loopback creation. Pairs last until the service stops.
+  Select the public names in your DAW and leave the **Link** endpoints for Patchbay.
+  On Windows 10, create two loopbacks named **Patchbay In** and **Patchbay Out**
+  in your preferred loopback utility and restart the monitor. Rescan MIDI devices
+  in REAPER if you restarted the ports. Direct USB capture works independently.
 * Windows may call the hardware port **Quad Cortex mini MIDI Control**.
   Patchbay recognizes that name with the numeric suffix added by WinMM.
   A green **QC →** means the input opened. Actual footswitch events depend

@@ -601,45 +601,78 @@ def test_apply_opens_the_preset_it_was_told_to():
 def test_the_bench_can_list_and_load_a_shipped_riff():
     """The gap the review opened with: five riffs in the package and no way in.
     A player without a guitar to hand could not start at all."""
-    import shutil
     import tempfile
-    from qc_mcp import audio_io, riffs as R
+    from pathlib import Path
+    from unittest.mock import patch
+    from qc_mcp import audio_io
 
-    dev = Device(Amp("p", 0.0))
-    bench = FakeBench(dev)
-    ops, _ev = _ops(bench)
-    check("riffs is offered", "riffs" in ops, sorted(ops))
-    check("use_riff is offered", "use_riff" in ops, sorted(ops))
+    bench = FakeBench(Device(Amp("p", 0.0)))
+    recorder = audio_io.Sampler()
+    with tempfile.TemporaryDirectory() as d, \
+            patch.object(audio_io, "DEFAULT_SAMPLE_PATH", os.path.join(d, "reference_di.wav")), \
+            patch.object(riffs, "default_dir", return_value=os.path.join(d, "riffs")), \
+            patch.object(audio_io, "_sampler", recorder), \
+            patch.object(audio_io, "require_unambiguous"), patch.object(audio_io, "list_devices", return_value=[]):
+        ops, _ev = _ops(bench)
+        check("riffs is offered", "riffs" in ops, sorted(ops))
+        check("use_riff is offered", "use_riff" in ops, sorted(ops))
 
-    listed = ops["riffs"]({})
-    names = [r["name"] for r in listed.get("riffs", [])]
-    check("all five are listed", len(names) == 5, names)
-    check("each carries a reason", all(len(r["why"]) > 30 for r in listed["riffs"]))
-    check("each carries a length", all(r["seconds"] > 2 for r in listed["riffs"]))
+        listed = ops["riffs"]({})
+        names = [r["name"] for r in listed.get("riffs", [])]
+        check("all five are listed", len(names) == 5, names)
+        check("each carries a reason", all(len(r["why"]) > 30 for r in listed["riffs"]))
+        check("each carries a length", all(r["seconds"] > 2 for r in listed["riffs"]))
+        if not HAVE_SOUNDFILE:
+            return
 
-    if not HAVE_SOUNDFILE:
-        return          # loading renders a wav; the listing above needs no disk
+        take = Path(audio_io.DEFAULT_SAMPLE_PATH)
+        out = ops["use_riff"]({"name": "chords"})
+        check("loading one reports it", out.get("loaded") == "chords", out)
+        check("choosing a built-in does not manufacture a recording",
+              not take.exists() and not ops["riffs"]({})["recorded"])
+        check("missing take is refused", "error" in ops["use_riff"]({"name": ""}))
+        check("an unknown riff is refused", "error" in ops["use_riff"]({"name": "nope"}))
+        check("failed selection keeps the active riff", ops["riffs"]({})["loaded"] == "chords")
 
-    with tempfile.TemporaryDirectory() as d:
-        real_default = audio_io.DEFAULT_SAMPLE_PATH
-        real_dir = R.default_dir
-        audio_io.DEFAULT_SAMPLE_PATH = os.path.join(d, "reference_di.wav")
-        R.default_dir = lambda: os.path.join(d, "riffs")
-        try:
-            out = ops["use_riff"]({"name": "chords"})
-            check("loading one reports it", out.get("loaded") == "chords", out)
-            check("and it lands where measurements read from",
-                  os.path.exists(audio_io.DEFAULT_SAMPLE_PATH))
-            again = ops["riffs"]({})
-            check("and the list now knows which", again.get("loaded") == "chords", again)
-            check("and stops calling it a recording", again.get("recorded") is False, again)
-            bad = ops["use_riff"]({"name": "nope"})
-            check("an unknown riff is refused", "error" in bad, bad)
-            check("and nothing was named for it", not shutil.os.path.exists(
-                os.path.join(d, "riffs", "nope.wav")))
-        finally:
-            audio_io.DEFAULT_SAMPLE_PATH = real_default
-            R.default_dir = real_dir
+        audio_io.save_wav(str(take), riff("chords") * 0.5, RATE)
+        original = take.read_bytes()
+        path = ops["use_riff"]({"name": "chug"})["path"]
+        check("the built-in stays in its own cache", path == riffs.path_for("chug"))
+        check("the take is intact and still available", take.read_bytes() == original and ops["riffs"]({})["recorded"])
+        check("UI status, waveform and metadata agree", ops["audio"]({})["sample"] ==
+              ops["sample_info"]({})["path"] == ops["sample_status"]({})["path"] == path)
+        check("a fresh session defaults to the recording", _ops(bench)[0]["sample_info"]({})["path"] == str(take))
+
+        with patch.object(threading, "Thread") as worker, \
+                patch.object(audio_io, "load_wav", wraps=audio_io.load_wav) as load:
+            check("audition reads the selected riff", ops["sample_play"]({}).get("playing")
+                  and worker.return_value.start.called and load.call_args.args[0] == path)
+
+        with patch.object(autolevel, "measure", return_value={"lufs_integrated": -18}) as measure, \
+                patch.object(bench, "current_scene", create=True, return_value=0), \
+                patch.object(bench, "set_scene", create=True):
+            ops["measure"]({})
+            ops["measure_many"]({"presets": [{"folder_key": "f", "position": 0}]})
+            ops["measure_scenes"]({"scenes": [0, 1]})
+            check("single, batch and scene measurements use the selected riff",
+                  [c.kwargs["di_path"] for c in measure.call_args_list] == [path] * 4)
+            ops["measure"]({"di_path": str(take)})
+            check("an explicit measurement override wins", measure.call_args.kwargs["di_path"] == str(take))
+        for op, fn in (("autolevel", "level_current"), ("level_scenes", "level_scenes")):
+            with patch.object(autolevel, fn, return_value={}) as level:
+                ops[op]({"dry_run": True})
+                check(op + " uses the selected riff", level.called and level.call_args.kwargs["di_path"] == path)
+
+        restored = ops["use_riff"]({"name": ""})
+        check("Your take reselects the original bytes", restored.get("path") == str(take)
+              and take.read_bytes() == original and ops["riffs"]({})["loaded"] is None)
+        ops["use_riff"]({"name": "chug"})
+        recorder._blocks = [riff("chords")]
+        recorder.state = recorder.DONE
+        check("keeping a new take clears the selection", ops["sample_stop"]({}).get("path") == str(take)
+              and ops["riffs"]({})["loaded"] is None and ops["sample_status"]({})["path"] == str(take))
+        ops["use_riff"]({"name": "chug"})
+        check("a finished recorder cannot mask a new selection", ops["sample_status"]({})["path"] == path)
 
 
 def test_a_loaded_riff_is_good_enough_to_measure_with():

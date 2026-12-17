@@ -22,7 +22,7 @@ export function footMessage(kind: typeof footKinds[number], channel: number, val
 export function qcChanges(before: FootState, now: FootState, tr: (key: import('@shared/i18n').Key) => string) {
   const scene = tr('midi.scene') + ' ' + 'ABCDEFGH'[now.scene]
   if (before.name !== now.name || JSON.stringify(before.position) !== JSON.stringify(now.position))
-    return [now.name + ' · ' + scene]
+    return [now.name.trim() ? now.name + ' · ' + scene : scene]
   if (before.scene !== now.scene) return [scene]
   return Object.entries(now.blocks).flatMap(([cell, block]) => {
     const old = before.blocks[cell]

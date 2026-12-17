@@ -6,6 +6,7 @@ import { t } from '../i18n.js'
 import { AppWindow, Bubble, Device, Equalizer, Gear, Midi, PatchCable, Pitch, Refresh } from '../components/Icons.js'
 
 const icons = {
+  coros42: Device, liveMidi: Midi, scenes: Equalizer, devices: PatchCable,
   midi: Midi, pitch: Pitch, usb: PatchCable, controls: Equalizer,
   browse: AppWindow, meters: Device, cloud: Bubble, saves: Device, measure: Device,
   language: Bubble, updates: Refresh, leveling: Gear, signed: AppWindow, connect: PatchCable

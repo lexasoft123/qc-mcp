@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Button, Chip, Modal, ModalActions, SegmentedControl, StatusDot } from '@singz/ui'
+import { Button, Chip, ModalActions, SegmentedControl, StatusDot } from '@singz/ui'
 import type { MidiSettings, MidiStatus, Snapshot } from '@shared/types'
 import { changedSettings, controllers, matchesControl, presetAddress } from '../midi.js'
 import { t } from '../i18n.js'
+import { Dialog } from '../components/Dialog.js'
 import { Choice } from '../components/MidiChoice.js'
 import { MidiMonitor } from './MidiMonitor.js'
 import { Footswitches } from './Footswitches.js'
@@ -63,17 +64,18 @@ function Settings({ data, onRead }: { data: MidiStatus; onRead: () => void }) {
       <Button variant="primary" size="sm" disabled={busy || !!error || !changes.length}
         onClick={() => setReview(true)}>{t('midi.apply')}</Button>
     </div>
-    {review && <Modal onClose={() => !busy && setReview(false)} aria-label={t('midi.apply')} cardClassName="m-review">
-      <h2>{t('midi.apply')}</h2>
-      <p>{t('midi.persist')}</p>
-      {changes.map(k => <div key={k}><span>{t(`midi.${k}`)}</span>
-        <b>{options[k][Number(data.settings[k])]} → {options[k][Number(draft[k])]}</b></div>)}
-      {warning && <p className="m-warn">{warning}</p>}
+    {review && <Dialog onClose={() => setReview(false)} busy={busy} title={t('midi.apply')} cardClassName="m-review">
+      <div className="dialog-body">
+        <p>{t('midi.persist')}</p>
+        {changes.map(k => <div key={k}><span>{t(`midi.${k}`)}</span>
+          <b>{options[k][Number(data.settings[k])]} → {options[k][Number(draft[k])]}</b></div>)}
+        {warning && <p className="m-warn">{warning}</p>}
+      </div>
       <ModalActions>
         <Button disabled={busy} onClick={() => setReview(false)}>{t('cloud.cancel')}</Button>
         <Button variant="primary" disabled={busy} onClick={() => void apply()}>{t('midi.confirm')}</Button>
       </ModalActions>
-    </Modal>}
+    </Dialog>}
   </>
 }
 

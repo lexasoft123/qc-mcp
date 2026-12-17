@@ -106,6 +106,11 @@ during comparison and readback. For all other message types it remains strict.
 
 ### Global MIDI and USB commands
 
+On the Quad Cortex Mini use MIDI Thru Off (0) or On (1). Writing Merge (2)
+can leave a Mini on 4.2.0 unresponsive even after a successful echo. Patchbay
+and qc-mcp can display an existing Merge setting and switch away from it.
+They block switching back to Merge on a Mini.
+
 `get_midi_settings()` returns the complete writable snapshot. Pass it as
 `expected` to `set_midi_settings` along with a small `changes` object such as
 `{"ignore_duplicate_pc":true}` and `confirm=true`. Restore with the returned

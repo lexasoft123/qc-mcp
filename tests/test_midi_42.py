@@ -50,6 +50,41 @@ class Midi42Tests(unittest.TestCase):
             midi.update_settings(self.q, self.config, {"midi_channel": 5})
         self.q.send.assert_not_called()
 
+    def test_mini_merge_rejected_by_both_clients_even_in_mixed_writes(self):
+        self.q.device_type = "ATMA"
+        ops = midi.patchbay_ops(self.q)
+        with patch.object(midi, "host_ports", return_value={}):
+            session = ops["midi_read"]({})["session"]
+        for changes in ({"midi_thru": 2}, {"midi_thru": 2, "midi_channel": 5}):
+            with patch.object(server, "_conn", return_value=self.q):
+                result = server.set_midi_settings(self.config, changes, confirm=True)
+            self.assertIn("Mini", result["error"])
+            with self.assertRaisesRegex(QCError, "Mini"):
+                ops["midi_apply"](dict(session=session, confirm=True, expected=self.config, changes=changes))
+        self.q.send.assert_not_called()
+
+    def test_full_size_thru_options_are_unchanged(self):
+        self.q.device_type = "QC"
+        after = type(self.general)()
+        after.CopyFrom(self.general)
+        after.midi_thru = 2
+        self.q.read_state.side_effect = [self.general, after]
+        midi.update_settings(self.q, self.config, {"midi_thru": 2})
+        self.assertEqual(self.q.send.call_args.args[1].midi_thru, 2)
+
+    def test_mini_existing_merge_remains_readable_and_recoverable(self):
+        self.q.device_type = "ATMA"
+        self.general.midi_thru = 2
+        before = midi.settings(self.q)
+        self.assertEqual(before["midi_thru"], 2)
+        for changes in ({"midi_thru": 0}, {"midi_thru": 1}, {"midi_channel": 3}):
+            after = type(self.general)(action=P.ACTION["UPDATE"], **{**before, **changes})
+            self.q.read_state.side_effect = [self.general, after]
+            midi.update_settings(self.q, before, changes)
+            sent = self.q.send.call_args.args[1]
+            self.assertEqual(sent.HasField("midi_thru"), "midi_thru" in changes)
+            self.assertNotEqual(sent.midi_thru, 2)
+
     def test_older_and_unverified_firmware_never_send(self):
         for fw in ("4.0.1", "4.1.1", "4.2.0", "4.3.0"):
             self.q.firmware = fw

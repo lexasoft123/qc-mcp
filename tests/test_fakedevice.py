@@ -39,6 +39,19 @@ class FakeDeviceTest(unittest.TestCase):
         self.qc._collect(0)
         self.assertEqual([obj.selected_scene for _cmd, obj in buffered(self.qc)], [2])
 
+    def test_fast_reads_wait_for_the_matching_reply_across_generations(self):
+        for version in P.PROTOCOL_VERSIONS:
+            P.set_version(version)
+            for read in ("read_state", "read_message"):
+                with self.subTest(version=version, read=read):
+                    fake = FakeQuadCortex(firmware=version)
+                    qc = T.QuadCortex(io=fake)
+                    fake.push("Scene", request_id=17, selected_scene=1)
+                    fake.on("Scene", lambda m: fake.reply(m, read=2, selected_scene=4))
+                    result = getattr(qc, read)("Scene", strict=True, timeout_ms=500)
+                    self.assertEqual(result.selected_scene, 4)
+                    self.assertEqual(fake.reads, 3)
+
     def test_a_message_split_across_reads_is_reassembled(self):
         preset = P.message_class("RecallPreset")(action=P.ACTION["UPDATE"], request_id=5)
         preset.preset.name = "x" * 400

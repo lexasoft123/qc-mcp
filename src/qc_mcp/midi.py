@@ -49,6 +49,10 @@ def update_settings(qc, expected, changes):
             valid = type(value) is bool if rule is bool else type(value) is int and value in rule
             if not valid:
                 raise QCError(f"Invalid value for {key}")
+        # Mini 4.2.0 echoes Merge, then stops responding. Keep mode 2 readable
+        # so a unit already in this state can be switched back to Off or On.
+        if qc.device_type == "ATMA" and changes.get("midi_thru") == 2:
+            raise QCError("MIDI Thru Merge can freeze the Quad Cortex Mini. Select Off or On.")
         target = {**before, **changes}
         if target != before:
             msg = P.message_class("GeneralSettings")(action=P.ACTION["UPDATE"],

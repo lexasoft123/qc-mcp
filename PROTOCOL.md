@@ -418,7 +418,7 @@ MCP `get_io_settings`.
 ## 10. Device catalog — `ModelRepo`
 
 - `ModelRepo`(51) READ returns a gzip+tar containing **`ModelRepo.xml`** — the full
-  catalog: **633 devices on CorOS 4.1** (was 533 on 4.0). Each `<Model>` has `id`,
+  catalog: **651 devices on CorOS 4.2** (633 on 4.1, 533 on 4.0). Each `<Model>` has `id`,
   `name`, a `tm="Based on …®"` real-gear reference, and full `<Parameter>` schema.
 - **A block's `Model.hash` equals the catalog `id`.** So any block resolves to name +
   emulated gear + parameter names/ranges.
@@ -539,8 +539,14 @@ the installed Cortex Control), and see exactly what moved with
 - `GeneralSettingsMessage.midi_thru` (42) is an enum (off, on, merge).
   The 4.2 undo snapshot reads it with a matching request ID and returns
   `midi.midiThru` as the enum name. Older versions retain the numeric value.
+  On a 4.2.0 Mini, writing Merge (2) twice produced two stalls lasting up to
+  a minute after the echo. Block this write even when other fields change.
+- `NewModels` (50) READ lists model IDs marked new. A Mini sent DELETE with
+  the corresponding ID when a block was first used.
+- On the Mini the editor sent 127 in `param3` for CC Relative (type 11).
+  The full-size QC accepts 0. Encoder turns update `param2` on the full-size QC.
 - `ModuleStatsItem.has_internal_sidechain` (14) and `RemoteControlMessage`
-  stomp (6) and encoder (7) events were added. Remote control remains untested.
+  stomp (6) and encoder (7) events were added. Those events remain unverified.
 
 The full-size QC on 4.2.0 returned 651 models and both expression ports.
 Direct and macOS bridge sessions both passed a read-only I/O snapshot.
@@ -739,12 +745,12 @@ Quad Cortex Mini, CorOS 4.1.1, 2026-11-04 and 2026-11-07: captured from Cortex C
   User folders, captures, favourites), then sends the backup. I/O settings, Global EQ and general settings are in it
   too; the device's name is not.
 
-## 12f. Still unreversed
+## 12f. Remote control and menu shortcuts
 
-**`RemoteControl`(72)** — `RemoteControlMouse` (PRESS/RELEASE/MOVE/TAP/DRAG),
-`RemoteControlScreenshot {payload, x, y, w, h}`, `RemoteControlGraphicsTree` —
-i.e. driving the QC's own screen remotely. A bare READ draws no reply, so it
-presumably needs an enable/subscribe step; unreversed, and no MCP tool yet.
+On 4.2 the `main_menu` tool reads `RemoteControl` (72) with an explicitly
+present `graphics_tree` submessage. A bare READ drew no reply. The tool uses
+the returned JSON bounds to send TAP or PRESS/RELEASE to the selected control.
+It checks the current dialog before editing shortcuts. See [menu operations](docs/COROS-4.2.md).
 
 ---
 

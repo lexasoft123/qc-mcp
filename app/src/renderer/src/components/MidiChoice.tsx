@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip, SegmentedControl, useDismissable } from '@singz/ui'
 
-export function Choice({ label, items, value, disabled, onChange }: {
-  label: string; items: string[]; value: number; disabled?: boolean; onChange: (v: number) => void
+export function Choice({ label, items, value, disabled, disabledValue, onChange }: {
+  label: string; items: string[]; value: number; disabled?: boolean; disabledValue?: number; onChange: (v: number) => void
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -16,7 +16,8 @@ export function Choice({ label, items, value, disabled, onChange }: {
     if (open) panel.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus()
   }, [open])
   if (items.length <= 4) return <SegmentedControl aria-label={label} disabled={disabled}
-    options={items.map((label, value) => ({ label, value }))} value={value} onChange={onChange} />
+    options={items.map((label, value) => ({ label, value, disabled: value === disabledValue }))}
+    value={value} onChange={onChange} />
   const isChannel = items.length >= 16
   return <div className="m-picker" onBlur={e => {
     if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)

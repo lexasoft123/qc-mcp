@@ -854,7 +854,7 @@ def midi_daw_check(channel: int = 1, clock_source: str = "none") -> dict:
 def get_midi_settings() -> dict:
     """Read global CorOS 4.2 MIDI IN/OUT settings. Keep the result as expected
     for set_midi_settings. Channel 0 is Omni. Clock output 0/1/2/3 is off/DIN/USB/both.
-    MIDI Thru 0/1/2 is off/on/merge."""
+    MIDI Thru 0/1/2 is off/on/merge. Merge is read-only on the Mini."""
     try:
         return midi.settings(_conn())
     except QCError as exc:
@@ -865,7 +865,7 @@ def get_midi_settings() -> dict:
 def set_midi_settings(expected: dict, changes: dict, confirm: bool = False) -> dict:
     """WRITE global CorOS 4.2 MIDI settings. Pass the entire get_midi_settings
     result as expected, and just changed keys in changes. midi_channel 0–16,
-    midi_clock_out 0–3, midi_thru 0–2, or booleans midi_over_usb,
+    midi_clock_out 0–3, midi_thru 0–2 (Mini accepts only 0 or 1), or booleans midi_over_usb,
     ignore_duplicate_pc, internal_midi_clock_enabled and midi_clock_in_enabled.
     These persist independently of preset saves. Keep previous for restoration."""
     if not confirm:

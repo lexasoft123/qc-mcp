@@ -52,6 +52,7 @@ function Settings({ data, onRead }: { data: MidiStatus; onRead: () => void }) {
         <div key={k} className={k in diff ? 'edited' : ''}>
           {t(`midi.${k}`)}
           <Choice label={t(`midi.${k}`)} items={options[k]} value={Number(draft[k])} disabled={busy}
+            disabledValue={data.mini && k === 'midi_thru' ? 2 : undefined}
             onChange={v => setDraft({ ...draft, [k]: typeof draft[k] === 'boolean' ? Boolean(v) : v })} />
         </div>)}
     </div>

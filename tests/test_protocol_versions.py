@@ -74,6 +74,20 @@ def test_globaleq_field_5_differs_between_generations():
     assert names["4.1"] == "model_preset_to_load"
 
 
+def test_io_settings_field_5_differs_between_generations():
+    """4.2 gave the MIDI port's number to the expression pedals: read with 4.1's schema, a 4.2 unit has a MIDI
+    port and no pedals, and an I/O snapshot is never complete."""
+    cls = P.message_class("IOSettings", "4.2")
+    msg = cls()
+    for ident in (1, 2):
+        msg.settings.exp_port.add(exp_port_id=ident, level=0.0, calibrating=False)
+    assert "midi_port" not in msg.settings.DESCRIPTOR.fields_by_name
+    old = P.message_class("IOSettings", "4.1").FromString(msg.SerializeToString())
+    assert old.settings.HasField("midi_port") and not old.settings.exp_port
+    general = P.message_class("GeneralSettings", "4.2").DESCRIPTOR.fields_by_name
+    assert "midi_thru" in general
+
+
 if __name__ == "__main__":
     import traceback
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

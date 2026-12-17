@@ -78,7 +78,8 @@ def guide(topic, mini):
                     "Global edits can persist even without a preset save.",
             "midi_channel": "0 Omni, 1–16 specific input channel. Each outgoing slot has its own channel.",
             "midi_over_usb": "Enable for USB messages and USB clock.",
-            "midi_thru": "0 off, 1 on, 2 merge. Switch off for Preset MIDI Out and MCP USB sends.",
+            "midi_thru": "0 off, 1 on, 2 merge (full-size only). On the Mini use 0 or 1. "
+                         "Switch off for Preset MIDI Out and MCP USB sends.",
             "ignore_duplicate_pc": "Enable to avoid reloading the same preset on repeated recall.",
             "internal_midi_clock_enabled": "Internal clock. Enable when QC supplies tempo.",
             "midi_clock_in_enabled": "Receive external clock. Blue tempo LED when receiving.",

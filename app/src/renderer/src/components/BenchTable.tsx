@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Badge, Button } from '@singz/ui'
 import type { BenchSlot, MeterOutput, ReportRow } from '@shared/types'
@@ -187,6 +187,11 @@ export function BenchTable({
   canSaveRow, onAutoSave, onToggle, onPropose, onNudge, onResetProposal, onUndoOne, onSaveRow,
   onFocus, onOpen, onMeasure, onListen, onApply, onSave, onRevert, onAdd
 }: BenchTableProps): React.JSX.Element {
+  const active = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: drawerOpen ? 'start' : 'nearest' })
+  }, [focusId, drawerOpen])
+
   const ids = slots.map(slotId)
   const measured = slots.filter((s) => rows[slotId(s)]?.measured !== undefined)
   const vals = measured
@@ -209,13 +214,14 @@ export function BenchTable({
       {/* ── the band's head: what the bench can do, and how it stands ── */}
       <div className="bt-head">
         <span className="eyebrow">{t('lvl.presets')}</span>
-        {/* both badges always mounted; an empty one is invisible, not absent */}
-        <Badge className={`${spread !== null && spread > 3 ? 'attn' : 'live'}${spread === null ? ' hide' : ''}`}>
-          {t('rep.spread', { db: (spread ?? 0).toFixed(1) })}
-        </Badge>
-        <Badge className={`attn${unsaved.length ? '' : ' hide'}`}>
-          <i className="dot-unsaved" />{t('rep.unsaved', { n: String(unsaved.length) })}
-        </Badge>
+        <div className="bt-badges">
+          <Badge className={`${spread !== null && spread > 3 ? 'attn' : 'live'}${spread === null ? ' hide' : ''}`}>
+            {t('rep.spread', { db: (spread ?? 0).toFixed(1) })}
+          </Badge>
+          <Badge className={`attn${unsaved.length ? '' : ' hide'}`}>
+            <i className="dot-unsaved" />{t('rep.unsaved', { n: String(unsaved.length) })}
+          </Badge>
+        </div>
         <span className="grow" />
         <Button size="sm" variant={primary === 'measure' ? 'primary' : undefined}
                 disabled={busy || slots.length === 0} onClick={onMeasure}
@@ -269,8 +275,8 @@ export function BenchTable({
               <span className="grp r">{t('lvl.col.now')}</span>
               <span className="grp r">{metric === 'perceived' ? 'N5 rel' : t('lvl.col.lufs')}</span>
               <span className="grp r"><abbr title={t('rep.col.truePeakHint')}>{t('rep.col.truePeak')}</abbr></span>
-              <span className="grp r">{t('lvl.col.offBy')}</span>
-              <span className="grp r"><abbr title={t('lvl.col.changeHint')}>{t('lvl.col.change')}</abbr></span>
+              <span className="grp r off-by">{t('lvl.col.offBy')}</span>
+              <span className="grp change"><abbr title={t('lvl.col.changeHint')}>{t('lvl.col.change')}</abbr></span>
               <span className="grp r">{t('lvl.col.after')}</span>
               <span /><span />
             </div>
@@ -287,7 +293,7 @@ export function BenchTable({
               const after = now !== undefined && prop !== null && prop !== undefined ? now + prop : null
               const showDrawer = pendingId === id || (focused && drawerOpen && pendingId === null)
               return (
-                <div key={id} className="bt-slot">
+                <div key={id} className="bt-slot" ref={focused ? active : null}>
                   <div
                     className={`bt-cols bt-row${on ? '' : ' skip'}${live ? ' now' : ''}${focused ? ' on' : ''}${isUnsaved ? ' unsaved' : ''}`}
                     onClick={(e) => {
@@ -337,8 +343,7 @@ export function BenchTable({
                     {/* The yellow dot is the only thing on screen that says this
                         trim lives in the device and not in the preset file. */}
                     <span className="bt-dotcell">
-                      <i className="dot-unsaved" title={t('rep.dotHint', { db: fmt(w?.db) })}
-                         style={{ visibility: isUnsaved ? 'visible' : 'hidden' }} />
+                      <i className={isUnsaved ? 'dot-unsaved' : 'dot-unsaved hide'} title={t('rep.dotHint', { db: fmt(w?.db) })} />
                       <Badge className={`live${w?.saved ? '' : ' hide'}`}>
                         {t('rep.saved')}
                       </Badge>

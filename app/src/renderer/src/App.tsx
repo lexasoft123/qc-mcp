@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { releases } from '@shared/releases'
 import type { CloudStatus } from '@shared/types'
-import { Button, SegmentedControl, StatusDot, WindowButtons } from '@singz/ui'
+import { Button, modalCoversApp, SegmentedControl, StatusDot, WindowButtons } from '@singz/ui'
 import { isMac, railText, regCount, sessionWord } from './derive.js'
 import { useSnapshot, useToast, useUpdate } from './store.js'
 import { t, tn } from './i18n.js'
@@ -14,6 +15,7 @@ import { Logs } from './views/Logs.js'
 import { Leveling } from './views/Leveling.js'
 import { Prefs } from './modals/Prefs.js'
 import { Shortcuts } from './modals/Shortcuts.js'
+import { WhatsNew } from './modals/WhatsNew.js'
 import { matches, shortcut, typing } from './keys.js'
 import { Cloud } from './modals/Cloud.js'
 import { DeviceSelector } from './components/DeviceSelector.js'
@@ -39,6 +41,11 @@ export function App(): React.JSX.Element {
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null)
   const cloudStatusRevision = useRef(0)
   const [keysOpen, setKeysOpen] = useState(false)
+  const versionButton = useRef<HTMLButtonElement>(null)
+  const [notes, setNotes] = useState<'auto' | 'open' | 'closed'>('auto')
+  useEffect(() => {
+    if (notes === 'closed') versionButton.current?.focus()
+  }, [notes])
 
   useEffect(() => {
     const revision = ++cloudStatusRevision.current
@@ -63,7 +70,7 @@ export function App(): React.JSX.Element {
     const settings = shortcut('prefs.open')
 
     const onKey = (e: KeyboardEvent): void => {
-      if (typing(e)) return
+      if (modalCoversApp() || typing(e)) return
       if (matches(e, jump)) {
         e.preventDefault()
         setView(views()[Number(e.key) - 1].value)
@@ -83,7 +90,7 @@ export function App(): React.JSX.Element {
      titlebar so the next Tab starts the tour again. */
   useEffect(() => {
     const main = document.querySelector<HTMLElement>('.view')
-    if (!main) return
+    if (!main || main.closest('[inert]')) return
     // -1 so it takes focus programmatically without joining the tab order
     main.tabIndex = -1
     main.focus({ preventScroll: true })
@@ -106,64 +113,78 @@ export function App(): React.JSX.Element {
 
   const live = snap.daemon.state === 'running'
   const n = regCount(snap)
+  const showNotes = notes === 'open' || (notes === 'auto' && snap.unseenReleases.length > 0)
+  const versionLabel = t('rail.version', { version: snap.version, os: isMac(snap) ? 'macOS' : 'Windows' })
 
   return (
     <div className="app">
-      <div className="titlebar">
-        <span className="logo">Patch<span>bay</span></span>
-        <SegmentedControl options={views()} value={view} onChange={setView} aria-label={t('aria.view')} />
-        <span className="grow" />
-        <DeviceSelector snap={snap} />
-        <div className="tb-status">
-          <StatusDot tone={live ? 'ok' : 'idle'} />
-          <span className="tb-session-label">
-            {live
-              ? t('tb.session', { mode: sessionWord(snap), clients: tn('clients', n) })
-              : snap.daemon.state === 'starting'
-                ? t('tb.connecting')
-                : t('tb.stopped')}
-          </span>
+      {onWindows && <WindowButtons api={window.patchbay.window} />}
+      <div className="app-content">
+        <div className="titlebar">
+          <span className="logo">Patch<span>bay</span></span>
+          <SegmentedControl options={views()} value={view} onChange={setView} aria-label={t('aria.view')} />
+          <span className="grow" />
+          <DeviceSelector snap={snap} />
+          <div className="tb-status">
+            <StatusDot tone={live ? 'ok' : 'idle'} />
+            <span className="tb-session-label">
+              {live
+                ? t('tb.session', { mode: sessionWord(snap), clients: tn('clients', n) })
+                : snap.daemon.state === 'starting'
+                  ? t('tb.connecting')
+                  : t('tb.stopped')}
+            </span>
+          </div>
+          {/* The flag alone, beside the gear: the one control someone who cannot
+              read the window needs to find, on every screen, without opening a
+              dialog whose title they cannot read either. */}
+          <Language snap={snap} compact />
+          <Button size="sm" icon title={t('keys.open')} aria-label={t('keys.open')}
+                  onClick={() => setKeysOpen(true)}>
+            <Keyboard />
+          </Button>
+          <Button size="sm" title={cloudLabel} aria-label={t('cloud.buttonStatus', { status: cloudLabel })}
+                  onClick={() => setCloud(true)}>
+            <StatusDot tone={!cloudStatus ? 'idle' : cloudStatus.authenticated && !cloudStatus.error ? 'ok' : 'warn'} className="cloud-status-dot" />
+            <span className="tb-cloud-label">{t('cloud.button')}</span>
+          </Button>
+          <Button size="sm" icon title={t('prefs.open')} aria-label={t('prefs.open')} onClick={() => setPrefs(true)}>
+            <Gear />
+          </Button>
         </div>
-        {/* The flag alone, beside the gear: the one control someone who cannot
-            read the window needs to find, on every screen, without opening a
-            dialog whose title they cannot read either. */}
-        <Language snap={snap} compact />
-        <Button size="sm" icon title={t('keys.open')} aria-label={t('keys.open')}
-                onClick={() => setKeysOpen(true)}>
-          <Keyboard />
-        </Button>
-        <Button size="sm" title={cloudLabel} aria-label={t('cloud.buttonStatus', { status: cloudLabel })}
-                onClick={() => setCloud(true)}>
-          <StatusDot tone={!cloudStatus ? 'idle' : cloudStatus.authenticated && !cloudStatus.error ? 'ok' : 'warn'} className="cloud-status-dot" />
-          <span className="tb-cloud-label">{t('cloud.button')}</span>
-        </Button>
-        <Button size="sm" icon title={t('prefs.open')} aria-label={t('prefs.open')} onClick={() => setPrefs(true)}>
-          <Gear />
-        </Button>
-        {onWindows && <WindowButtons api={window.patchbay.window} />}
+
+        {view === 'home' && <Home snap={snap} goto={(v) => setView(v as View)} />}
+        {view === 'console' && <Console snap={snap} />}
+        {view === 'leveling' && <Leveling key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
+        {view === 'setup' && <Setup snap={snap} />}
+        {view === 'logs' && <Logs snap={snap} />}
+
+        <div className="rail">
+          <div className="sess">
+            <StatusDot
+              tone={live && snap.device.present ? 'ok' : 'idle'}
+              className={!snap.device.present ? 'bad' : ''}
+            />
+            <span>{railText(snap)}</span>
+          </div>
+          <span className="grow" />
+          <UpdateChip update={update} />
+          <button ref={versionButton} type="button" className="ver" title={t('notes.title')}
+                  aria-label={`${versionLabel} — ${t('notes.title')}`} aria-haspopup="dialog"
+                  onClick={() => setNotes('open')}>
+            {versionLabel}
+          </button>
+        </div>
       </div>
 
-      {view === 'home' && <Home snap={snap} goto={(v) => setView(v as View)} />}
-      {view === 'console' && <Console snap={snap} />}
-      {view === 'leveling' && <Leveling key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
-      {view === 'setup' && <Setup snap={snap} />}
-      {view === 'logs' && <Logs snap={snap} />}
-
-      <div className="rail">
-        <div className="sess">
-          <StatusDot
-            tone={live && snap.device.present ? 'ok' : 'idle'}
-            className={!snap.device.present ? 'bad' : ''}
-          />
-          <span>{railText(snap)}</span>
-        </div>
-        <span className="grow" />
-        <UpdateChip update={update} />
-        <span className="ver">
-          {t('rail.version', { version: snap.version, os: isMac(snap) ? 'macOS' : 'Windows' })}
-        </span>
-      </div>
-
+      {showNotes && (
+        <WhatsNew version={snap.version}
+          entries={notes === 'auto' ? snap.unseenReleases : releases.filter(r => r.version === snap.version)}
+          onClose={() => {
+            setNotes('closed')
+            window.patchbay.update.dismissNotes()
+          }} />
+      )}
       {prefs && <Prefs snap={snap} onClose={() => setPrefs(false)} />}
       {keysOpen && <Shortcuts onClose={() => setKeysOpen(false)} />}
       {cloud && <Cloud status={cloudStatus} onStatus={(status) => {

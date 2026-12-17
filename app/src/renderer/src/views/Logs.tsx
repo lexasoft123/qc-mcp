@@ -38,7 +38,7 @@ export function Logs({ snap }: { snap: Snapshot }): React.JSX.Element {
   const mac = isMac(snap)
 
   return (
-    <div className="view">
+    <div className="view log-view">
       <div className="log-bar">
         <SegmentedControl
           options={filters()}
@@ -48,9 +48,8 @@ export function Logs({ snap }: { snap: Snapshot }): React.JSX.Element {
           aria-label={t('aria.logFilter')}
         />
         <span className="grow" />
-        <span className="fine mono">
-          {snap.prefs.verbose ? `${snap.paths.show.logPath} · ${mb(size)}` : t('logs.off')}
-        </span>
+        {snap.prefs.verbose && <span className="log-path fine mono" title={snap.paths.show.logPath}>{snap.paths.show.logPath}</span>}
+        <span className="fine mono">{snap.prefs.verbose ? mb(size) : t('logs.off')}</span>
         <Button
           size="sm"
           disabled={!snap.prefs.verbose}

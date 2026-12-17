@@ -63,3 +63,25 @@ export const Keyboard = (): React.JSX.Element => (
     <path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" />
   </svg>
 )
+
+export const Midi = (): React.JSX.Element => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+    <circle cx="12" cy="12" r="9.5" />
+    <path d="M10 21v-3h4v3" />
+    <path strokeWidth="2.7" d="M6.5 12h.01M8 8h.01M12 6.5h.01M16 8h.01M17.5 12h.01" />
+  </svg>
+)
+
+export const Pitch = (): React.JSX.Element => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <ellipse cx="6" cy="17" rx="3.5" ry="3" />
+    <path d="M9.5 17V5l4-1M18 18V7m-3 3 3-3 3 3" />
+  </svg>
+)
+
+export const Equalizer = (): React.JSX.Element => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+    <path d="M5 3v9m0 4v5M12 3v3m0 4v11M19 3v11m0 4v3" />
+    <circle cx="5" cy="14" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="19" cy="16" r="2" />
+  </svg>
+)

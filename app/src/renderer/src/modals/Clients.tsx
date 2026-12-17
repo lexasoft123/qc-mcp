@@ -1,5 +1,6 @@
+import { Dialog } from '../components/Dialog.js'
 import { useState } from 'react'
-import { Button, Modal, ModalActions } from '@singz/ui'
+import { Button, ModalActions } from '@singz/ui'
 import type { Snapshot } from '@shared/types'
 import { act, say } from '../store.js'
 import { T, t, tn, type Key } from '../i18n.js'
@@ -49,58 +50,58 @@ export function Clients({ snap, onClose }: { snap: Snapshot; onClose: () => void
   const chosen = snap.clients.filter((c) => wanted.includes(c.id) && hint(c.id))
 
   return (
-    <Modal onClose={onClose} busy={busy} aria-label={t('clients.title')}>
-      <h2>{t('clients.title')}</h2>
-      <p className="fine">{t('clients.intro')}</p>
+    <Dialog cardClassName="clients-card" onClose={onClose} busy={busy} title={t('clients.title')}>
+      <div className="dialog-body">
+        <p className="fine">{t('clients.intro')}</p>
 
-      <div className="tog-list">
-        {snap.clients.map((c) => (
-          <button
-            type="button"
-            className="tog"
-            key={c.id}
-            disabled={!c.found || busy}
-            aria-pressed={wanted.includes(c.id)}
-            onClick={() => toggle(c.id)}
-          >
-            <span className="box"><Check /></span>
-            <span className="meta">
-              <span className="n">{c.name}{c.found ? '' : t('clients.notInstalled')}</span>
-              <span className="p">{c.path}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {chosen.length > 0 && (
-        <div className="hints">
-          <span className="eyebrow">{t('clients.after')}</span>
-          {chosen.map((c) => (
-            <div className="hint" key={c.id}>
-              <b>{c.name}</b>
-              <span><T k={hint(c.id)!} /></span>
-            </div>
+        <div className="tog-list">
+          {snap.clients.map((c) => (
+            <button
+              type="button"
+              className="tog"
+              key={c.id}
+              disabled={!c.found || busy}
+              aria-pressed={wanted.includes(c.id)}
+              onClick={() => toggle(c.id)}
+            >
+              <span className="box"><Check /></span>
+              <span className="meta">
+                <span className="n">{c.name}{c.found ? '' : t('clients.notInstalled')}</span>
+                <span className="p">{c.path}</span>
+              </span>
+            </button>
           ))}
         </div>
-      )}
 
-      <div className="snippet-label"><T k="clients.snippetJson" /></div>
-      <div className="snippet">{json}</div>
-      {codexHere && (
-        <>
-          <div className="snippet-label"><T k="clients.snippetToml" /></div>
-          <div className="snippet">{toml}</div>
-        </>
-      )}
+        {chosen.length > 0 && (
+          <div className="hints">
+            <span className="eyebrow">{t('clients.after')}</span>
+            {chosen.map((c) => (
+              <div className="hint" key={c.id}>
+                <b>{c.name}</b>
+                <span><T k={hint(c.id)!} /></span>
+              </div>
+            ))}
+          </div>
+        )}
 
+        <div className="snippet-label"><T k="clients.snippetJson" /></div>
+        <div className="snippet">{json}</div>
+        {codexHere && (
+          <>
+            <div className="snippet-label"><T k="clients.snippetToml" /></div>
+            <div className="snippet">{toml}</div>
+          </>
+        )}
+      </div>
       <ModalActions>
+        <span className="fine">{tn('clients.selected', wanted.length)}</span>
+        <span className="grow" />
+        <Button disabled={busy} onClick={onClose}>{t('clients.cancel')}</Button>
         <Button variant="primary" disabled={busy} onClick={() => void apply()}>
           {busy ? t('clients.applying') : t('clients.apply')}
         </Button>
-        <Button disabled={busy} onClick={onClose}>{t('clients.cancel')}</Button>
-        <span className="grow" />
-        <span className="fine">{tn('clients.selected', wanted.length)}</span>
       </ModalActions>
-    </Modal>
+    </Dialog>
   )
 }

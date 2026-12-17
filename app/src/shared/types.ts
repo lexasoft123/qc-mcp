@@ -1,6 +1,7 @@
 /** The contract between the main process and the renderer. */
 
 import type { Language, Locale } from './i18n/rules.js'
+import type { Release } from './releases.js'
 
 export type Platform = 'mac' | 'win'
 /**
@@ -170,6 +171,7 @@ export interface Snapshot {
   platform: Platform
   /** The running app version, from the updater — see its `version()`. */
   version: string
+  unseenReleases: Release[]
   /** The locale in use, resolved from the preference and the system. */
   locale: Locale
   /** What `system` would pick right now — the switcher names it. */
@@ -512,6 +514,9 @@ export interface Api {
     install(): void
     /** macOS: open the release page in the browser. */
     download(): Promise<void>
+    openNotes(): Promise<void>
+    openTelegram(): Promise<void>
+    dismissNotes(): void
     onState(cb: (u: UpdateState) => void): () => void
   }
 

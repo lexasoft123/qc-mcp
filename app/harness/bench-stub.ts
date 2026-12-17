@@ -64,7 +64,8 @@ export let prefs = { bench: scenario === 'empty' ? [] : SLOTS, benchAutoSave: fa
 let rerender: (() => void) | null = null
 /** What the main process would push: enough Snapshot for the Leveling view. */
 export const snapOf = (): unknown => ({
-  platform: 'mac', locale: 'en', daemon: { state: 'running' }, prefs, checks: [], cortex: { running: true }
+  platform: 'mac', locale: 'en', daemon: { state: 'running', session: 'direct' },
+  device: { present: true }, prefs, checks: [], cortex: { running: false }
 })
 export const setRerender = (f: () => void): void => { rerender = f }
 

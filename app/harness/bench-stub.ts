@@ -117,8 +117,17 @@ const leveling = {
     }
     return { rows: [] }
   },
-  measureScenes: async () => ({ rows: [] }),
-  levelScenes: async () => undefined,
+  measureScenes: async ({ scenes }: { scenes: number[] }) => {
+    const rows = scenes.map(scene => ({ scene, name: presetOf(loaded).sceneLabels[scene],
+      measured: -21 + scene, correction_db: 3 - scene, true_peak: -2 - scene, limited: scene === 0 }))
+    for (const row of rows) {
+      emit({ event: 'scene_measuring', scene: row.scene })
+      await wait(60)
+      emit({ event: 'scene_measured', row })
+    }
+    return { rows }
+  },
+  levelScenes: async () => ({ written: false }),
   inputLevel: async () => ({ port: 1, db: 0, minDb: -12, maxDb: 60 }),
   setInputLevel: async (db: number) => { await wait(900); return { port: 1, db, minDb: -12, maxDb: 60 } },
   onEvent: (cb: (e: LevelEvent) => void) => { listeners.push(cb); return () => { listeners = listeners.filter((f) => f !== cb) } }

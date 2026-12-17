@@ -52,7 +52,7 @@ export function RiffTransport({
 
   const recLabel = recording ? t('lvl.tp.stop') : armed ? t('lvl.tp.listening')
     : hasTake ? t('lvl.tp.rerec') : t('lvl.tp.rec')
-  const recDisabled = noAudio || playing || running
+  const recDisabled = noAudio || playing || running || loadingRiff !== null
   const playDisabled = noAudio || !ready || running
 
   const verdict = verdictOf(sample?.peak_dbfs ?? null, sample?.lufs ?? null)
@@ -114,12 +114,12 @@ export function RiffTransport({
             <span>{t('lvl.tp.source')}</span>
             <select
               className="xport-sel" value={riffs?.loaded ?? ''}
-              disabled={loadingRiff !== null || recDisabled}
+              disabled={recDisabled || recording || armed}
               aria-label={t('lvl.tp.source')}
               onChange={(e) => {
                 // the keyboard must get `space` back: a focused select owns it
                 e.target.blur()
-                if (e.target.value) void sampler.pick(e.target.value)
+                void sampler.pick(e.target.value)
               }}
             >
               <option value="" disabled={!riffs?.recorded}>

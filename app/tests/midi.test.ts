@@ -17,6 +17,7 @@ test('QC activity separates scene changes from stomp or unassigned block changes
   const old = { name: 'Amp', position: {}, mode: 6, scene: 1, slots: [], blocks: { '1.2': block } }
   const now = { ...old, blocks: { '1.2': { ...block, bypass: true } } }
   assert.deepEqual(qcChanges(old, old, t), [])
+  assert.deepEqual(qcChanges(old, { ...old, name: '  ' }, t), ['Scene B'])
   assert.deepEqual(qcChanges(old, now, t), ['Stomp E 1.2 · Bypassed'])
   assert.deepEqual(qcChanges(old, { ...now, scene: 3 }, t), ['Scene D'])
   assert.deepEqual(qcChanges(old, { ...now, blocks: { '1.2': { ...block, switches: '', bypass: true } } }, t),

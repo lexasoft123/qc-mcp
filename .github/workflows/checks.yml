@@ -111,6 +111,12 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      - name: Cache Windows MIDI build metadata
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: build/midi/Windows.Devices.Midi2.winmd
+          key: midi-winmd-${{ hashFiles('app/resources/midi/build-windows.cjs') }}
       - name: Package Windows MIDI
         if: runner.os == 'Windows'
         run: |

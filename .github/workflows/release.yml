@@ -97,6 +97,13 @@ jobs:
           path: app/resources/uv
           key: uv-${{ runner.os }}-${{ hashFiles('app/scripts/fetch-uv.mjs') }}
 
+      - name: Cache Windows MIDI build metadata
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: build/midi/Windows.Devices.Midi2.winmd
+          key: midi-winmd-${{ hashFiles('app/resources/midi/build-windows.cjs') }}
+
       - name: Fetch uv
         working-directory: app
         run: npm run fetch:uv

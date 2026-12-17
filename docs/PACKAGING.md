@@ -11,6 +11,7 @@ line falls where it does.
 | qc-mcp sources (`src/`, `proto/`, `pyproject.toml`) | ✅ | |
 | interceptor sources (`interpose.c`, `build.sh`, `run-bridge.sh`) | ✅ | |
 | `uv` (one binary, arch-matched) | ✅ | |
+| Native Windows MIDI helper (x64) | ✅ | Built during Windows packaging |
 | **Python interpreter** | ❌ | uv downloads CPython 3.12 x64 on Windows and 3.15 on macOS |
 | **`.venv` + dependencies** | ❌ | `uv venv` + `uv pip install -e ".[midi]"` |
 | `interpose.dylib` + the instrumented Cortex Control | ❌ | `interceptor/build.sh` (macOS) |
@@ -18,6 +19,12 @@ line falls where it does.
 Roughly: **~110 MB installer**, of which Electron is the bulk and uv is ~40 MB.
 First run adds ~55 MB in `~/.local/share/uv` (the interpreter) plus a 30 MB
 `.venv`.
+
+Windows packaging requires Visual Studio C++ Build Tools and Windows SDK
+26100 or newer. The packaging hook checks the Microsoft SDK archive and WinMD
+hashes, then generates C++/WinRT headers and builds `patchbay-midi.exe`.
+Only the helper ships. Windows provides the MIDI runtime. See
+[Windows MIDI setup](WINDOWS.md#patchbay-midi) for supported configurations.
 
 ## Why no Python environment in the package
 

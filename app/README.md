@@ -117,11 +117,11 @@ Patchbay exits unexpectedly. To uninstall, quit Patchbay, remove just this
 plugin and sign out and back in. Restart the monitor after changing devices.
 
 For manual routing, macOS creates virtual ports while the monitor runs.
-On Windows, Patchbay creates **Patchbay In** and **Patchbay Out** using an
-installed virtualMIDI driver or Windows MIDI Services Tools. An existing pair of
-named loopbacks also works. Use the public names in your DAW. Leave the two
-**Link** endpoints for Patchbay. MIDI Services pairs last until the service
-restarts. The virtualMIDI driver releases ports when you stop monitoring.
+On supported Windows 11 systems, Patchbay creates **Patchbay In** and
+**Patchbay Out** using Windows MIDI Services. Open the monitor before the DAW.
+Leave the **Link** endpoints for Patchbay. Pairs last until the service restarts.
+On Windows 10, create named loopbacks with those public names first. See the
+[Windows instructions](../docs/WINDOWS.md#patchbay-midi).
 
 To monitor **REAPER → Quad Cortex** directly on Windows, install
 [USBPcap](https://github.com/desowin/usbpcap/releases), restart Windows and

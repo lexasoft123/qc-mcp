@@ -67,7 +67,7 @@ function TestPanel({ data, routes, append, direct }: {
     {qc && <div className="m-scenes" role="group" aria-label={t('midi.scene')}>
       {[...'ABCDEFGH'].map((letter, i) => <Chip key={letter} active={scene === i} onClick={() => setScene(i)}>{letter}</Chip>)}
     </div>}
-    {invalid ? <p className="m-warn">{invalid}</p> : qc && <p>{t('mon.warn')}</p>}
+    {invalid ? <p className="m-warn" role="alert">{invalid}</p> : qc && <p>{t('mon.warn')}</p>}
     <Button variant="primary" disabled={!ready || busy || !!invalid} onClick={() => void send()}>
       {qc ? t('mon.scene', { scene: 'ABCDEFGH'[scene] }) : t('mon.send')}
     </Button>
@@ -234,7 +234,7 @@ export function MidiMonitor({ data, win }: { data: MidiStatus | null; win: boole
                 setUsb('pending')
                 void api.direct().catch((e: Error) => { setUsb('failed'); say(e.message, true) })
               }}>{t(usb === 'pending' ? 'mon.opening' : 'mon.capture')}</Button>}
-            {usb === 'failed' && <p className="m-warn">{t('mon.usbFail')}</p>}
+            {usb === 'failed' && <p className="m-warn" role="alert">{t('mon.usbFail')}</p>}
           </>}
           {!win && running && routes && !direct && <>
             <p>{t(installed ? 'foot.installed' : 'foot.driverHint')}</p>
@@ -242,6 +242,7 @@ export function MidiMonitor({ data, win }: { data: MidiStatus | null; win: boole
               .then(() => setInstalled(true)).catch((e: Error) => say(e.message, true))}>{t('foot.driver')}</Button>}
           </>}
           {running && <p>{t(direct ? 'foot.directHint' : 'foot.fallback')}</p>}
+          {win && running && <p>{t('mon.winOrder')}</p>}
           <p>{t('foot.test')}</p>
         </section>
       </aside>

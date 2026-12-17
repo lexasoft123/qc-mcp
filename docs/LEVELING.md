@@ -102,13 +102,10 @@ differences. Nobody notices that while playing.
     riffs.catalogue()          # [(name, what it is for, seconds)]
     riffs.ensure("chords")     # -> path to a wav, rendered on first use
 
-The bench offers them over its own protocol — `riffs` lists them and says which
-is loaded, `use_riff` makes one the reference. Patchbay shows them beside the
-pedal, so nobody needs a guitar to see what the feature does. Loading COPIES the
-wav to the reference path rather than pointing at it, so playback, the waveform
-and the info panel keep reading one path and a later recording simply replaces
-it; "which riff is loaded" is then answered by comparing bytes, since a sidecar
-marker would go stale the moment the sampler wrote over the wav.
+The bench lists the built-in riffs with `riffs`. Selecting one with `use_riff`
+uses its cached WAV for playback, metering and measurement during the session.
+Your recording stays in `~/.qc-mcp/reference_di.wav`. Choose **Your take**
+to switch back, or send an empty name to `use_riff`.
 
 ### Keyboard
 

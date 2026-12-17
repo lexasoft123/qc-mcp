@@ -96,6 +96,13 @@ module.exports = async function afterPack(context) {
 
   trimLocales(context)
 
+  if (context.electronPlatformName === 'win32') {
+    if (Arch[context.arch] !== 'x64') throw new Error('Windows MIDI requires x64')
+    const buildMidi = require('../resources/midi/build-windows.cjs')
+    await buildMidi(path.join(resourcesDir(context), 'qc-mcp', 'src', 'qc_mcp', 'patchbay-midi.exe'))
+    console.log('  • bundled native Windows MIDI helper')
+    return
+  }
   if (context.electronPlatformName !== 'darwin') return
   execFileSync('/bin/bash', [path.join(__dirname, '../resources/midi/build.sh'),
     path.join(resourcesDir(context), 'PatchbayQC.plugin')], { stdio: 'inherit' })

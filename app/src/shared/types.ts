@@ -621,7 +621,7 @@ export interface Api {
       o?: { target?: number; metric?: string; }
     ): Promise<ReportResult>
     measureScenes(o?: { target?: number; scenes?: number[] }): Promise<{ rows: SceneRow[] }>
-    levelScenes(o?: { target?: number; scenes?: number[] }): Promise<unknown>
+    levelScenes(o?: { target?: number; scenes?: number[] }): Promise<{ written: boolean }>
     /** The Quad Cortex's own IN 1/IN 2 LEVEL — a hardware preamp trim, GLOBAL,
      *  in no preset. -12..+60 dB, calibrated against Cortex Control. */
     inputLevel(port?: number): Promise<InputLevel>

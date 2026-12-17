@@ -103,7 +103,7 @@ export function RowDrawer({
           )
         })}
         <span className="grow" />
-        <button type="button" className="rowundo" onClick={onRemove}>{t('lvl.remove', { name: slot.name })}</button>
+        <button type="button" className="rowundo" disabled={busy} onClick={onRemove}>{t('lvl.remove', { name: slot.name })}</button>
       </div>
 
       <div className="drw-row">
@@ -114,7 +114,7 @@ export function RowDrawer({
           return (
             <button key={s} type="button"
                     className={`drw-chip${on ? ' on' : ''}${label ? '' : ' blank'}`}
-                    disabled={busy} title={label || t('lvl.scene', { s })}
+                    disabled={busy} aria-pressed={on} title={label || t('lvl.scene', { s })}
                     onClick={() => onScene(si)}>
               <b>{s}</b>{label ? ` ${label}` : ' ·'}
             </button>

@@ -340,6 +340,8 @@ def measure_ops(bench, emit):
                                   "measure_scenes", "level_scenes")}
 
     device_id = getattr(bench.qc, "device_id", None)
+    # A built-in is a session selection, never a replacement for the user's DI.
+    loaded = selected_path = None
 
     def audio(m):
         try:
@@ -352,10 +354,10 @@ def measure_ops(bench, emit):
         except RuntimeError as exc:
             return {"available": False, "devices": devs, "error": str(exc)}
         import os
+        current = selected_path or audio_io.DEFAULT_SAMPLE_PATH
         return {"available": True, "devices": devs,
                 "quad_cortex": qc[0] if len(qc) == 1 else None,
-                "sample": (audio_io.DEFAULT_SAMPLE_PATH
-                           if os.path.exists(audio_io.DEFAULT_SAMPLE_PATH) else None)}
+                "sample": current if os.path.isfile(current) else None}
 
     def guard(fn):
         def run(m):
@@ -374,7 +376,7 @@ def measure_ops(bench, emit):
         """
         import threading
         audio_io.require_unambiguous(device_id)
-        stim, rate = audio_io.load_wav(m.get("path") or audio_io.DEFAULT_SAMPLE_PATH)
+        stim, rate = audio_io.load_wav(m.get("path") or selected_path or audio_io.DEFAULT_SAMPLE_PATH)
         expected = autolevel.require_active(bench.qc)
         in_row, out_row = autolevel.measurement_rows(bench.qc)
         seconds = round(stim.shape[0] / float(rate), 2)
@@ -426,7 +428,7 @@ def measure_ops(bench, emit):
                 in_row, out_row = autolevel.measurement_rows(bench.qc)
                 with autolevel.reamp_routing(bench.qc, in_row=in_row, out_row=out_row,
                                              expected=expected):
-                    res = autolevel.measure(di_path=m.get("di_path") or None,
+                    res = autolevel.measure(di_path=m.get("di_path") or selected_path,
                                             perceived=perceived, device_id=device_id)
                 row = {"position": int(p["position"]), "name": p.get("name"),
                        "row": out_row, "error": res.get("error")}
@@ -490,7 +492,7 @@ def measure_ops(bench, emit):
                         rows.append(row)
                         emit({"event": "scene_measured", "row": row})
                         break
-                    res = autolevel.measure(di_path=m.get("di_path") or None, device_id=device_id)
+                    res = autolevel.measure(di_path=m.get("di_path") or selected_path, device_id=device_id)
                     if res.get("error"):
                         row["error"] = res["error"]
                     else:
@@ -516,7 +518,7 @@ def measure_ops(bench, emit):
         return autolevel.level_scenes(
             bench.qc, scenes=m.get("scenes"),
             target=float(m.get("target", autolevel.DEFAULT_TARGET_LUFS)),
-            di_path=m.get("di_path") or None, dry_run=bool(m.get("dry_run", False)))
+            di_path=m.get("di_path") or selected_path, dry_run=bool(m.get("dry_run", False)))
 
     def do_measure(m):
         # The signal enters on one lane and leaves on another; feeding and tapping
@@ -527,7 +529,7 @@ def measure_ops(bench, emit):
         with autolevel.reamp_routing(bench.qc, in_row=in_row, out_row=out_row,
                                      expected=expected):
             return {"measurement": autolevel.measure(
-                di_path=m.get("di_path") or None,
+                di_path=m.get("di_path") or selected_path,
                 perceived=bool(m.get("perceived")), device_id=device_id)}
 
     #: What each lane read before a trim was applied, so it can be put back. Keyed by
@@ -560,71 +562,46 @@ def measure_ops(bench, emit):
         """
         from . import riffs
         import os
-        current = audio_io.DEFAULT_SAMPLE_PATH
-        loaded = _same_riff_as(current)
         return {"riffs": [{"name": n, "why": w, "seconds": s2,
                            "path": riffs.path_for(n),
                            "rendered": os.path.exists(riffs.path_for(n))}
                           for n, w, s2 in riffs.catalogue()],
                 "loaded": loaded,
-                "recorded": (os.path.exists(current) and loaded is None)}
-
-    def _same_riff_as(path):
-        """Which shipped riff is currently the reference, by content.
-
-        `use_riff` COPIES rather than points, so that playback, the waveform and
-        the info panel all keep reading one path and a later recording simply
-        replaces it. That makes path comparison useless — the copy is a
-        different file — and a sidecar marker would go stale the moment the
-        sampler wrote over the wav without knowing about it. The bytes cannot
-        lie, the files are a few hundred kilobytes, and it is read once when the
-        strip opens.
-        """
-        from . import riffs
-        import os
-        try:
-            size = os.path.getsize(path)
-            with open(path, "rb") as fh:
-                mine = fh.read()
-        except OSError:
-            return None
-        for name, _why, _secs in riffs.catalogue():
-            cand = riffs.path_for(name)
-            try:
-                if os.path.getsize(cand) != size:
-                    continue
-                with open(cand, "rb") as fh:
-                    if fh.read() == mine:
-                        return name
-            except OSError:
-                continue
-        return None
+                "recorded": os.path.isfile(audio_io.DEFAULT_SAMPLE_PATH)}
 
     def do_use_riff(m):
-        """Make one of them the reference the bench measures with.
-
-        Rendered on first use and cached; the wav becomes the sample every
-        measurement plays, exactly as a recorded take would.
-        """
+        """Select a cached built-in by name, or the user's take by empty name."""
         from . import riffs
-        import os
-        import shutil
+        nonlocal loaded, selected_path
         name = m.get("name")
-        if not name:
+        if not isinstance(name, str):
             return {"error": "which riff?"}
         try:
-            src = riffs.ensure(name)
+            # Validate before resolving any cache path, including existing files.
+            why = riffs.describe(name) if name else None
+            path = riffs.ensure(name) if name else None
         except KeyError:
             return {"error": "no riff called %r" % name}
-        dest = audio_io.DEFAULT_SAMPLE_PATH
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        # Copied rather than pointed at, so everything downstream — playback,
-        # the waveform, the info panel — keeps reading one path and a later
-        # recording simply replaces it.
-        shutil.copyfile(src, dest)
-        info = audio_io.sample_info(dest) or {}
-        info.update({"loaded": name, "why": riffs.describe(name)})
-        return info
+        info = audio_io.sample_info(path)
+        if not info:
+            return {"error": "no reference riff yet"}
+        loaded, selected_path = name or None, path
+        return {**info, "loaded": loaded, "why": why}
+
+    def do_stop(m):
+        nonlocal loaded, selected_path
+        result = sampler().stop(path=m.get("path") or None)
+        if result.get("path") == audio_io.DEFAULT_SAMPLE_PATH:
+            loaded = selected_path = None
+        return result
+
+    def do_status(m):
+        recorder = sampler()
+        # A take can auto-stop before the UI asks to keep it. Report its
+        # transport state until stop() finishes storing it.
+        if recorder.state != recorder.IDLE and recorder.result is None:
+            return recorder.status()
+        return audio_io.sample_info(selected_path) or recorder.status()
 
     def do_apply_trim(m):
         """Write ONE proposed correction — the number the report is showing.
@@ -706,7 +683,7 @@ def measure_ops(bench, emit):
             max_iterations=int(m.get("max_iterations",
                                      autolevel.DEFAULT_MAX_ITERATIONS)),
             row=row, in_row=in_row, out_row=tail,
-            di_path=m.get("di_path") or None,
+            di_path=m.get("di_path") or selected_path,
             dry_run=dry, trim=knob,
             on_step=lambda step: emit({"event": "autolevel", "row": row, "step": step}))
 
@@ -717,14 +694,10 @@ def measure_ops(bench, emit):
             threshold_dbfs=float(m.get("threshold_dbfs", -40.0)),
             max_seconds=float(m.get("max_seconds", 30.0)),
             silence_seconds=float(m.get("silence_seconds", 1.5)), device_id=device_id)),
-        # A take recorded this session, or failing that whatever is on disk — so a
-        # relaunch shows the riff it already has instead of a blank waveform.
-        "sample_status": guard(lambda m: (
-            sampler().status() if sampler().state != sampler().IDLE
-            else (audio_io.sample_info() or sampler().status()))),
-        "sample_info": guard(lambda m: audio_io.sample_info(m.get("path") or None)
+        "sample_status": guard(do_status),
+        "sample_info": guard(lambda m: audio_io.sample_info(m.get("path") or selected_path)
                              or {"state": "idle", "error": "no reference riff yet"}),
-        "sample_stop": guard(lambda m: sampler().stop(path=m.get("path") or None)),
+        "sample_stop": guard(do_stop),
         "sample_discard": guard(lambda m: sampler().discard()),
         "sample_play": guard(do_play),
         "sample_stop_play": guard(do_stop_play),

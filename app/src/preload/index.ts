@@ -124,7 +124,7 @@ const api: Api = {
       ipcRenderer.invoke('leveling:measureMany', presets, o) as Promise<ReportResult>,
     measureScenes: (o) =>
       ipcRenderer.invoke('leveling:measureScenes', o) as Promise<{ rows: SceneRow[] }>,
-    levelScenes: (o) => ipcRenderer.invoke('leveling:levelScenes', o) as Promise<unknown>,
+    levelScenes: (o) => ipcRenderer.invoke('leveling:levelScenes', o) as Promise<{ written: boolean }>,
     inputLevel: (port?: number) =>
       ipcRenderer.invoke('leveling:inputLevel', port) as Promise<InputLevel>,
     setInputLevel: (db: number, port?: number) =>

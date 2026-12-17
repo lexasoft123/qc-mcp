@@ -1026,8 +1026,8 @@ def cpu_load(detail: bool = True) -> dict:
     qc = _conn()
     import time
     want = P.NAME_TO_CMD["CPULoad"]
-    # CPULoad is streamed continuously, so the buffer holds stale ones — drop any
-    # already queued, then take the LATEST fresh message (reflects the current grid).
+    # While a CREATE is active the QC keeps streaming CPULoad, so the buffer can hold
+    # stale ones — drop any already queued, then take the LATEST fresh message.
     qc._pending = [t for t in qc._pending if t[0] != want]
 
     def latest():

@@ -14,12 +14,14 @@ severity with concrete fixes.
   params (display units), and per-lane `input_block`/`output_block` (VOLUME/PAN/MUTE/SOLO).
 - `cpu_load(detail=True)` — `total_percent`, `by_core_weight`, per-block cost + core.
 - `get_io_settings` — physical in/out config.
-- `output_meter(hold_s=2)` — per-port peak-hold + **limiter flags**, straight from the
-  device. Levels are relative (uncalibrated), the flags are not: use them for clipping.
+- `output_meter(hold_s=2)` — per-port peak hold with a dBFS readout. Use
+  `over_full_scale` for a clipping check. On CorOS 4.1.1 the raw limiter fields
+  can be set even in silence. See [meter calibration](../../../docs/METERS.md).
 - Inspect the grid through protocol readback on any supported platform. In a full
   read the chain and model array positions give the row and column. On macOS the
   Cortex Control screenshot harness can supplement verification of the visible wiring.
-- Inspect `scene_params`, `scene_bypass`, scene labels and colors in the readback.
+- Inspect `scene_assigned_parameters`, `scene_params`, `scene_bypass`, scene labels
+  and colors in the readback. The device may repeat an unassigned value eight times.
   Audition individual scenes for audible behavior. Typed parameters include capture
   bindings; confirm the capture actually plays when verifying the sound.
 
@@ -38,10 +40,15 @@ severity with concrete fixes.
 - Input Gate / Global EQ present as intended (they auto-disable on CPU overload).
 
 ### 3. Gain-staging & clipping  — *major*
-- **Parallel lanes SUM** — N amps at unity clip. Each parallel lane's output VOLUME should
-  be reduced (~−20·log₁₀N; ≈1/3 for three). Check with **`output_meter(hold_s=2)` while
-  playing**: `any_limiting` must be false. Compare `grid_*` (pre output stage) against
-  `xlr_*` (post) with `detail=True` to tell a hot preset from a hot output level.
+- **Parallel lanes sum** — leave headroom on contributing lanes and check the
+  summed output with `output_meter(hold_s=2)` while playing. A pair of serial
+  Balance splitters is a different case. Send full signal to the branch that
+  continues so the handoffs do not attenuate the amp input or the post-FX feed.
+- **Match scenes with the same DI.** Compare LUFS for loudness and true peak for
+  headroom. Flattening a peak number across scenes can make a compressed lead
+  much louder than a clean. Use amp Output or cab Output Volume to stage the
+  FX feed, and final lane Volume for the finished sound. Confirm the input peak
+  when the player is re-strumming between adjustments.
 - **Loudness vs its neighbours** (needs `.[audio]`): `suggest_levels()` reports how many
   dB this preset is off the others — the usual cause of "sounds wrong next to my other
   presets". `metric="perceived"` catches the case where a dense high-gain preset and a

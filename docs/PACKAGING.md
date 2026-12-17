@@ -11,8 +11,8 @@ line falls where it does.
 | qc-mcp sources (`src/`, `proto/`, `pyproject.toml`) | ✅ | |
 | interceptor sources (`interpose.c`, `build.sh`, `run-bridge.sh`) | ✅ | |
 | `uv` (one binary, arch-matched) | ✅ | |
-| **Python interpreter** | ❌ | uv downloads CPython 3.12 |
-| **`.venv` + dependencies** | ❌ | `uv venv` + `uv pip install -e .` |
+| **Python interpreter** | ❌ | uv downloads CPython 3.12 x64 on Windows and 3.15 on macOS |
+| **`.venv` + dependencies** | ❌ | `uv venv` + `uv pip install -e ".[midi]"` |
 | `interpose.dylib` + the instrumented Cortex Control | ❌ | `interceptor/build.sh` (macOS) |
 
 Roughly: **~110 MB installer**, of which Electron is the bulk and uv is ~40 MB.

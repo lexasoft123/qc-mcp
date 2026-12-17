@@ -45,7 +45,8 @@ function stagedRepo(): string | null {
   if (!existsSync(src)) return staged
   const dest = join(app.getPath('userData'), 'qc-mcp')
   const stamp = join(dest, '.staged')
-  const version = app.getVersion()
+  // Refresh the staged Windows payload even for same-version upgrades.
+  const version = app.getVersion() + (IS_MAC ? '' : '-win-midi1')
   try {
     if (!existsSync(stamp) || readFileSync(stamp, 'utf8').trim() !== version) {
       mkdirSync(dest, { recursive: true })
@@ -81,16 +82,17 @@ export function findRepo(override?: string | null): string {
   return join(HOME, 'Dev', 'qc-mcp')
 }
 
-export const DEFAULT_CORTEX = IS_MAC
-  ? '/Applications/Neural DSP/Cortex Control.app'
-  : 'C:\\Program Files\\Neural DSP\\Cortex Control\\Cortex Control.exe'
+const cortexPaths = ['Quad Cortex Control', 'Cortex Control'].map((name) =>
+  IS_MAC ? `/Applications/Neural DSP/${name}.app`
+    : join(process.env.ProgramFiles || 'C:\\Program Files', 'Neural DSP', name, name + '.exe')
+)
 
 export function pathsFor(repo: string, cortexOverride?: string | null): Paths {
   const p = {
     repo,
     bin: IS_MAC ? join(repo, '.venv', 'bin', 'qc-mcp') : join(repo, '.venv', 'Scripts', 'qc-mcp.exe'),
     python: IS_MAC ? join(repo, '.venv', 'bin', 'python') : join(repo, '.venv', 'Scripts', 'python.exe'),
-    cortex: cortexOverride || DEFAULT_CORTEX,
+    cortex: cortexOverride || cortexPaths.find(existsSync) || cortexPaths[0],
     // macOS logs through the interposer next to it; Windows has no interposer,
     // so the daemon writes its own log under LocalAppData.
     logPath: IS_MAC
@@ -158,4 +160,4 @@ export function uvBin(): string | null {
 let uv: string | null | undefined
 
 /** The Python uv installs when it builds the environment. */
-export const UV_PYTHON = '3.12'
+export const UV_PYTHON = IS_MAC ? '3.15' : '3.12' // Windows RtMidi x64 wheels

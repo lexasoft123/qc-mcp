@@ -2,7 +2,7 @@
   "name": "patchbay",
   "version": "0.4.0",
   "private": true,
-  "description": "Launcher for qc-mcp \u2014 installs the MCP, runs the daemon, opens Cortex Control",
+  "description": "Launcher for qc-mcp — installs the MCP, runs the daemon, opens Cortex Control",
   "author": "lexasoft <lexasoft@gmail.com>",
   "license": "MIT",
   "main": "./out/main/index.js",
@@ -19,28 +19,37 @@
     "icons": "electron build/icon/build-icons.cjs"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^5.2.5",
-    "@fontsource-variable/martian-mono": "^5.1.1",
-    "@singz/ui": "https://github.com/lexasoft123/singz-ui/archive/refs/tags/v1.6.0.tar.gz",
-    "@types/node": "^22.10.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^36.9.5",
-    "electron-builder": "^25.1.8",
-    "electron-vite": "^2.3.0",
-    "playwright-core": "^1.62.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "typescript": "^5.7.2",
-    "vite": "^5.4.11"
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/martian-mono": "^5.3.1",
+    "@singz/ui": "https://github.com/lexasoft123/singz-ui/archive/refs/tags/v1.9.5.tar.gz",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "playwright-core": "^1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
   },
   "allowScripts": {
-    "electron@36.9.5": true,
-    "esbuild@0.21.5": true,
+    "electron-winstaller@5.4.0": false,
     "fsevents@2.3.3": true
+  },
+  "overrides": {
+    "semver@7": "^7.8.6",
+    "semver@6": "^6.3.2",
+    "tar@7": "^8.1.9",
+    "minimatch@9 - 10": "^11.0.13",
+    "@electron/asar@3": "^4.3.4",
+    "rimraf@2": {
+      "glob": "^14.0.6"
+    }
   }
 }

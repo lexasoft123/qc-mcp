@@ -12,6 +12,51 @@ Quad Cortex 上搭出来。
 > 如果不是，点右上角的齿轮 → 偏好设置 → 第一组"语言"里切换。整个界面立刻切换，
 > 包括安装检查、进度提示和更新消息。
 
+## MIDI 设置与帮助
+
+按 ⌘6（macOS）或 Ctrl+6（Windows）进入 **MIDI**。DAW 指南涵盖 REAPER、
+Ableton Live 和 Logic Pro。预设计算器与 CorOS 4.2 CC 速查可离线使用。
+Mini 每组有四个预设位置。复制事件不会发送 MIDI。
+
+连接 CorOS 4.2 设备后，可检查 USB 双向端口，播放时刷新可查看输入时钟的 BPM。
+修改全局设置后，先点“查看更改”，再点“应用到设备”。Patchbay 会回读验证，
+这些更改无需保存预设即可保留。Windows 安装程序使用 Python 3.12 x64，安装并验证 MIDI 扩展。macOS 在扩展不可用时仍可修改硬件设置。
+
+## MIDI 实时监视器
+
+打开 **MIDI → 实时监视器**。macOS 用户可在 DAW 路由中安装 QC 监听驱动，然后注销并重新登录。
+连接一台 QC，确认显示 **Mac → QC ✓**，保留 DAW 原有的 Quad Cortex 硬件输出。
+该驱动显示所有应用向 QC 发送的消息，包括 Patchbay 自身的消息，无法区分发送应用。
+停止监视或应用意外退出后，驱动会停用监听。切换设备后请重新启动监视器。
+如需卸载，退出 Patchbay，仅删除 `~/Library/Audio/MIDI Drivers/PatchbayQC.plugin`，再注销并登录。
+
+若使用手动路由，macOS 在监视期间创建虚拟端口。
+Windows 可使用已安装的 virtualMIDI 驱动或 Windows MIDI Services Tools 自动创建
+**Patchbay In** 和 **Patchbay Out**，也会复用同名回环端口。请将带 Link 的端口留给 Patchbay。
+如需直接监听，安装 [USBPcap](https://github.com/desowin/usbpcap/releases)，重启 Windows，
+连接一台 QC，点击“通过 USB 监听 QC”并允许 Windows 授权。看到“电脑 → QC ✓”后，
+保持 REAPER 的硬件输出为 Quad Cortex。驱动读取该设备的 USB 传输，Patchbay 只解析 MIDI
+端点，不保存 USB 数据。停止监视器即可结束采集。
+
+- 将 DAW 轨道的 MIDI 消息同时发送至 **Patchbay In**，即可查看消息。
+- 要测试反向传输，请另建轨道，选择 **Patchbay Out** 作为输入，开启录音准备和监听，
+  不分配硬件输出。选择通道 1–16，发送 CC 或程序变更消息（数值 0–127）。
+- **场景** 通过 CC 43 直接切换已连接的 4.2 QC 的当前场景，不保存预设。再次选择原场景即可恢复。
+
+Patchbay 不会自动转发消息。冻结显示时仍会继续接收。清空可重置最近 500 条
+事件的记录。开启「显示时钟」可捕获时钟和主动感应消息。
+
+## 脚踏开关与 QC 动态
+
+连接 4.2 设备后，**QC 动态** 定期读取场景和模块旁路状态。此类记录没有 MIDI 字节。
+两次读取之间的快速操作、状态未变化的踩踏或次要功能可能不会显示。标签表示当前绑定，
+无法确定触发来源。
+
+在 **MIDI → 脚踏开关** 查看模式、USB MIDI 和消息分配。选择 A–H 和槽位 1–12，可设置
+CC 绝对值、CC 切换、CC 相对值或程序变更。相对值由旋转编码器触发。音色库或程序留空表示关闭。
+应用时会核对设备会话、预设和原始槽位，再写入并回读验证。选择“无”并清除槽位即可移除消息。
+Patchbay 不会自动保存预设。
+
 ## 安装
 
 从 [Releases](https://github.com/lexasoft123/qc-mcp/releases) 下载对应平台的安装包：
@@ -22,7 +67,7 @@ Quad Cortex 上搭出来。
   之后自动更新下载的安装包也是如此。
 
 不需要预先安装任何东西，连 Python 都不用：Patchbay 自带 `uv`，第一次运行时它会
-下载自己的 Python 3.12 并搭好环境，大约八秒。
+下载 Python（Windows 为 3.12 x64，macOS 为 3.15）并搭好环境。
 
 ## 第一次连接
 

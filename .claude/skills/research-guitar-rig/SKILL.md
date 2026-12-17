@@ -112,8 +112,12 @@ FX, and the settings — then map each module to the QC catalog (§3) and cross-
   placed block's `param_indices` from `get_current_preset`.
 - **Pedal settings** — gain/drive, tone, level (a Klon is usually low-gain/high-output as
   an always-on boost; a comp set for sustain, not squash).
-- **Gain staging** — respect how hard the amps run (headroom vs breakup) and don't let a
-  parallel sum clip (build-preset-routing §gain-staging).
+- **Gain staging** — identify which model knobs are preamp drive, power-amp
+  response, and output trim. Fender-style `VOLUME` may control preamp drive.
+  Stage the amp and mic blend by ear, then use amp `OUTPUT`, cab `OUTPUT VOLUME`,
+  or final lane `VOLUME` according to where the mismatch occurs. Higher-gain
+  scenes may need less output. Compare the same DI in LUFS and check true peaks
+  separately. See [the gain-staging workflow and factory examples](../../../docs/LEVELING.md#stage-a-guitar-preset-before-matching-scenes).
 - Start from the **model defaults**, then move toward the researched settings; forum knob
   values are a *starting point* — trust the target tone.
 
@@ -172,6 +176,32 @@ there's a high-gain part. That list becomes the scene map.
 Keep the *signal chain identical* across scenes — scenes change **settings/bypass**, not the
 grid. If two tones need different blocks (e.g. a whole extra amp), that's fine: include the
 block in the preset and bypass it per-scene.
+
+## Worked example — Mark Knopfler song scenes
+
+These are stock QC approximations of the [forum brief and reply](https://unity.neuraldsp.com/t/plugin-request-mark-knopfler-archetype-x-from-sultans-of-swing-to-solo-mastery/24063/2),
+with settings verified on the device. They are starting points for those tones.
+Read the linked reply as well as the first post before allocating scenes. When
+there are more songs than the device's eight scenes, group compatible tones and
+name the pairings explicitly.
+
+| Tone | Amp and cab | Cab HPF / LPF |
+|---|---|---|
+| Glassy cleans and bright edge of breakup | `US TWN Normal` (Fender Twin) + `212 US TWN C12Q 00s (M)` | 75 Hz / 9.8 kHz |
+| Money for Nothing | `Brit TM45 Patch` (jumpered JTM45) + `412 Brit 60B GB 71 (M)` | 95 Hz / 6.5 kHz |
+| Brothers in Arms sustain | `Solo 100 Crunch Normal` (SLO-100 crunch) + `412 Brit 60B GB 90s (M)` | 85 Hz / 7.4 kHz |
+| Modern clean-to-overdrive | `US DLX Normal` + `112 US DLX Black C12K 00s (M)`, a stock substitute for the proposed Tone King/Komet family | 78 Hz / 9.0 kHz |
+| Romeo and Juliet | Compressor → Parametric-3 → short Hall with the amps and cabs bypassed | — |
+
+- The stock `VCA Comp (M)` substitutes for the requested Orange Squeezer or
+  Dyna Comp behavior with a 3:1 ratio, 18 ms attack and 68% wet mix. The slower
+  attack and dry blend preserve the pick transient. `Our Shangri-La` uses the
+  Twin without compression and adds a little tape delay.
+- Park the `Crying Wah` at 37% for the Money for Nothing midrange. `Myth Drive`
+  is the low-gain push for the sustained lead scenes. Keep stereo tape/digital
+  delay and plate/hall after the mono cabs for the studio-style space. To add
+  ambience to Sultans, the Plate mix rose from 11% to 18% and decay from 30
+  to 39 on that scene.
 
 ## Caveats
 - **Pin the era** — an artist's rig changes across tours; "the" rig doesn't exist.

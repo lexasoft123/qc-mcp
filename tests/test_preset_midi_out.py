@@ -14,7 +14,7 @@ def preset_for(version):
 
 class PresetMidiOutTests(unittest.TestCase):
     def test_preserves_slots_and_unsigned_values(self):
-        for version in ("4.0", "4.1"):
+        for version in protocol.PROTOCOL_VERSIONS:
             with self.subTest(version=version):
                 bp = preset_for(version)
                 bp.name = "Synthetic"

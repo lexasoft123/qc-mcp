@@ -578,7 +578,7 @@ def _cortex_pid():
     try:
         if sys.platform == "win32":
             return None
-        out = subprocess.run(["pgrep", "-f", "[C]ontents/MacOS/Cortex Control"],
+        out = subprocess.run(["pgrep", "-f", "^/.*/Contents/MacOS/(Quad )?Cortex Control( |$)"],
                              capture_output=True, text=True, timeout=5).stdout
         pids = [int(x) for x in out.split() if x.strip().isdigit()]
         return pids[0] if pids else None

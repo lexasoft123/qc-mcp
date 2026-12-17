@@ -38,7 +38,7 @@ server itself, and still works standalone.
   slot on a second unit from the terminal. No Cortex Cloud account is needed.
 - **Read** the full live preset the way Cortex Control does on boot — every block,
   grid position, routing, splitters/mixers, and parameter (in real display units).
-- **Build presets from natural language** — pick devices from the 633‑device
+- **Build presets from natural language** — pick devices from the 651‑device
   catalog, lay out parallel/multiamp topologies with splitters + routing, set
   parameters, and save. (Reproduces complex multi-amp presets faithfully.)
 - **Live control** — switch presets, scenes (A–H), performance modes, master volume.
@@ -50,9 +50,16 @@ server itself, and still works standalone.
   momentary), including 4.1's secondary/dual assignments.
 - **Two connection modes** — seize the device directly, or on macOS and Windows run
   **alongside a live Cortex Control** via a shared session (bridge mode).
-- **Works across firmware** — CorOS 4.0 and 4.1 both supported; the wire schema is
+- **Works across firmware** — CorOS 4.0, 4.1 and 4.2 are supported. The wire schema is
   chosen per connection from the device's version, and newer‑only tools say so
   rather than failing silently.
+
+**[CorOS 4.2](docs/COROS-4.2.md)** adds 18 devices, MIDI controls and menu
+shortcuts. For USB MIDI and command clips install `uv pip install -e '.[midi]'`
+in the server environment. After updating to Quad Cortex Control, rebuild
+the macOS bridge in Patchbay or run `./interceptor/build.sh`. With older
+firmware, qc-mcp selects the previous catalog when you connect. See the
+[protocol changes](PROTOCOL.md#what-42-changed-on-the-wire).
 
 New in CorOS 4.1 — device presets, dual footswitch assignments, Global EQ / I/O
 Settings presets, and 100 new devices: see **[docs/COROS-4.1.md](docs/COROS-4.1.md)**.
@@ -61,7 +68,7 @@ Settings presets, and 100 new devices: see **[docs/COROS-4.1.md](docs/COROS-4.1.
 
 - **macOS** (IOKit HID via ctypes), **Windows** (setupapi + hid.dll via ctypes) or
   **Linux** (hidraw, direct mode only)
-- A Quad Cortex on USB, and **Cortex Control** installed (CorOS 4.0 or 4.1; not
+- A Quad Cortex on USB, and **Quad Cortex Control** (4.2) or **Cortex Control** (4.0 or 4.1) installed (not
   needed on Linux, where it doesn't exist)
 - Python 3.10+ — *unless* you use the Patchbay launcher, which brings its own
   (see [docs/PACKAGING.md](docs/PACKAGING.md))
@@ -300,9 +307,18 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `get_current_preset` | read | full preset: blocks, positions, routing, params (display units) |
 | `list_connected_devices` | read | connected physical Quad Cortex units and their device IDs |
 | `get_preset_midi_out` | read | preset-load, footswitch and expression MIDI Out slots |
-| `set_preset_midi_out_value` | write | edit and verify an existing slot value on Quad Cortex Mini with CorOS 4.1.1 |
-| `get_io_settings` | read | hardware inputs/outputs, headphones, USB |
-| `output_meter` | read | live output meters + limiter flags (IOMeter telemetry) |
+| `set_preset_midi_out_value` | write | edit and verify an existing slot value on 4.2 or Mini 4.1.1 |
+| `set_preset_midi_out` | write | create, replace or clear a 4.2 load, footswitch or EXP slot |
+| `get_io_settings` | read | hardware inputs/outputs, headphones, USB and 4.2 MIDI settings |
+| `get_midi_settings` / `set_midi_settings` | read / write | inspect and selectively change global MIDI IN, OUT, USB, clock and Thru on 4.2 |
+| `midi_guide` | offline | [DAW setup](docs/COROS-4.2.md#daw-integration), full 4.2 CC map, clock, preset MIDI Out and troubleshooting for QC and Mini |
+| `midi_preset_address` | offline | convert a preset slot and setlist to bank, sub-bank and program in MIDI and one-based DAW notation |
+| `midi_daw_check` | read | check USB MIDI ports, channel, Thru, clock direction and incoming tempo on 4.2 |
+| `midi_control` | preview / write | previous, next, Looper X editor, row gates, blocks, mute and solo |
+| `send_midi_cc` / `send_midi_pc` | write | USB Control Change and Program Change with optional bank selection |
+| `midi_clip` | preview / write | inspect or play a MIDI command clip supplied as base64 |
+| `main_menu` | navigate / write | inspect categories, pin and remove shortcuts, remember the last category |
+| `output_meter` | read | live peak meters and over-full-scale indicators (IOMeter telemetry) |
 | `audio_devices` | read | CoreAudio devices, flagging the Quad Cortex |
 | `sample_arm` / `sample_status` / `sample_stop` / `sample_discard` | **audio** | looper‑style reference‑riff recorder |
 | `measure_loudness` | **audio** | LUFS / true peak / RMS (+ optional Zwicker) of the live output |
@@ -310,8 +326,12 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `suggest_levels` | **audio** | report‑only table of per‑preset corrections in dB |
 | `level_preset` / `level_scenes` / `level_setlist` | **audio** | close the loop: measure → trim → verify |
 | `find_devices` | read | search the catalog by name / emulated gear / category |
+| `device_parameters` | read | parameter indices, units, ranges, flags and named choices for a device hash |
 | `build_preset` | **write** | build a whole preset from a spec (chains, routing, splitters, blocks, params) |
 | `add_block` / `remove_block` | **write** | place / delete a block at (row, col) |
+| `move_block` | **write** | move a block to an empty cell with native GridMove and verify its scene state |
+| `set_splitter_balance` | **write** | set the A/B distribution of an existing Balance splitter |
+| `set_lane_output_scenes` | **write** | assign and verify final lane Volume in dB per scene without a Gain block |
 | `set_parameter` | **write** | use the block's `model_hash` as `device_hash` for display units, or `device_hash=0` for wire values |
 | `clear_grid` | **write** | reset the grid to a clean single chain |
 | `switch_preset` / `switch_scene` / `switch_mode` | **write** | navigate presets, scenes A–H, modes |
@@ -365,9 +385,10 @@ separately to persist changes.
 
 | Wire type | Message | Field changed by the tool |
 |-----------|---------|---------------------------|
-| 1 | CC | Value, or maximum for an expression pedal |
+| 1 | CC Absolute | Value, or maximum for an expression pedal |
 | 2 | CC Toggle | Maximum |
 | 3 | PC | Program number |
+| 11 | CC Relative (4.2) | Assign the encoder CC with `set_preset_midi_out` |
 
 Verified on a Quad Cortex Mini running CorOS 4.1.1 over a direct USB-HID
 session. The hardware tests changed and restored a footswitch CC, a CC

@@ -10,6 +10,8 @@ class MidiOutWriteTests(unittest.TestCase):
         self.qc = QuadCortex(io=Mock())
         self.qc.device_type = "ATMA"
         self.qc.firmware = "4.1.1"
+        self.addCleanup(protocol.set_version, protocol.active_version())
+        self.qc.protocol_version = protocol.set_version(self.qc.firmware)
         self.position = {"folder_key": "Test", "position": 3}
         self.qc.get_setlist_position = Mock(return_value=self.position)
         self.preset_class = protocol.message_class("RecallPreset", "4.1")

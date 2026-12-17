@@ -147,14 +147,21 @@ Path A, rows 2&4 = Path B (parallel), joined via Splitter/Mixer.
   Adds overwrite whatever occupies `(row, column)`.
 - **Set a parameter** — `Grid`(1) UPDATE:
   `preset{ chains{ row:R, models{ column:C, params{ index:I, param_values{ float_value:V } } } } }`.
-- **Move a block** — `GridMove`(12); its `grid{ rows{ modelIds[] } }` is a full
-  post-move layout snapshot (handy for reconstructing state).
+- **Move a block** — `GridMove`(12). Send one `move{from_row, from_col, to_row,
+  to_col, is_drop:true}` with the full **pre-move** `grid{rows{modelIds[]}}`
+  (four rows of eight hashes, zero for empty). The device moves the model and
+  scene state. Use `move_block` for empty destinations and check the new
+  routing after crossing rows. Verified on CorOS 4.1.1.
 - **Delete a block** — `Grid`(1) `action=DELETE` with `chains{ row, models{ column } }`.
 - **Parallel split / mixer** — controlled entirely by `Chain.split_control_points
   { split, mix }`: `split` = column of the split, `mix` = column of the merge, `-1`
   = none. Add a split → `(C, -1)`; add the mixer/merge → `(-1, M)`; **remove the
   whole split → `(-1, -1)`**. The QC auto‑manages the splitter/mixer block objects;
   DELETE / hash=0 do **not** remove them — only the split points do.
+  The combined Balance splitter is `combined_splitter` model 10004, param 2
+  (wire 0=A, 0.5=center, 1=B). In a serial handoff with only B routed onward,
+  set it to 1. Two centered handoffs lost 6 dB in a bypassed-amp scene and also
+  changed the drive into the amp scenes. Full B restored the original levels.
 - **Lane routing** — `Chain.in_portid` / `out_portid`. `out_portid = 19` is the main
   output for a single chain; `16` is a parallel mix bus. Clean single‑chain default:
   row0 `in=1, out=19, scp=(-1,-1)`, rows 1–3 `in=0, out=0`.
@@ -206,6 +213,14 @@ measure it: the device keeps any float it is sent, in range or not. Solved so fa
 
 Lane **PAN** (idx 1) is stored 0..1 and displayed as 50L…C…50R, i.e.
 `display = (nv - 0.5)·100` — `0.35` reads "15 L", `0.65` reads "15 R".
+
+**Lane Volume scenes.** Model 23000, param 0 uses the standard scene sequence
+in the `Chain.output_control` sub-block. Send a Grid UPDATE with
+`output_control{column:0,params{index:0,scene_mode:true}}` and no values. Confirm
+each scene before an ordinary `output_control` Volume write. Read back the eight
+values and scene flag. `set_lane_output_scenes` handles this in dB. The native
+Cab Output Volume (param 18 on conventional cabsims) uses the regular block
+scene sequence. Both were verified on CorOS 4.1.1.
 
 ### Metering — `IOMeter`(5) and `GridModelMeter`(37)
 `IOMeterMessage` carries a float per physical point — `input_1/2`, `return_1/2`,
@@ -486,7 +501,7 @@ Footswitch Assignments or the eight new devices — those are release-notes only
 
 ---
 
-## 12. Protocol versioning — CorOS 4.0 vs 4.1
+## 12. Protocol versioning — CorOS 4.0, 4.1 and 4.2
 
 The wire schema is **not frozen across CorOS releases**, so the MCP ships one
 descriptor set per generation in `src/qc_mcp/descriptors/qc_descriptors-<gen>.pb`
@@ -513,6 +528,24 @@ The handshake also **mirrors the device's own version back** as
 Rebuild a generation with `tools/build_descriptors.py build <gen>` (extracts from
 the installed Cortex Control), and see exactly what moved with
 `tools/build_descriptors.py diff 4.0 4.1`.
+
+### What 4.2 changed on the wire
+
+`tools/build_descriptors.py diff 4.1 4.2` compares the two editor builds.
+`Preset.proto` is unchanged. The following fields changed in `ProductionAutomation.proto`.
+
+- `PortSettings` field 5 now holds repeated `exp_port` entries. On 4.0 and
+  4.1 field 5 held `midi_port` and field 6 held the pedals.
+- `GeneralSettingsMessage.midi_thru` (42) is an enum (off, on, merge).
+  The 4.2 undo snapshot reads it with a matching request ID and returns
+  `midi.midiThru` as the enum name. Older versions retain the numeric value.
+- `ModuleStatsItem.has_internal_sidechain` (14) and `RemoteControlMessage`
+  stomp (6) and encoder (7) events were added. Remote control remains untested.
+
+The full-size QC on 4.2.0 returned 651 models and both expression ports.
+Direct and macOS bridge sessions both passed a read-only I/O snapshot.
+The 633-model snapshot in `ModelRepo-4.1.xml` preserves the previous defaults
+and names for 4.0 and 4.1. The four original Basslad variants remain in 4.2.
 
 ### What 4.1 changed on the wire
 

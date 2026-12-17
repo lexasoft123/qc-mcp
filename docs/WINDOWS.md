@@ -6,6 +6,10 @@ as on macOS. The bundled GUI automation requires macOS.
 
 ## Install
 
+Use Python 3.12 x64 for prebuilt RtMidi support. Patchbay uses bundled uv
+to select that interpreter. The standalone script uses `py -3.12` or the
+executable specified by `PYTHON`. It checks MIDI imports before registration.
+
 ```powershell
 git clone <your-repo-url> qc-mcp
 cd qc-mcp
@@ -29,6 +33,39 @@ the escaped backslashes JSON requires):
 ```json
 { "mcpServers": { "quad-cortex": { "command": "C:\\path\\to\\qc-mcp\\.venv\\Scripts\\qc-mcp.exe" } } }
 ```
+
+## Patchbay MIDI
+
+In **MIDI → Live monitor**, the DAW test ports and direct capture work independently.
+
+* Patchbay reuses uniquely named **Patchbay In** and **Patchbay Out** loopbacks.
+  If absent, it creates them with an installed virtualMIDI system driver or the
+  [Windows MIDI Services console](https://microsoft.github.io/MIDI/tools/console/)
+  on systems supporting its loopback command. Patchbay creates no saved service
+  configuration. Use the public ports in REAPER and leave **Link** endpoints
+  alone. If the names are missing, restart the monitor after installing a
+  provider, then rescan MIDI devices in REAPER. The Windows 10 provider
+  loads the system virtualMIDI DLL installed with loopMIDI or rtpMIDI.
+  The SDK and driver are not bundled. Before distributing a build with
+  this integration, review the [vendor’s licensing requirements](https://www.tobias-erichsen.de/software/virtualmidi/virtualmidi-sdk.html).
+* Windows may call the hardware port **Quad Cortex mini MIDI Control**.
+  Patchbay recognizes that name with the numeric suffix added by WinMM.
+  A green **QC →** means the input opened. Actual footswitch events depend
+  on the preset’s MIDI Out assignments and USB MIDI settings.
+* For passive USB MIDI monitoring install
+  [USBPcap](https://github.com/desowin/usbpcap/releases) in its default location
+  and follow its restart instructions. Connect one QC, choose **Capture QC over
+  USB**, and approve USBPcap's Windows prompt. Keep REAPER sending directly to
+  the hardware. This requires no virtual driver or copy of the track.
+* **PC → QC** indicates a host submission from any app. It cannot confirm
+  hardware acceptance or identify the sender. **In · QC** shows device replies.
+  Both require a verified MIDI streaming interface. The temporary capture sees
+  transfers from that USB device including non-MIDI data. Only MIDI events enter
+  the monitor. Stop the monitor before unplugging or swapping devices.
+* Legacy WinMM drivers can give one application exclusive access. Direct USB
+  capture releases Patchbay's input handle. Reopen REAPER's MIDI devices if
+  the QC input was busy. To use Patchbay's scene test on an exclusive output,
+  first release REAPER's output. No captured events are forwarded.
 
 ## Connecting
 

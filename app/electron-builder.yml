@@ -3,6 +3,7 @@ productName: Patchbay
 directories:
   output: dist
 files:
+  - '!dist/**'
   - '!src/*'
   - '!scripts/*'
   # afterPack copies the arch-matching binary out of here; without this the
@@ -58,6 +59,7 @@ publish:
 extraResources:
   - from: ../src
     to: qc-mcp/src
+    filter: ['**/*', '!**/__pycache__/**', '!**/*.egg-info/**']
   - from: ../proto
     to: qc-mcp/proto
   - from: ../interceptor
@@ -82,19 +84,7 @@ mac:
   # fork, or any Mac without a Developer ID certificate, building exactly as
   # before. See docs/MACOS-SIGNING.md.
   #
-  # hardenedRuntime/entitlements/entitlementsInherit/notarize are flat `mac:`
-  # siblings, NOT nested under a `sign:` key. In the pinned v25, `mac.sign` is
-  # the slot for a custom sign *function* (`CustomMacSign | string | null`);
-  # the nested-object shape some docs show is a v27+ schema. A nested object
-  # here would pass through resolveFunction() untouched and then be CALLED the
-  # first time a real identity is found — i.e. exactly when this is meant to
-  # start working — so it would look fine on every machine without a
-  # certificate. Checked against the installed 25.1.8, not the online docs.
-  #
-  # hardenedRuntime is already the v25 default for non-mas mac builds
-  # (`hardenedRuntime !== false`); stated explicitly because the entitlements
-  # below only make sense with it, and a silent default is a bad thing to have
-  # notarization depend on.
+  # Keep signing and notarization settings at the mac level for electron-builder 26.
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.inherit.plist
@@ -112,7 +102,7 @@ mac:
 dmg:
   title: ${productName}
   # lzfse rather than the default zlib. ULMO (LZMA) compresses better still
-  # but needs electron-builder 27; this project is on 25.
+  # but needs electron-builder 27; this project is on 26.
   format: ULFO
 
 win:

@@ -23,12 +23,14 @@ $VenvPy = Join-Path $Here ".venv\Scripts\python.exe"
 
 if (-not (Test-Path $VenvPy)) {
     Write-Host "==> Creating venv"
-    # 'py -3' is the Windows launcher; fall back to whatever 'python' is on PATH.
-    if (Get-Command $Python -ErrorAction SilentlyContinue) {
-        & $Python -3 -m venv .venv
+    if ($env:PYTHON) {
+        & $Python -m venv .venv
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        py -3.12 -m venv .venv
     } else {
         & python -m venv .venv
     }
+    if ($LASTEXITCODE) { throw "Install Python 3.12 x64 or set PYTHON to its executable." }
 }
 if (-not (Test-Path $VenvPy)) { throw "venv creation failed: $VenvPy missing" }
 
@@ -36,7 +38,11 @@ Write-Host "==> Installing qc-mcp (editable)"
 # No [gui] extra here: the GUI verification harness drives Cortex Control through
 # macOS screencapture + the accessibility API, so it is macOS-only.
 & $VenvPy -m pip install -q --upgrade pip
-& $VenvPy -m pip install -q -e .
+if ($LASTEXITCODE) { throw "pip upgrade failed" }
+& $VenvPy -m pip install -q -e ".[midi]"
+if ($LASTEXITCODE) { throw "MIDI installation failed. Use a Python 3.12 x64 venv." }
+& $VenvPy -c "import mido, qc_mcp.midi_windows; from rtmidi import MidiIn, MidiOut"
+if ($LASTEXITCODE) { throw "MIDI dependencies failed to load" }
 
 $Bin = Join-Path $Here ".venv\Scripts\qc-mcp.exe"
 if (-not (Test-Path $Bin)) { throw "install failed: $Bin missing" }

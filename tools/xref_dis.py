@@ -8,7 +8,7 @@ Usage: xref_dis.py "header crc mismatch" [context_instrs]
 import struct, sys
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
 
-BIN = "/Applications/Neural DSP/Cortex Control.app/Contents/MacOS/Cortex Control"
+from cortex_app import executable
 TARGET = sys.argv[1].encode() if len(sys.argv) > 1 else b"header crc mismatch"
 CTX = int(sys.argv[2]) if len(sys.argv) > 2 else 60
 
@@ -56,7 +56,7 @@ def parse(data):
 
 
 def main():
-    raw = open(BIN, "rb").read()
+    raw = open(executable(), "rb").read()
     data, _ = load_arm64_slice(raw)
     sects = parse(data)
     text = next((s for s in sects if s[1] == "__text"), None)

@@ -73,7 +73,9 @@ message CortexMessageType {
     SetTestPresetInputOutputPorts = 68;
     SetTestPresetSplitMixPoints = 69;
     GenerateTestPreset = 70;
-    NumberOfMessageTypes = 71;
+    ModelPreset = 71;
+    RemoteControl = 72;
+    NumberOfMessageTypes = 73;
   }
 }
 message MessageAction {
@@ -127,6 +129,7 @@ message VersionMessage {
   string mac_address = 16;
   string zencoder_fw_app = 17;
   string zencoder_fw_bootloader = 18;
+  string cloud_endpoint = 19;
   string cortex_control_version = 11;
   bool cortex_control_version_valid = 14;
   enum DeviceType {
@@ -170,16 +173,12 @@ message ExpPortSettings {
   float level = 3;
   bool calibrating = 4;
 }
-message MIDIPortSettings {
-  float midi_thru = 1;
-}
 message PortSettings {
   repeated cortex_protobuf_v2.InputPortSettings in_port = 1;
   repeated cortex_protobuf_v2.OutputPortSettings out_port = 2;
   cortex_protobuf_v2.HeadphonesSettings hp_port = 3;
   cortex_protobuf_v2.USBPortSettings usb_port = 4;
-  cortex_protobuf_v2.MIDIPortSettings midi_port = 5;
-  repeated cortex_protobuf_v2.ExpPortSettings exp_port = 6;
+  repeated cortex_protobuf_v2.ExpPortSettings exp_port = 5;
 }
 message IOSettingsMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
@@ -187,14 +186,18 @@ message IOSettingsMessage {
   cortex_protobuf_v2.PortSettings settings = 3;
   bool xlr1_2_linked = 4;
   bool out3_4_linked = 5;
+  cortex_protobuf_v2.ModelPresetID preset_to_load = 6;
 }
 message GridMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
   uint64 request_id = 2;
   BinaryPreset preset = 3;
   cortex_protobuf_v2.GridMessage.UpdateType update_type = 4;
+  cortex_protobuf_v2.ModelPresetID model_preset_to_load = 5;
+  bool control_is_auditioning = 6;
   enum UpdateType {
     METER_UPDATE = 0;
+    MODEL_PRESET = 1;
   }
 }
 message RecallPresetMessage {
@@ -274,6 +277,10 @@ message SOC2ARMCommsDiagnosticsMessage {
   uint64 USBHIDOutCount = 21;
   uint32 USBHIDInDroppedCount = 22;
   uint32 USBHIDOutDroppedCount = 23;
+  uint32 USBAudioInRdWrDistanceAverage = 24;
+  uint32 USBAudioOutGapsDetected = 25;
+  uint32 USBAudioOutGapResets = 26;
+  uint32 USBAudioOUTBufferResets = 27;
 }
 message DiagnosticsMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
@@ -344,6 +351,8 @@ message FileMessage {
   BinaryPreset preset_payload = 8;
   int32 total_bulk_create_count = 9;
   bool delete_from_library = 10;
+  bool omit_factory_content = 11;
+  int32 user_content_estimate = 12;
 }
 message BulkOperationMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
@@ -459,12 +468,19 @@ message RecentsFavoritesItem {
   string folder_name = 3;
   bool is_factory = 4;
   bool is_plugin = 5;
+  string product_key = 6;
 }
 message RecentsFavoritesMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
   uint64 request_id = 2;
   bool is_favorites = 3;
   repeated cortex_protobuf_v2.RecentsFavoritesItem items = 4;
+  cortex_protobuf_v2.RecentsFavoritesMessage.RecentFavoriteType type = 5;
+  enum RecentFavoriteType {
+    PRESET = 0;
+    IMPULSE_RESPONSE = 1;
+    NEURAL_CAPTURE = 2;
+  }
 }
 message UndoRedoMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
@@ -759,7 +775,6 @@ message GeneralSettingsMessage {
   float available_disk_space = 17;
   float total_disk_space = 18;
   bool internal_midi_clock_enabled = 19;
-  string cloud_endpoint = 20;
   cortex_protobuf_v2.MasterVolumeAssignmentOptions master_volume_assignment = 21;
   bool stomp_mode_auto_assign = 22;
   bool swap_tempo_tuner_access = 23;
@@ -779,6 +794,14 @@ message GeneralSettingsMessage {
   cortex_protobuf_v2.CloudDomain.Enum cloud_domain = 37;
   bool gig_view_stomp_access_enabled = 38;
   int32 hold_timing = 39;
+  float external_midi_clock_tempo = 40;
+  bool external_midi_clock_out_of_range = 41;
+  cortex_protobuf_v2.GeneralSettingsMessage.MidiThruMode midi_thru = 42;
+  enum MidiThruMode {
+    MODE_OFF = 0;
+    MODE_ON = 1;
+    MODE_MERGE = 2;
+  }
 }
 message ModuleStatsItem {
   uint32 id = 1;
@@ -794,6 +817,7 @@ message ModuleStatsItem {
   int32 latency = 11;
   bool reuse_pmco = 12;
   bool has_sidechain = 13;
+  bool has_internal_sidechain = 14;
 }
 message ModuleStatsSizeRelationPair {
   repeated uint32 smaller_models = 1;
@@ -838,6 +862,7 @@ message NeuralCaptureMessage {
   int32 error_id = 11;
   bool model_ab_bypass = 12;
   Model model_ab = 13;
+  cortex_protobuf_v2.ModelPresetID model_ab_preset = 14;
 }
 message GridModelMeterMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
@@ -854,13 +879,7 @@ message GlobalEQMessage {
   uint64 request_id = 2;
   repeated cortex_protobuf_v2.GlobalEQParameter parameters = 3;
   bool bypassed = 4;
-  bool has_user_defaults = 5;
-  cortex_protobuf_v2.GlobalEQMessage.DefaultParameterAction default_parameter_action = 6;
-  enum DefaultParameterAction {
-    RESET_TO_FACTORY = 0;
-    RESET_TO_USER = 1;
-    SET = 2;
-  }
+  cortex_protobuf_v2.ModelPresetID model_preset_to_load = 5;
 }
 message RecentSearchesMessage {
   cortex_protobuf_v2.MessageAction.Enum action = 1;
@@ -1252,6 +1271,7 @@ message NeuralCapture2Message {
   repeated cortex_protobuf_v2.NeuralCaptureParameter parameters = 6;
   bool cabsim_bypass = 7;
   Model cabsim = 8;
+  cortex_protobuf_v2.ModelPresetID cabsim_model_preset = 13;
   int32 error_id = 9;
   string error_string = 10;
   bool open_dialog = 11;
@@ -1288,4 +1308,74 @@ message GenerateTestPresetMessage {
   uint64 request_id = 2;
   uint32 latency_test_mode = 3;
   uint32 grid_density = 4;
+}
+message ModelPresetID {
+  string value = 1;
+  bool is_factory = 2;
+  uint32 hash = 3;
+}
+message ModelPreset {
+  cortex_protobuf_v2.ModelPresetID id = 1;
+  string name = 2;
+  bool is_default = 3;
+  Model model = 4;
+}
+message ModelPresetMessage {
+  cortex_protobuf_v2.MessageAction.Enum action = 1;
+  uint64 request_id = 2;
+  repeated cortex_protobuf_v2.ModelPreset presets = 3;
+  int32 create_from_row = 4;
+  int32 create_from_column = 5;
+  int32 create_from_hash = 6;
+  int32 loaded_row = 7;
+  int32 loaded_column = 8;
+  int32 loaded_hash = 9;
+  int32 loaded_capture_version = 10;
+  cortex_protobuf_v2.ModelPresetID loaded_preset_id = 11;
+}
+message RemoteControlMouse {
+  float x = 1;
+  float y = 2;
+  cortex_protobuf_v2.RemoteControlMouse.Type type = 3;
+  float to_x = 4;
+  float to_y = 5;
+  enum Type {
+    PRESS = 0;
+    RELEASE = 1;
+    MOVE = 2;
+    TAP = 3;
+    DRAG = 4;
+  }
+}
+message RemoteControlScreenshot {
+  bytes payload = 1;
+  uint32 x = 2;
+  uint32 y = 3;
+  uint32 w = 4;
+  uint32 h = 5;
+}
+message RemoteControlGraphicsTree {
+  string payload = 1;
+}
+message RemoteControlStompEvent {
+  cortex_protobuf_v2.RemoteControlStompEvent.Type type = 1;
+  uint32 stomp_index = 2;
+  enum Type {
+    PRESS = 0;
+    PRESS_AND_HOLD = 1;
+    RELEASE = 2;
+  }
+}
+message RemoteControlEncoderEvent {
+  int32 value = 1;
+  uint32 encoder_index = 2;
+}
+message RemoteControlMessage {
+  cortex_protobuf_v2.MessageAction.Enum action = 1;
+  uint64 request_id = 2;
+  cortex_protobuf_v2.RemoteControlMouse mouse = 3;
+  cortex_protobuf_v2.RemoteControlScreenshot screenshot = 4;
+  cortex_protobuf_v2.RemoteControlGraphicsTree graphics_tree = 5;
+  cortex_protobuf_v2.RemoteControlStompEvent stomp_event = 6;
+  cortex_protobuf_v2.RemoteControlEncoderEvent encoder_event = 7;
 }

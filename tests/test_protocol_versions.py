@@ -17,6 +17,7 @@ def test_parse_and_generation():
     assert P.parse_version("") == ()
     assert P.generation("4.0.1") == "4.0"
     assert P.generation("4.1.0") == "4.1"
+    assert P.generation("4.2.0") == "4.2"
     # unknown-but-newer firmware uses the newest schema we ship
     assert P.generation("4.9.2") == P.LATEST_VERSION
     # a build hash isn't a version: fall back rather than mis-detect

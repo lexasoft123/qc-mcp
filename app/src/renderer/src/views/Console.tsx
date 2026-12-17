@@ -41,8 +41,7 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
   const rebuild = async (): Promise<void> => {
     setRebuilding(true)
     try {
-      await act(() => window.patchbay.cortexRebuild())
-      say(t('rebuild.toast'))
+      if (await window.patchbay.cortexRebuild()) say(t('rebuild.toast'))
     } finally {
       setRebuilding(false)
       setSheet(null)
@@ -286,7 +285,7 @@ export function Console({ snap }: { snap: Snapshot }): React.JSX.Element {
           {rebuilding && <div className="build-list"><div className="build-row"><span className="mk">›</span>{progress?.label ?? t('home.working')}</div></div>}
           <ModalActions>
             <Button variant="primary" disabled={rebuilding} onClick={() => void rebuild()}>
-              {rebuilding ? t('rebuild.busy') : t('rebuild.go')}
+              {rebuilding ? t('rebuild.busy') : t('home.rebuild')}
             </Button>
             <Button disabled={rebuilding} onClick={() => setSheet(null)}>{t('rebuild.notNow')}</Button>
           </ModalActions>

@@ -32,7 +32,7 @@ except ImportError:                     # mcp 1.x
 
 from . import protocol as P
 from . import catalog
-from . import backend
+from . import backend, midi
 from .cloud_tools import register_cloud_tools
 from .transport import QuadCortex, QCError
 
@@ -50,9 +50,15 @@ mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
    user's chosen device_id to connect(). Check device_info before editing.
 2. SLOT SAFETY: never build over a named preset. If the currently open slot is
    empty ("Unsaved") use IT (the user chose it); else list_empty_slots + recall.
-3. Build: find_devices for hashes -> build_preset (topology+params in one spec)
-   -> ALWAYS verify with get_current_preset (routing/split_points) + cpu_load
-   (<~85%; delete, don't bypass, to save CPU).
+3. Build: find_devices for exact models and hashes -> build_preset -> verify
+   with get_current_preset (routing, splits, parameters, scenes). Check cpu_load
+   when telemetry is available (<~85%; removing blocks saves DSP). Use model
+   hashes to write and read cabinet HPF/LPF in Hz; their taper is model-specific.
+   Voice the cuts for each cab and scene. For studio-style sounds, keep stereo
+   time effects after mono cab blocks. If a reference amp or pedal is missing,
+   name the substitute and the response or controls that make it a match.
+   For an existing grid use move_block into empty cells to keep the block's
+   scene values and bypass. Check routing again after a cross-row move.
 4. Scenes A-H store per-block parameter and bypass values, including delays.
    Use set_block_bypass(scenes=[...]) and set_parameter_scenes. Supply device_hash
    with display-unit values; without it, pass wire values. Label scenes with
@@ -61,6 +67,19 @@ mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
    WOW — its PEDAL is a % whose span follows MODE; never guess the %.
 5. Stereo multi-amp: pan branch lanes with set_lane_output (~0.3/0.7), drop lane
    volumes ~0.5 so the parallel sum doesn't clip.
+   In a four-row serial path, use set_splitter_balance(balance=1) on the
+   no-merge handoffs to rows 2 and 4. A centered split attenuates the B feed.
+   Set the amp's response first. On US TWN Normal and US DLX Normal, VOLUME
+   sets preamp drive. On Solo 100 Crunch Normal, GAIN and MASTER set the
+   preamp and power-amp response. Amp OUTPUT sets the level into the cab.
+   Cab mic LEVEL sets the mic blend. Cab OUTPUT VOLUME trims the entire cab
+   before subsequent effects. Final lane
+   VOLUME trims the finished sound. set_lane_output_scenes sets it in dB per
+   scene. Higher-gain scenes often need less output. Compare the same DI in
+   LUFS, check true peaks separately, and verify after trimming. Use
+   level_scenes(trim='lane', peak_ceiling_dbtp=...) for a shared LUFS target
+   under a requested peak ceiling on a single final output lane. Run
+   dry_run=True for the first pass.
 6. Save: save_preset / save_preset_as (File CREATE; guarded against clobbering).
    A success string is not proof — verify via current_preset_position + read.
 7. CorOS 4.1+ only: load_device_preset(row, col, name) drops a whole dialled-in
@@ -78,6 +97,13 @@ mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
    needs confirm=True; keep the `previous` snapshot it returns, since that is
    the only way back. get_tempo reads preset tempo + external MIDI-clock BPM.
    Ask before changing anything global; it is not undone by reloading a preset.
+   On CorOS 4.2, read get_midi_settings before set_midi_settings and get_preset_midi_out
+   before set_preset_midi_out. midi_control and midi_clip preview before sending.
+   Use main_menu for shortcuts and device_parameters for model options.
+   For DAW setup, use midi_guide for routing, sync and the 4.2 CC map.
+   Use midi_daw_check to inspect a connected rig and midi_preset_address for
+   exact bank/program events. Pass mini=True for ATMA. Never assume a DAW's
+   displayed program numbering or send a command just to explain it.
 10. Cortex Cloud tools work without a USB connection. On macOS and Windows, sign
     in privately through Patchbay or run `qc-mcp cloud login` in a terminal.
     Standalone MCP can reuse that session with Patchbay closed. On Linux, use
@@ -270,11 +296,8 @@ def _app_running(pattern):
 def _cortex_running():
     """Is the stock Cortex Control (which holds the HID device) running?"""
     if sys.platform == "darwin":
-        import subprocess
-        # Match the executable name so commands inspecting the bundle do not
-        # appear to be a running instance.
-        return subprocess.run(["pgrep", "-x", "Cortex Control"],
-                              capture_output=True, timeout=2).returncode == 0
+        from .daemon import _cortex_pid
+        return _cortex_pid() is not None
     return _app_running("Cortex Control.app" if sys.platform != "win32"
                         else "Cortex Control.exe")
 
@@ -310,11 +333,15 @@ def _quit_cortex():
     import subprocess, time
     if sys.platform == "win32":
         # /IM matches the image name; try both spellings the installer has used.
-        for image in ("Cortex Control.exe", "CortexControl.exe"):
+        for image in ("Quad Cortex Control.exe", "QuadCortexControl.exe", "Cortex Control.exe", "CortexControl.exe"):
             subprocess.run(["taskkill", "/IM", image], capture_output=True)
     else:
-        subprocess.run(["osascript", "-e", 'quit app "Cortex Control"'],
-                       capture_output=True)
+        from .daemon import _cortex_pid
+        pid = _cortex_pid()
+        if pid is not None:
+            subprocess.run(["osascript", "-l", "JavaScript", "-e",
+                            f"ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}).terminate"],
+                           capture_output=True)
     time.sleep(3)
 
 
@@ -326,7 +353,9 @@ def _launch_bridge(timeout_s=45):
         return _NO_BRIDGE
     if sys.platform == "win32":
         # Nothing to instrument: start the stock app, then open our own handle.
-        app = r"C:\Program Files\Neural DSP\Cortex Control\Cortex Control.exe"
+        app = r"C:\Program Files\Neural DSP\Quad Cortex Control\Quad Cortex Control.exe"
+        if not os.path.exists(app):
+            app = r"C:\Program Files\Neural DSP\Cortex Control\Cortex Control.exe"
         if not os.path.exists(app):
             return f"Cortex Control not found at {app}"
         cmd = [app]
@@ -412,6 +441,7 @@ def _fields(msg):
 def _summary_params(model, info):
     cparams = info.get("params", [])
     params, scenes, expression, indices = {}, {}, {}, {}
+    assigned = []
     raw_params = {}
     for pos, p in enumerate(model.params):
         name = (cparams[pos]["name"] if pos < len(cparams) else None) or f"param_{pos}"
@@ -436,6 +466,8 @@ def _summary_params(model, info):
             params[name] = vals[0]
         if p.scene_mode or len(vals) > 1:
             scenes[name] = vals
+        if p.scene_mode:
+            assigned.append(name)
     out = {"params": params, "param_indices": indices}
     if raw_params:
         out["raw_params"] = raw_params
@@ -444,6 +476,7 @@ def _summary_params(model, info):
         out["semitones"] = pitch
     if scenes:
         out["scene_params"] = scenes
+        out["scene_assigned_parameters"] = assigned
     if expression:
         out["expression"] = expression
     return out
@@ -696,7 +729,8 @@ def get_current_preset() -> dict:
     """Read the currently loaded preset and its full signal chain (blocks, grid
     positions, and tweaked parameters) directly from the device — the same full
     state Cortex Control loads on boot. A block's raw_params lists parameters
-    returned as wire values when display conversion fails. Read-only."""
+    returned as wire values when display conversion fails. scene_assigned_parameters
+    gives the actual assignment flags, including for lane sub-blocks. Read-only."""
     qc = _conn()
     bp = qc.get_current_preset()
     if bp is None:
@@ -721,7 +755,10 @@ def get_preset_midi_out() -> dict:
         return {"note": "no preset returned; device may be mid-load — retry."}
     if qc.get_setlist_position() != position:
         return {"error": "The active preset changed during the MIDI Out read; retry."}
-    return {**describe_midi_out(bp), "preset_position": position}
+    result = {**describe_midi_out(bp), "preset_position": position}
+    if qc.protocol_version == "4.2":
+        result["message_types"] = midi.TYPES
+    return result
 
 
 @mcp.tool()
@@ -742,6 +779,197 @@ def set_preset_midi_out_value(preset_name: str, source: int, slot: int,
             preset_name, source, slot, expected, value, preset_position)
     except QCError as exc:
         return {"error": str(exc)}
+
+
+@mcp.tool()
+def midi_guide(topic: str = "all", mini: bool = False) -> dict:
+    """Offline CorOS 4.2 MIDI reference for DAW integration. Choose all, setup,
+    settings, presets, cc, grid, clock, out, daw (Ableton Live, Logic Pro, REAPER),
+    troubleshooting or links. Set mini=True for Mini switch pages and banks.
+    No connection or MIDI messages required."""
+    from .midi_guide import guide
+    return guide(topic, mini)
+
+
+@mcp.tool()
+def midi_preset_address(slot: str, setlist: int, channel: int = 1, mini: bool = False) -> dict:
+    """Offline MIDI calculator for a display slot like 17B. Setlist 0 factory,
+    1 My Presets, 2–12 user. Use mini=True for banks of four. Returns the
+    ordered CC0, CC32 and PC messages and one-based DAW equivalents. Sends nothing."""
+    from .midi_guide import address
+    try:
+        return address(slot, setlist, channel, mini)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def midi_daw_check(channel: int = 1, clock_source: str = "none") -> dict:
+    """Read-only 4.2 DAW checks. Inspect QC MIDI ports, channel, Thru and clock.
+    Set clock_source to daw, qc or none. Cannot inspect DAW track routing.
+    No MIDI messages are sent and no settings are changed."""
+    if not 1 <= channel <= 16 or clock_source not in ("daw", "qc", "none"):
+        return {"error": "Use channel 1–16 and clock_source daw, qc or none"}
+    qc = _conn()
+    try:
+        cfg = midi.settings(qc)
+    except QCError as exc:
+        return {"error": str(exc)}
+    issues = []
+    ports = {}
+    try:
+        ports = midi.host_ports()
+        for label, names in ports.items():
+            if len(names) != 1:
+                issues.append(f"Expected one QC port for {label}. Check USB and OS MIDI routing.")
+    except (ImportError, RuntimeError, OSError) as exc:
+        issues.append(f"Cannot inspect host ports. Check the midi extra and OS MIDI service. {exc}")
+    if not cfg["midi_over_usb"]:
+        issues.append("Enable MIDI over USB for a USB DAW connection.")
+    if cfg["midi_channel"] not in (0, channel):
+        issues.append(f"Route DAW output to QC channel {cfg['midi_channel']}.")
+    if cfg["midi_thru"]:
+        issues.append("Check Thru and DAW echo. MCP USB sends require Thru off.")
+    incoming = cfg["midi_clock_in_enabled"]
+    outgoing = cfg["midi_clock_out"] in (2, 3)
+    tempo = get_tempo()
+    if incoming and outgoing:
+        issues.append("Both clock directions are enabled. Check for a feedback loop.")
+    if clock_source == "daw":
+        if not incoming:
+            issues.append("Enable QC clock input and send MIDI Clock from the DAW.")
+        if not tempo.get("external_clock_present"):
+            issues.append("No incoming tempo detected. Start DAW transport and recheck.")
+        if tempo.get("external_midi_clock_out_of_range"):
+            issues.append("Incoming tempo is outside the QC range.")
+    if clock_source == "qc" and (not outgoing or incoming):
+        issues.append("Select USB clock output and disable clock input on the QC.")
+    if clock_source == "qc" and not cfg["internal_midi_clock_enabled"]:
+        issues.append("Enable the QC internal clock to supply tempo.")
+    return {"device": qc.device_type, "firmware": qc.firmware, "settings": cfg,
+            "ports": ports, "tempo": tempo, "issues": issues}
+
+
+@mcp.tool()
+def get_midi_settings() -> dict:
+    """Read global CorOS 4.2 MIDI IN/OUT settings. Keep the result as expected
+    for set_midi_settings. Channel 0 is Omni. Clock output 0/1/2/3 is off/DIN/USB/both.
+    MIDI Thru 0/1/2 is off/on/merge."""
+    try:
+        return midi.settings(_conn())
+    except QCError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def set_midi_settings(expected: dict, changes: dict, confirm: bool = False) -> dict:
+    """WRITE global CorOS 4.2 MIDI settings. Pass the entire get_midi_settings
+    result as expected, and just changed keys in changes. midi_channel 0–16,
+    midi_clock_out 0–3, midi_thru 0–2, or booleans midi_over_usb,
+    ignore_duplicate_pc, internal_midi_clock_enabled and midi_clock_in_enabled.
+    These persist independently of preset saves. Keep previous for restoration."""
+    if not confirm:
+        return {"error": "Set confirm=True to change global MIDI settings"}
+    try:
+        return midi.update_settings(_conn(), expected, changes)
+    except QCError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def set_preset_midi_out(preset_name: str, preset_position: dict, source: int, slot: int,
+                        expected: dict[str, int], message: dict, confirm: bool = False) -> dict:
+    """WRITE one working-preset MIDI Out slot on 4.2 without saving. Pass the
+    identity and expected five raw slot fields from get_preset_midi_out. Source
+    -1=load, 0–7=A–H, 8–9=EXP. Slots 0–11. message uses kind and channel 1–16.
+    cc_absolute adds cc and value (EXP uses minimum, maximum instead of value).
+    Footswitches also accept cc_toggle with cc, minimum, maximum or cc_relative
+    with cc for encoder turns. pc uses bank_msb, bank_lsb and program (null=Off).
+    Use {"kind":"none"} alone to clear. Readback verifies both message lists.
+    For CC Relative only, param2 tracks the last encoder turn. Pass the original
+    five fields even after turning the encoder. Other assignment changes abort."""
+    if not confirm:
+        return {"error": "Set confirm=True to edit a MIDI slot"}
+    try:
+        return _conn().edit_midi_slot(preset_name, source, slot, expected, preset_position,
+                                      message=message)
+    except QCError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def send_midi_cc(controller: int, value: int, channel: int = 1, confirm: bool = False) -> dict:
+    """WRITE a MIDI Control Change to the connected 4.2 QC over USB.
+    Controller and value are 0–127. Some CCs change global settings or presets.
+    Returns transmission status only. Requires one QC with MIDI Thru off."""
+    if not confirm or not (0 <= controller <= 127 and 0 <= value <= 127):
+        return {"error": "Provide controller and value 0–127 and confirm=True"}
+    try:
+        return midi.send(_conn(), [(0, [0xB0, controller, value])], channel)
+    except (QCError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def send_midi_pc(program: int, channel: int = 1, bank_msb: int | None = None,
+                 bank_lsb: int | None = None, confirm: bool = False) -> dict:
+    """WRITE a USB MIDI Program Change (0–127), optionally preceded by Bank
+    Select CC 0 (group 0–1) and CC 32 (setlist 0–12). Switches the loaded preset."""
+    if (not confirm or not 0 <= program <= 127 or bank_msb is not None and bank_msb not in range(2)
+            or bank_lsb is not None and bank_lsb not in range(13)):
+        return {"error": "Check program, bank numbers and confirm=True"}
+    events = [(0, [0xB0, cc, v]) for cc, v in ((0, bank_msb), (32, bank_lsb)) if v is not None]
+    try:
+        return midi.send(_conn(), events + [(0, [0xC0, program])], channel)
+    except (QCError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def midi_control(action: str, row: int | None = None, column: int | None = None,
+                 enabled: bool | None = None, channel: int = 1, confirm: bool = False) -> dict:
+    """WRITE via USB MIDI on 4.2. Actions previous/next step through a setlist
+    (CC63). looper_editor opens/closes Looper X (CC48). gate, block, mute and
+    solo use CC65–68 and zero-based row 0–3, column 0–7 for block. enabled=True
+    turns on the gate, block, mute, solo or editor. False bypasses or disables.
+    Without confirmation, preview the CC only. Sending does not prove a state change."""
+    try:
+        cc, value = midi.control(action, row, column, enabled)
+    except QCError as exc:
+        return {"error": str(exc)}
+    if not confirm:
+        return {"controller": cc, "value": value, "sent": 0}
+    return send_midi_cc(cc, value, channel, confirm=True)
+
+
+@mcp.tool()
+def midi_clip(data_base64: str, channel: int | None = None, confirm: bool = False) -> dict:
+    """Preview a base64-encoded .mid command clip (CC/PC only). WRITE with
+    confirm=True to play to the QC using file timing. Optionally remap channels.
+    Inspect before sending. Clips can change presets and global settings."""
+    try:
+        events = midi.clip_events(data_base64)
+        if not confirm:
+            return {"sent": 0, "events": events, "duration": events[-1][0]}
+        return midi.send(_conn(), events, channel)
+    except (QCError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
+def main_menu(category: str | None = None, item: str | None = None, pinned: bool | None = None,
+              remember: bool = False, confirm: bool = False) -> dict:
+    """Inspect the 4.2 QC main menu from the grid or menu. Temporarily navigates
+    the touchscreen and restores the original category. WRITE with confirm=True
+    and remember=True to keep a category, or specify an exact item and pinned=True
+    in its source category to pin. Use category=Pinned and pinned=False to remove."""
+    from .qc_menu import main_menu as operate
+    if (item or pinned is not None or remember) and not confirm:
+        return {"error": "Set confirm=True to edit shortcuts or the remembered category"}
+    try:
+        return operate(_conn(), category, item, pinned, remember)
+    except (QCError, ValueError, KeyError, StopIteration) as exc:
+        return {"error": str(exc) or "Unrecognized QC menu layout"}
 
 
 @mcp.tool()
@@ -1264,12 +1492,16 @@ def level_preset(target_lufs: float = -18.0, metric: str = "lufs",
 @mcp.tool()
 def level_scenes(target_lufs: float = -18.0, scenes: list = None,
                  metric: str = "lufs", tolerance: float = 0.5, row: int = 0,
-                 di_path: str = "", save: bool = False, dry_run: bool = False) -> dict:
+                 di_path: str = "", save: bool = False, dry_run: bool = False,
+                 trim: str = "gain", peak_ceiling_dbtp: float | None = None) -> dict:
     """LEVEL each SCENE of the current preset independently.
 
-    Measures every requested scene (default: all 8), then writes the per-scene values of
-    the Gain block's LEVEL in one pass. Scenes whose switch the device does not confirm,
-    or that cannot be measured, are reported as skipped and left untouched.
+    WRITE unless dry_run=True. Measures selected scenes (default: all eight). trim='lane'
+    writes the final lane's scene Volume without using a grid cell; trim='gain' keeps the
+    trailing Gain block workflow. Lane trim requires one final output lane.
+    Unmeasurable scenes are skipped. A failed scene switch
+    stops the write. peak_ceiling_dbtp (LUFS only, at most -1) lowers the shared target
+    as needed for the most dynamic measured scene. Measure again to check the result.
 
     Per-scene values require the parameter to be assigned to scenes first; that is done
     for you. Returns to the original scene if the same preset is still active."""
@@ -1282,7 +1514,8 @@ def level_scenes(target_lufs: float = -18.0, scenes: list = None,
         expected = leveling.require_active(qc)
         out = leveling.level_scenes(qc, scenes=scenes, target=target_lufs,
                                     metric=metric, tolerance=tolerance, row=row,
-                                    di_path=di_path or None, dry_run=dry_run, expected=expected)
+                                    di_path=di_path or None, dry_run=dry_run, expected=expected,
+                                    trim=trim, peak_ceiling_dbtp=peak_ceiling_dbtp)
     except Exception as e:
         return {"error": str(e)}
     if save and out.get("written") and not out.get("error"):
@@ -1486,7 +1719,7 @@ def _input_type_name(value):
 def get_io_settings() -> dict:
     """Read the hardware I/O port settings: inputs (level, type, impedance/Z-mode,
     ground lift, plugged), outputs (level, mute, ground lift), headphones, USB,
-    and input/output pairing.
+    input/output pairing and MIDI settings on 4.2.
 
     Input type is 0.0=Instrument or 1.0=Mic on the full-size Quad Cortex combo
     inputs. Other devices report the raw value when present."""
@@ -1508,7 +1741,7 @@ def get_io_settings() -> dict:
         return {"port": p.output_port_id, "plugged": p.plugged,
                 "level": round(p.level, 3), "mute": p.mute,
                 "ground_lift": bool(p.ground_lift)}
-    return {
+    result = {
         "input_pairing_xlr1_2": io.xlr1_2_linked,
         "output_pairing_3_4": io.out3_4_linked,
         "inputs": [ins(p) for p in s.in_port],
@@ -1518,6 +1751,12 @@ def get_io_settings() -> dict:
         "usb": ({"level": round(s.usb_port.level, 3),
                  "dry_wet": round(s.usb_port.dry_wet, 3)} if s.HasField("usb_port") else None),
     }
+    if qc.protocol_version == "4.2" and qc.protocol_version_verified:
+        try:
+            result["midi"] = midi.settings(qc)
+        except QCError as exc:
+            result["midi_error"] = str(exc)
+    return result
 
 
 def _norm(model_hash, param_index, display_value):
@@ -1561,6 +1800,9 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
                   for block in chain.get("blocks", [])]
         chains.append((chain, blocks))
     qc = _conn()
+    for _, blocks in chains:
+        for block, _ in blocks:
+            catalog.require_model(block["hash"])
     if clear:
         qc.clear_grid()
         import time
@@ -1590,6 +1832,7 @@ def add_block(row: int, column: int, device_hash: int, params: dict = None) -> s
     index: DISPLAY value}. Use find_devices for hashes."""
     wire = _wire_parameters(device_hash, params)
     qc = _conn()
+    catalog.require_model(device_hash)
     qc.add_block(device_hash, row=row, column=column)
     import time
     for index, value in wire:
@@ -1658,6 +1901,19 @@ def add_split(row: int, split_col: int = 0, mix_col: int = -1) -> str:
 
 
 @mcp.tool()
+def set_splitter_balance(row: int, balance: float) -> dict:
+    """WRITE and verify an existing Balance splitter on grid row 0 or 2.
+    0 sends to A, 0.5 centers, and 1 sends to B. Use 1 for a serial handoff
+    to the next row; center attenuates the branch. Does not change the routing,
+    splitter type, or other controls. Save separately to persist the edit."""
+    try:
+        value = _conn().set_splitter_balance(row, balance)
+    except QCError as exc:
+        return {"error": str(exc)}
+    return {"row": row, "balance": value}
+
+
+@mcp.tool()
 def set_lane_routing(row: int, in_portid: int = None, out_portid: int = None) -> str:
     """WRITE: set a grid lane's input/output routing (portids). in=1 main input, out=19
     main output; 0 = idle. Mirrors clear_grid's clean routing."""
@@ -1671,7 +1927,9 @@ def set_lane_output(row: int, pan: float = None, volume: float = None,
     """WRITE: set a grid lane's output (Lane Output Control): pan (0.0=hard L, 0.5=
     center, 1.0=hard R), volume (0.0-1.0), mute, solo. For a STEREO multi-amp blend,
     pan the parallel BRANCH amp lanes (e.g. one ~0.3 left, one ~0.7 right) and leave
-    the main/output row centered — panning the output row pans the whole mix."""
+    the main/output row centered — panning the output row pans the whole mix.
+    A scene-assigned control takes the value on the active scene. For explicit scene
+    Volume edits in dB, use set_lane_output_scenes."""
     qc = _conn()
     import time
     # LaneOutputControl param order: VOLUME=0, PAN=1, MUTE=2, SOLO=3
@@ -1687,6 +1945,24 @@ def set_lane_output(row: int, pan: float = None, volume: float = None,
             done[{0: "volume", 1: "pan", 2: "mute", 3: "solo"}[idx]] = float(val)
             time.sleep(0.05)
     return f"Set lane {row} output {done}."
+
+
+@mcp.tool()
+def set_lane_output_scenes(row: int, values_db: list[float | None]) -> dict:
+    """WRITE and verify a final lane Volume in dB for scenes A–H.
+    Pass one to eight values in order, within -40 to +12 dB. Use null to skip
+    a scene. Assigns Volume to scenes if needed and restores the active scene.
+    This trims the finished signal after the effects and does not save the preset."""
+    lo, hi = catalog.SYMBOLIC["MIN_MIXER_DB"], catalog.SYMBOLIC["MAX_MIXER_DB"]
+    changes = {i: v for i, v in enumerate(values_db) if v is not None}
+    if not changes or len(values_db) > 8 or any(not lo <= v <= hi for v in changes.values()):
+        return {"error": f"specify up to eight scene values in {lo:g} to {hi:g} dB"}
+    try:
+        wire = {i: catalog.to_norm(23000, 0, v) for i, v in changes.items()}
+        result = _conn().set_lane_volume_scenes(row, wire)
+    except QCError as exc:
+        return {"error": str(exc)}
+    return {"row": row, "volume_db": [round(catalog.to_display(23000, 0, v), 3) for v in result]}
 
 
 @mcp.tool()
@@ -1819,6 +2095,19 @@ def remove_block(row: int, column: int) -> str:
     """WRITE: remove the block at grid (row, column)."""
     _conn().delete_block(row, column)
     return f"Removed block at row{row} col{column}."
+
+
+@mcp.tool()
+def move_block(from_row: int, from_column: int, to_row: int, to_column: int) -> dict:
+    """WRITE: move a block to an empty grid cell using native GridMove.
+    Rows 0–3 and columns 0–7 are zero-based. Verifies the block, parameters,
+    scene bypass and stomp assignment at the destination. Recheck routing
+    after cross-row moves and save separately to persist the edit."""
+    try:
+        model = _conn().move_block(from_row, from_column, to_row, to_column)
+    except QCError as exc:
+        return {"error": str(exc)}
+    return {"model_hash": model, "name": catalog.name_of(model), "row": to_row, "column": to_column}
 
 
 @mcp.tool()
@@ -1996,6 +2285,23 @@ def find_devices(query: str = "", category: str = "", limit: int = 25) -> list:
             row["semitones"] = hint
         out.append(row)
     return out
+
+
+@mcp.tool()
+def device_parameters(device_hash: int) -> dict:
+    """List a model's zero-based parameter indices, units, ranges and named
+    options. Use the hash from find_devices. Dynamic choices depend on routing.
+    Hidden slots, meters and placeholders are not ordinary editable controls."""
+    model = catalog.lookup(device_hash)
+    if not model:
+        return {"error": "No such model in the active firmware catalog"}
+    params = []
+    for i, p in enumerate(model["params"]):
+        entry = {k: v for k, v in p.items() if v and k != "step_names"}
+        if p["step_names"]:
+            entry["options"] = p["step_names"].split(",")
+        params.append({"index": i, **entry})
+    return {"hash": device_hash, "name": model["name"], "parameters": params}
 
 
 def _semitone_hint(block_hash):
@@ -2429,13 +2735,23 @@ def _io_snapshot(qc):
             or not settings.hp_port.hp_feed
             or any(not feed.output_port_id or not math.isfinite(feed.level) for feed in settings.hp_port.hp_feed)
             or not has_values(settings.usb_port, ("level", "hp_select", "dry_wet"))
-            or not has_values(settings.midi_port, ("midi_thru",))
             or len(settings.exp_port) != 2 or {p.exp_port_id for p in settings.exp_port} != {1, 2}
             or any(not has_values(p, ("level", "calibrating")) for p in settings.exp_port)):
         return {"error": "incomplete or invalid I/O snapshot for undo"}
+    # 4.2 moved MIDI Thru to GeneralSettings and reused port field 5 for pedals.
+    if "midi_port" in settings.DESCRIPTOR.fields_by_name:
+        if not has_values(settings.midi_port, ("midi_thru",)):
+            return {"error": "incomplete or invalid MIDI snapshot for undo"}
+        midi = MessageToDict(settings.midi_port)
+    else:
+        general = qc.read_message("GeneralSettings", strict=True)
+        if (general is None or not general.HasField("midi_thru")
+                or general.midi_thru not in general.MidiThruMode.values()):
+            return {"error": "incomplete or invalid MIDI snapshot for undo"}
+        midi = {"midiThru": general.MidiThruMode.Name(general.midi_thru)}
     return {"in_ports": inputs, "out_ports": outputs,
             "headphones": MessageToDict(settings.hp_port), "usb": MessageToDict(settings.usb_port),
-            "midi": MessageToDict(settings.midi_port), "exp_ports": [MessageToDict(p) for p in settings.exp_port],
+            "midi": midi, "exp_ports": [MessageToDict(p) for p in settings.exp_port],
             "xlr1_2_linked": io.xlr1_2_linked, "out3_4_linked": io.out3_4_linked}
 
 

@@ -171,7 +171,7 @@ export function Prefs({ snap, onClose }: { snap: Snapshot; onClose: () => void }
           <Button size="sm" onClick={() => void act(() => window.patchbay.choosePath('repo'))}>{t('prefs.change')}</Button>
         </div>
         <div className="pref-row">
-          <div className="meta"><div className="n">Cortex Control</div><div className="d"><code>{snap.paths.show.cortex}</code></div></div>
+          <div className="meta"><div className="n">{t('check.app')}</div><div className="d"><code>{snap.paths.show.cortex}</code></div></div>
           <Button size="sm" onClick={() => void act(() => window.patchbay.choosePath('cortex'))}>{t('prefs.change')}</Button>
         </div>
       </div>

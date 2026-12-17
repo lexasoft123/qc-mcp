@@ -19,14 +19,14 @@ The measurement rig, per the Quad Cortex manual's USB channel map:
 Both ends are temporary. `reamp_routing` records the lane's original ports and puts them
 back in a `finally`, so an aborted run never leaves a preset wired to USB.
 
-Which knob gets trimmed: a `Gain` block (16005) appended to the measured lane, param 0
-LEVEL, -60..+12 dB. Never the amp master, cab or drive — those change the tone rather
-than the level. Per-scene leveling writes that same param through `set_param_scenes`,
-which assigns it to scenes first and confirms each scene switch before writing.
+Automatic trims use downstream gain: a trailing `Gain` block or the final lane's
+Volume. This preserves the signal levels feeding the amp, cab and time effects.
+Both downstream controls support independent scene values.
 """
 from __future__ import annotations
 
 import contextlib
+import math
 import time
 
 from . import loudness
@@ -293,8 +293,8 @@ class LaneVolumeTrim:
 
     Preferable when levelling a whole preset: it adds nothing to the grid, it is
     stored in the preset, and it is the same knob the QC's own OUT LEVEL shows.
-    Its range is a calibrated -40..+12 dB. It cannot carry per-scene values, so
-    scene work still goes through GainBlockTrim.
+    Its range is a calibrated -40..+12 dB. The bench reads and writes the active
+    scene when Volume has scene assignments.
     """
 
     name = "lane_volume"
@@ -508,15 +508,15 @@ def level_current(qc, target=DEFAULT_TARGET_LUFS, metric="lufs",
 
 def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
                  tolerance=DEFAULT_TOLERANCE_LU, row=0, di_path=None, dry_run=False,
-                 in_row=None, out_row=None, expected=None):
-    """Measure and trim each scene of the current preset independently.
-
-    Per-scene values only exist once the parameter is assigned to scenes, which is what
-    `set_param_scenes` does; it also confirms each scene switch before writing, because
-    a fixed sleep races the device and silently drops values.
-    """
+                 in_row=None, out_row=None, expected=None, trim="gain", peak_ceiling_dbtp=None):
+    """Measure and trim selected scenes with a final Gain block or lane Volume."""
     from . import catalog
 
+    if trim not in ("gain", "lane"):
+        raise LevelingError("trim must be 'gain' or 'lane'")
+    if peak_ceiling_dbtp is not None and (metric != "lufs" or not math.isfinite(peak_ceiling_dbtp)
+                                          or peak_ceiling_dbtp > TRUE_PEAK_CEILING_DBTP):
+        raise LevelingError("a shared peak ceiling requires LUFS and a ceiling of -1 dBTP or lower")
     wanted = list(range(MAX_SCENES)) if scenes is None else list(dict.fromkeys(scenes))
     if any(not isinstance(scene, int) or not 0 <= scene < MAX_SCENES for scene in wanted):
         raise LevelingError("scenes must be numbered 0–7")
@@ -534,9 +534,23 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
         out_row = found_out if out_row is None else out_row
     row = out_row
     out = {"target": target, "metric": metric, "row": row, "scenes": [], "written": False}
-    col = None if dry_run else find_gain_block(qc, row)
-    unity = catalog.to_norm(GAIN_HASH, GAIN_LEVEL, 0.0)
-    assigned, values = (False, [unity] * MAX_SCENES) if col is None else _trim_values(qc, row, col)
+    if trim == "lane":
+        preset = qc.get_current_preset()
+        if preset is None or [i for i, c in enumerate(preset.chains)
+                              if c.out_portid not in INTERNAL_OUT_PORTS] != [row]:
+            raise LevelingError("lane scene leveling requires one final output lane; "
+                                "measure summed outputs separately")
+        model, index = 23000, 0
+        lo, hi = catalog.SYMBOLIC["MIN_MIXER_DB"], catalog.SYMBOLIC["MAX_MIXER_DB"]
+        if not dry_run:
+            _, values = qc.lane_volume_values(row)
+    else:
+        model, index = GAIN_HASH, GAIN_LEVEL
+        lo, hi = GAIN_MIN_DB, GAIN_MAX_DB
+        if not dry_run:
+            col = find_gain_block(qc, row)
+            unity = catalog.to_norm(model, index, 0.0)
+            assigned, values = (False, [unity] * MAX_SCENES) if col is None else _trim_values(qc, row, col)
     trims = {}
     device_id = getattr(qc, "device_id", None)
     with reamp_routing(qc, in_row=in_row, out_row=out_row, expected=expected):
@@ -555,34 +569,60 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
                     continue
                 delta = _delta(res, target, metric)
                 tp = res.get("true_peak_dbtp")
-                result = {"scene": scene, "measured": _metric(res, metric),
-                          "delta_db": delta, "true_peak_dbtp": tp}
-                if delta is not None and not dry_run:
-                    base = catalog.to_display(GAIN_HASH, GAIN_LEVEL, values[scene])
-                    headroom = None if tp is None else TRUE_PEAK_CEILING_DBTP - tp
-                    if headroom is not None and delta > headroom:
-                        delta = headroom
-                        result["limited_by"] = "true_peak"
-                    want = loudness.clamp_db(base + delta, GAIN_MIN_DB, GAIN_MAX_DB)
-                    result["trim_db"] = want
-                    if abs(base - want) > tolerance:
-                        trims[scene] = catalog.to_norm(GAIN_HASH, GAIN_LEVEL, want)
-                out["scenes"].append(result)
+                if peak_ceiling_dbtp is not None and (tp is None or not math.isfinite(tp)):
+                    out["scenes"].append({"scene": scene, "skipped": "true peak unavailable"})
+                    continue
+                out["scenes"].append({"scene": scene, "measured": _metric(res, metric),
+                                      "delta_db": delta, "true_peak_dbtp": tp})
         finally:
             require_active(qc, expected)
             qc.set_scene(home)
             if not qc._await_scene(home):
                 raise LevelingError(f"could not restore scene {'ABCDEFGH'[home]}")
 
+        measured = [s for s in out["scenes"] if s.get("delta_db") is not None]
+        ceiling = TRUE_PEAK_CEILING_DBTP
+        if peak_ceiling_dbtp is not None:
+            ceiling = peak_ceiling_dbtp
+            caps = [s["measured"] + ceiling - s["true_peak_dbtp"] for s in measured
+                    if s["true_peak_dbtp"] is not None]
+            out.update(requested_target=target, peak_ceiling_dbtp=ceiling,
+                       target=min([target, *caps]))
+        for result in measured:
+            delta = result["delta_db"]
+            if peak_ceiling_dbtp is not None:
+                delta = out["target"] - result["measured"]
+                result["delta_db"] = round(delta, 2)
+            if dry_run:
+                continue
+            scene = result["scene"]
+            base = catalog.to_display(model, index, values[scene])
+            tp = result["true_peak_dbtp"]
+            headroom = None if tp is None else ceiling - tp
+            if headroom is not None and delta > headroom + 1e-8:
+                delta = headroom
+                result["limited_by"] = "true_peak"
+            want = loudness.clamp_db(base + delta, lo, hi)
+            result["trim_db"] = want
+            if abs(want - (base + delta)) > 1e-8 and peak_ceiling_dbtp is not None:
+                result["limited_by"] = "trim_range"
+            if abs(base - want) > tolerance or (peak_ceiling_dbtp is not None
+                    and headroom is not None and headroom < 0 and want < base):
+                trims[scene] = catalog.to_norm(model, index, want)
+
         if trims and not out.get("error"):
             require_active(qc, expected)
-            col, added = ensure_gain_block(qc, row)
-            out["trim_block"] = {"row": row, "column": col, "added": added}
-            if assigned:
-                qc.set_assigned_param_scenes(row, col, GAIN_LEVEL, trims, expected=expected)
+            if trim == "lane":
+                qc.set_lane_volume_scenes(row, trims, expected=expected)
+                out["trim_lane"] = {"row": row, "parameter": "VOLUME"}
             else:
-                for scene, value in trims.items():
-                    values[scene] = value
-                qc.set_param_scenes(row, col, GAIN_LEVEL, values, expected=expected)
+                col, added = ensure_gain_block(qc, row)
+                out["trim_block"] = {"row": row, "column": col, "added": added}
+                if assigned:
+                    qc.set_assigned_param_scenes(row, col, index, trims, expected=expected)
+                else:
+                    for scene, value in trims.items():
+                        values[scene] = value
+                    qc.set_param_scenes(row, col, index, values, expected=expected)
             out["written"] = True
     return out

@@ -3,16 +3,23 @@
 // cloud account, or hardware is needed.
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const vm = require('node:vm')
-const ts = require('typescript')
+const { build } = require('vite')
 
-function load(name, mocks) {
+async function load(name, mocks) {
   const file = join(__dirname, '../src/main', name + '.ts')
-  const code = ts.transpileModule(readFileSync(file, 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
-  }).outputText
+  const { output } = await build({
+    configFile: false, logLevel: 'silent',
+    build: {
+      write: false, minify: false,
+      rolldownOptions: {
+        input: file, preserveEntrySignatures: 'strict', makeAbsoluteExternalsRelative: false,
+        external: (_, importer) => !!importer, output: { format: 'cjs' }
+      }
+    }
+  })
+  const code = output[0].code
   const module = { exports: {} }
   vm.runInNewContext(code, {
     module, exports: module.exports, process, setTimeout, clearTimeout,
@@ -23,11 +30,25 @@ function load(name, mocks) {
 
 async function main() {
   const paths = { bin: '/test/.venv/qc-mcp', python: '/test/.venv/python', repo: '/test', show: {} }
+  const editors = new Set()
+  const { pathsFor } = await load('paths', {
+    electron: {}, 'node:fs': { existsSync: (file) => editors.has(file) }
+  })
+  const editor = (name) => process.platform === 'win32'
+    ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Neural DSP', name, name + '.exe')
+    : `/Applications/Neural DSP/${name}.app`
+  editors.add(editor('Cortex Control'))
+  assert.equal(pathsFor('/test').cortex, editor('Cortex Control'))
+  editors.add(editor('Quad Cortex Control'))
+  assert.equal(pathsFor('/test').cortex, editor('Quad Cortex Control'))
+  assert.equal(pathsFor('/test', '/custom').cortex, '/custom')
+  console.log('PASS editor discovery before and after the 4.2 rename')
+
   let installed = true
   let exitCode = 1
   let pythonOutput = ''
   const calls = []
-  const system = load('system', {
+  const system = await load('system', {
     '../shared/i18n/index.js': { t: (key) => key },
     './paths.js': {},
     './util.js': {
@@ -50,6 +71,27 @@ async function main() {
   pythonOutput = '{}'
   assert.equal(await system.readUsbDevices(paths), null, 'invalid discovery is not an empty inventory')
 
+  assert.match(calls[0][1][1], /from rtmidi import MidiIn, MidiOut/)
+  const installs = []
+  const { createVenv } = await load('install', {
+    './paths.js': { IS_MAC: false, UV_PYTHON: '3.12' },
+    './system.js': { backendReady: async () => false },
+    './util.js': { exists: () => true },
+    '../shared/i18n/index.js': { t: key => key },
+    'node:child_process': { spawn(_cmd, args) {
+      installs.push(args)
+      const child = new EventEmitter()
+      queueMicrotask(() => child.emit('close', args.includes('.[midi]') ? 1 : 0))
+      return child
+    } }
+  })
+  for (const python of [{ path: 'uv.exe', uv: true }, { path: 'py -3.12', uv: false }]) {
+    assert.equal(await createVenv(paths, python, () => {}), 'midi.installFailed')
+  }
+  assert.equal(installs.length, 4, 'no Windows HID-only fallback')
+  assert.ok(installs[0].includes('3.12'))
+  console.log('PASS Windows setup requires MIDI support')
+
   let ready = false
   let probes = 0
   const full = { id: 'full', model: 'Quad Cortex', serial: null }
@@ -63,7 +105,7 @@ async function main() {
     info() { return { state: 'stopped' } }
   }
   const defaults = { mode: 'auto', deviceId: null, bench: [], repo: null, cortex: null }
-  const state = load('state', {
+  const state = await load('state', {
     electron: { app: { getPreferredSystemLanguages: () => ['en'], getLocale: () => 'en' }, BrowserWindow: { getAllWindows: () => [] } },
     '../shared/i18n/index.js': { t: (key) => key, getLocale: () => 'en', setLocale: () => {}, resolveLocale: () => 'en' },
     './lock.js': { read: () => null },
@@ -110,7 +152,7 @@ async function main() {
   console.log('PASS USB selection and per-device Bench state')
 
   let endpointDevice = 'full'
-  const { Daemon: DeviceDaemon } = load('daemon', {
+  const { Daemon: DeviceDaemon } = await load('daemon', {
     './paths.js': { IS_MAC: true },
     './lock.js': { read: () => null },
     '../shared/i18n/index.js': { t: (key) => key },
@@ -144,7 +186,7 @@ async function main() {
     { error: 'Cloud session expired', signInRequired: true },
     { error: 'Cloud temporarily unavailable' }
   ]
-  const cloud = load('cloud', {
+  const cloud = await load('cloud', {
     './util.js': { exists: () => true },
     'node:child_process': { spawn(_python, args) {
       if (replies.length === 4) assert.ok(args.includes('--verify'))

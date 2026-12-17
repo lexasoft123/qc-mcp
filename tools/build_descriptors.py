@@ -20,11 +20,11 @@ from google.protobuf import descriptor_pb2
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DESCRIPTORS = os.path.join(ROOT, "src", "qc_mcp", "descriptors")
-DEFAULT_APP = "/Applications/Neural DSP/Cortex Control.app"
 KEEP = ("Preset.proto", "ProductionAutomation.proto")
 
 sys.path.insert(0, HERE)
 import extract_protos  # noqa: E402
+from cortex_app import DEFAULT_APP, executable  # noqa: E402
 
 
 def _path(version):
@@ -39,7 +39,10 @@ def _load(version):
 
 
 def build(version, app):
-    binary = os.path.join(app, "Contents", "MacOS", "Cortex Control")
+    try:
+        binary = executable(app)
+    except (OSError, KeyError, ValueError) as exc:
+        sys.exit(f"invalid Cortex Control app at {app}: {exc}")
     if not os.path.exists(binary):
         sys.exit(f"error: no Cortex Control binary at {binary}")
     app_version = _app_version(app)

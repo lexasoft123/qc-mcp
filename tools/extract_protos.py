@@ -10,7 +10,7 @@ and render human-readable .proto definitions.
 import sys
 from google.protobuf import descriptor_pb2
 
-BIN = "/Applications/Neural DSP/Cortex Control.app/Contents/MacOS/Cortex Control"
+from cortex_app import executable
 TARGET_SUFFIX = b".proto"
 
 # FileDescriptorProto top-level field numbers we expect (for end-detection).
@@ -112,9 +112,9 @@ def render(fdp):
     return "\n".join(out)
 
 
-def recover(binary_path=BIN):
+def recover(binary_path=None):
     """Return {proto_name: FileDescriptorProto} recovered from the binary."""
-    with open(binary_path, "rb") as f:
+    with open(binary_path or executable(), "rb") as f:
         data = f.read()
     seen = {}
     idx = 0
@@ -155,7 +155,7 @@ def recover(binary_path=BIN):
 
 
 def main():
-    with open(BIN, "rb") as f:
+    with open(executable(), "rb") as f:
         data = f.read()
     print(f"binary size: {len(data)} bytes", file=sys.stderr)
 

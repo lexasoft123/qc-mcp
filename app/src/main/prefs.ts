@@ -52,5 +52,5 @@ export function load(): SavedPrefs {
 export function save(p: SavedPrefs): void {
   try { writeFileSync(FILE(), JSON.stringify(p, null, 2) + '\n', 'utf8') } catch { /* read-only home */ }
   // "start at login" is a real OS setting, not just a stored flag
-  try { app.setLoginItemSettings({ openAtLogin: p.login, openAsHidden: true }) } catch { /* unsupported */ }
+  try { app.setLoginItemSettings({ openAtLogin: p.login }) } catch { /* unsupported */ }
 }

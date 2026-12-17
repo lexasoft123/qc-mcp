@@ -26,7 +26,7 @@ const toInputLevel = (r: Reply): InputLevel => ({
   clamped: r.clamped as boolean | undefined
 })
 
-export class Leveling {
+export class JsonService {
   private child: ChildProcess | null = null
   private buf = ''
   private seq = 0
@@ -34,7 +34,7 @@ export class Leveling {
   private listeners = new Set<(e: LevelEvent) => void>()
   private stderr = ''
 
-  constructor(private paths: Paths) {}
+  constructor(private paths: Paths, private readonly service: 'leveling' | 'monitor') {}
 
   setPaths(paths: Paths): void { this.paths = paths }
 
@@ -53,12 +53,14 @@ export class Leveling {
   /** Idempotent: a second start on a live bench is a no-op, not a second child. */
   start(): void {
     if (this.child) return
-    if (!exists(this.paths.bin)) {
-      this.emit({ event: 'fatal', error: t('bench.notInstalled', { bin: this.paths.bin }) })
+    const monitor = this.service === 'monitor'
+    const bin = monitor ? this.paths.python : this.paths.bin
+    if (!exists(bin)) {
+      this.emit({ event: 'fatal', error: t('bench.notInstalled', { bin }) })
       return
     }
     this.stderr = ''
-    const child = spawn(this.paths.bin, ['--leveling', '--socket', this.paths.socket], {
+    const child = spawn(bin, monitor ? ['-m', 'qc_mcp.midi_monitor'] : ['--leveling', '--socket', this.paths.socket], {
       cwd: this.paths.repo,
       stdio: ['pipe', 'pipe', 'pipe']
     })
@@ -67,7 +69,8 @@ export class Leveling {
     child.stdout?.on('data', (d: string) => this.feed(d))
     child.stderr?.on('data', (d) => { this.stderr += String(d) })
     child.on('error', (e) => { this.stderr += String(e) })
-    child.on('exit', () => {
+    child.on('close', () => {
+      if (this.child !== child) return
       this.child = null
       // Fail every in-flight call, or a renderer await hangs for ever.
       const why = this.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 300)
@@ -133,6 +136,11 @@ export class Leveling {
       }
     })
   }
+
+}
+
+export class Leveling extends JsonService {
+  constructor(paths: Paths) { super(paths, 'leveling') }
 
   // ── typed calls ───────────────────────────────────────────────────────
   //

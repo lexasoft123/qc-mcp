@@ -255,7 +255,9 @@ async function check(page, app) {
   const compact = await tableHeight(550)
   assert.ok(await page.locator('.xport-tape').evaluate(tape => {
     const wave = tape.querySelector('.wave svg').getBoundingClientRect()
-    return wave.height > 0 && wave.height <= tape.clientHeight && wave.width <= tape.clientWidth
+    const box = tape.getBoundingClientRect()
+    return wave.height > 0 && wave.width > 0 && wave.top >= box.top && wave.bottom <= box.bottom &&
+      wave.left >= box.left && wave.right <= box.right
   }), 'The compact waveform should fit its track')
   assert.ok(await tableHeight(551) >= compact, 'Taller windows should keep the same preset rows visible')
   await resize(980, 716)

@@ -101,7 +101,7 @@ and named scenes when Cortex Cloud provides them. Search works without
 opening Cortex Control or connecting a Quad Cortex.
 
 Patchbay displays 10 results per page. MCP search pages start at **0** and
-default to 20 results.
+default to 20 results, with 50 at most: Cortex Cloud refuses more.
 
 ```python
 cloud_search_presets(query="clean", page=0, size=20)
@@ -161,6 +161,30 @@ Publishing makes a capture public; unpublishing removes its public visibility.
 Deletion requires `confirm=True` and removes the cloud capture. These tools do
 not upload a new capture payload or remove a downloaded copy from the hardware.
 
+## Your presets and impulse responses
+
+```python
+cloud_my_presets(query="", page=0, size=20)
+cloud_publish_preset(product_id="<owned preset id>", published=True)
+cloud_my_irs(query="", page=0, size=20)
+cloud_upload_ir(path="C:/IRs/My cab.wav")
+```
+
+The entire WAV, including embedded metadata, is sent to Cortex Cloud. Choose
+a local PCM or floating-point WAV up to 5 MB. An uploaded IR is private and
+named after its file. Cortex Cloud refuses a name the
+account already has, and keeps the first 1024 samples. The Quad Cortex lists it under
+Cloud IRs, to be downloaded there. These tools do not upload presets.
+
+## Home, feed and people
+
+`cloud_home()` returns the titles of the website's Home sections;
+`cloud_home(section="Staff Picks")` returns one section. `cloud_feed()` returns the latest
+presets and captures of the users you follow. `cloud_people()` lists your friends (users
+following each other); `cloud_people(which="followers", username="artist")` and
+`which="followings"` list a user's. Friends are returned together on page 0.
+Followers and followings use pages of up to 50 items.
+
 ## API evidence and verification
 
 The integration follows requests and schemas shipped by the official
@@ -175,6 +199,9 @@ observed routes include:
 | Sign in / refresh | `POST /api/v1/user/signin`, `POST /api/v1/user/refresh_token` |
 | Search | `/search/v1/for/preset`, `/search/v1/for/neuralCapture`, `/search/v1/for/user` |
 | Own profile / public user | `GET /api/v1/user/profile`, `GET /api/v1/users/{username}` |
+| Home / feed | `GET /homefeed/v1`, `GET /search/v1/for/product?byFollowing=true` |
+| Own IRs / upload one | `GET /search/v1/for/impulseResponse?ownedByMe=true`, `POST /api/v1/user/products/impulse_response` (multipart, field `file`) |
+| Friends / followers / followings | `GET /api/v1/user/friends`, `GET /api/v1/users/{username}/followers`, `.../followings` |
 | Product details | `GET /api/v1/products/{id}` |
 | Queue download | `POST /api/v1/user/downloaded_products/{id}` |
 | Update owned metadata | `PUT /api/v1/user/products/{id}/metadata` |

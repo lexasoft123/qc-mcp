@@ -109,6 +109,7 @@ export function typing(e: KeyboardEvent): boolean {
   const el = e.target as HTMLElement | null
   if (!el) return false
   if (el.isContentEditable) return true
+  if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'radio') return false
   return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
 }
 

@@ -5,7 +5,10 @@ import type { Prefs } from '../shared/types.js'
 
 const FILE = (): string => join(app.getPath('userData'), 'prefs.json')
 
-export type SavedPrefs = Prefs & { deviceBenches?: Record<string, Prefs['bench']> }
+export type SavedPrefs = Prefs & {
+  deviceBenches?: Record<string, Prefs['bench']>
+  releaseNotesSeen?: string
+}
 
 export const DEFAULTS: Prefs = {
   login: false,
@@ -35,7 +38,7 @@ export const DEFAULTS: Prefs = {
   language: 'system'
 }
 
-export function load(): SavedPrefs {
+export function load(version: string): SavedPrefs {
   try {
     const saved = JSON.parse(readFileSync(FILE(), 'utf8')) as Partial<SavedPrefs>
     // 'auto' was a third mode until it was removed for naming a decision
@@ -44,13 +47,20 @@ export function load(): SavedPrefs {
     if ((saved.mode as string) === 'auto') saved.mode = 'bridge'
     if (typeof saved.deviceId !== 'string' || !saved.deviceId) saved.deviceId = null
     return { ...DEFAULTS, ...saved }
-  } catch {
-    return { ...DEFAULTS }
+  } catch (error) {
+    // Only a missing file is a first install. Never overwrite unreadable preferences.
+    const fresh = { ...DEFAULTS, releaseNotesSeen: version }
+    if (app.isPackaged && (error as NodeJS.ErrnoException).code === 'ENOENT') write(fresh)
+    return fresh
   }
 }
 
-export function save(p: SavedPrefs): void {
+export function write(p: SavedPrefs): void {
   try { writeFileSync(FILE(), JSON.stringify(p, null, 2) + '\n', 'utf8') } catch { /* read-only home */ }
+}
+
+export function save(p: SavedPrefs): void {
+  write(p)
   // "start at login" is a real OS setting, not just a stored flag
-  try { app.setLoginItemSettings({ openAtLogin: p.login, openAsHidden: true }) } catch { /* unsupported */ }
+  try { app.setLoginItemSettings({ openAtLogin: p.login }) } catch { /* unsupported */ }
 }

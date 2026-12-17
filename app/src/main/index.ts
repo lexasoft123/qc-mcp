@@ -366,6 +366,9 @@ function handlers(): void {
   ipcMain.handle('update:state', () => updater.state())
   ipcMain.handle('update:check', () => updater.check())
   ipcMain.handle('update:download', () => updater.openDownload())
+  ipcMain.handle('update:notes', () => updater.openNotes())
+  ipcMain.handle('update:telegram', () => shell.openExternal('https://t.me/qc_mcp'))
+  ipcMain.on('update:dismiss-notes', () => state.dismissNotes())
   ipcMain.on('update:install', () => { updater.install() })
 
   // ── the leveling bench ────────────────────────────────────────────────

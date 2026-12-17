@@ -50,7 +50,10 @@ function ProductDetails({ product, category, onSignInRequired }: {
   ]
   return (
     <details className="cloud-capture" onToggle={(event) => {
-      if (event.currentTarget.open && !details) void loadPreset()
+      if (event.currentTarget.open) {
+        event.currentTarget.scrollIntoView({ block: 'nearest' })
+        if (!details) void loadPreset()
+      }
     }}>
       <summary>
         <span className="cloud-capture-name">{product.name}</span>

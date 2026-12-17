@@ -15,8 +15,8 @@
 // its module evaluates, so the view is imported DYNAMICALLY below, after this
 // module body has run — a static import would let the bundler order the chunks.
 import { height, prefs, scenario, setRerender, snapOf, wait, width } from './bench-stub'
-import '@fontsource-variable/bricolage-grotesque'
-import '@fontsource-variable/martian-mono'
+import '@fontsource-variable/bricolage-grotesque/standard.css'
+import '@fontsource-variable/martian-mono/standard.css'
 import '@singz/ui/kit.css'
 import '../src/renderer/src/styles.css'
 import { useState } from 'react'

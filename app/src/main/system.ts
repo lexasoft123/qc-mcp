@@ -58,7 +58,7 @@ export async function backendReady(paths: Paths): Promise<boolean> {
   const result = await run(paths.python, [
     '-c', [
       'import inspect, keyring',
-      ...(IS_MAC ? [] : [
+      ...(IS_MAC ? ['import certifi'] : [
         'import mido, qc_mcp.midi_windows, qc_mcp.midi_usbpcap',
         'from rtmidi import MidiIn, MidiOut'
       ]),

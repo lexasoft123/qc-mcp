@@ -55,7 +55,7 @@ export function InputRail({
 
   // one loop for the life of the component; it parks itself when nothing moves
   useEffect(() => {
-    let level = SILENT, peak = SILENT, peakAt = 0, clipAt = 0
+    let level = SILENT, peak = SILENT, peakAt = 0, clipAt = -CLIP_MS
     let last = performance.now(), quietSince: number | null = null
     let raf = 0, parked = false
 

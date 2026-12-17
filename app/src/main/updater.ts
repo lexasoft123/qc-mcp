@@ -168,6 +168,10 @@ export async function openDownload(): Promise<void> {
   await shell.openExternal(current.state === 'available' ? current.url : RELEASES_PAGE)
 }
 
+export async function openNotes(): Promise<void> {
+  await shell.openExternal(`https://github.com/${REPO}/releases/tag/v${encodeURIComponent(version())}`)
+}
+
 /**
  * Start the background checks.
  *

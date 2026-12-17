@@ -271,7 +271,7 @@ stands in for the running version.
 ## Install
 
 Download the installer for your platform from
-[Releases](https://github.com/lexasoft123/qc-mcp/releases) — `.dmg` on macOS
+[Releases](https://github.com/lexasoft123/qc-mcp/releases) — `.dmg` on macOS 13 or later
 (Apple silicon and Intel), `.exe` on Windows.
 
 The macOS `.dmg` is signed with a Developer ID certificate and notarized by
@@ -362,8 +362,8 @@ caution in the Console describes.
 ## Develop
 
 ```bash
-npm install     # electron's postinstall must run — approve it if npm asks
-npm run dev     # the app, with HMR
+npm ci          # use Node.js 24 as in CI
+npm run dev     # fetches Electron on first launch, then starts the app with HMR
 npm run build   # typecheck + bundle into out/
 npm test        # the updater's pure logic (node --test, no build step)
 npm run icons   # redraw build/icon.icns + .ico from build/icon/forge.html

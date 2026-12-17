@@ -61,7 +61,7 @@ Patchbay 不会自动保存预设。
 
 从 [Releases](https://github.com/lexasoft123/qc-mcp/releases) 下载对应平台的安装包：
 
-- **macOS**：`.dmg`（Apple 芯片和 Intel 各一个）。已用 Developer ID 签名并经过 Apple
+- **macOS 13 及以上版本**：`.dmg`（Apple 芯片和 Intel 各一个）。已用 Developer ID 签名并经过 Apple
   公证，双击即可打开，不会有警告。
 - **Windows**：`.exe`。**尚未签名**，SmartScreen 会拦一下：点"更多信息"→"仍要运行"。
   之后自动更新下载的安装包也是如此。

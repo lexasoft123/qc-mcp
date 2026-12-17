@@ -160,8 +160,16 @@ up inside a signed bundle. Bump both together.
 3. Upload artifacts on every run.
 4. On a `v*` tag only, create the release and attach the dmg/exe, the
    blockmaps, and `latest.yml`. A hyphenated tag (`v0.2.0-rc1`) is marked
-   prerelease. `docs/release-notes/<tag>.md`, if present, supplies the title
-   (first line) and body.
+   prerelease. `docs/release-notes/<tag>.md` supplies the title (first line)
+   and body. This file is optional for prereleases.
+
+For each stable tag, prepend the version and highlight IDs to
+`app/src/shared/releases.ts`. Add the titles and descriptions to both
+`app/src/shared/i18n` dictionaries and choose icons in `modals/WhatsNew.tsx`.
+Patchbay bundles those highlights for offline reading. Set the app version
+and run `npm run check:changelog` and `npm run build` in `app/`, then click
+the version in the bottom bar to preview. The release workflow checks again
+after applying the tag and stops before packaging if stable notes are missing.
 
 `latest.yml` is not optional decoration: it is the feed Patchbay's in-app
 updater reads on Windows, and a release published without it leaves every

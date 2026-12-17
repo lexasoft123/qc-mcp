@@ -80,6 +80,7 @@ test('a caret in a field owns the keystroke', () => {
   for (const tag of ['INPUT', 'TEXTAREA', 'SELECT']) {
     assert.equal(typing({ target: { tagName: tag } } as unknown as KeyboardEvent), true, tag)
   }
+  assert.equal(typing({ target: { tagName: 'INPUT', type: 'radio' } } as unknown as KeyboardEvent), false)
   assert.equal(typing({ target: { tagName: 'DIV', isContentEditable: true } } as unknown as KeyboardEvent), true)
   assert.equal(typing({ target: { tagName: 'BUTTON' } } as unknown as KeyboardEvent), false)
   assert.equal(typing({ target: null } as unknown as KeyboardEvent), false)

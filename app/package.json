@@ -7,10 +7,13 @@
   "license": "MIT",
   "main": "./out/main/index.js",
   "scripts": {
+    "predev": "install-electron",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
+    "prestart": "install-electron",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.test.json",
+    "check:changelog": "node --import ./tests/hooks.mjs --test tests/release-notes.test.ts",
     "test": "node --import ./tests/hooks.mjs --test \"tests/**/*.test.ts\" && node scripts/test-backend.cjs",
     "dist": "npm run fetch:uv && npm run build && electron-builder --publish never",
     "dist:mac": "npm run fetch:uv && npm run build && electron-builder --mac dmg:arm64 --publish never && electron-builder --mac dmg:x64 --publish never",

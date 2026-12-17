@@ -15,7 +15,7 @@ import { AppWindow, Bubble, Device, PatchCable } from './Icons.js'
  * mode WILL open, so pressing Connect holds no surprise.
  *
  * The route also carries a colour, and it is the same colour its tile wears
- * below: green where the device is shared, coral where Patchbay takes it alone.
+ * below: green where the device is shared, cyan where Patchbay takes it alone.
  */
 
 function Node({ tone, cap, sub, children, onClick }: {
@@ -77,9 +77,9 @@ export function SignalPath({ snap }: { snap: Snapshot }): React.JSX.Element {
         <>
           <Link lit={linked} label={t('path.through')} />
           <Node
-            tone={`cc${appUp ? ' on' : ''}`}
+            tone={`cc${linked ? ' on' : ''}`}
             cap={t('path.cortex')}
-            sub={appUp ? t('path.sessionShared') : t('path.notOpenYet')}
+            sub={linked ? t('path.sessionShared') : appUp ? t('path.running') : t('path.notOpenYet')}
             onClick={appUp ? () => { void window.patchbay.cortexFocus() } : undefined}
           >
             <AppWindow />

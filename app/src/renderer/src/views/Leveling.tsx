@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button } from '@singz/ui'
+import { Button, modalCoversApp } from '@singz/ui'
 import type {
   AutoStep, BenchSlot, LevelEvent, MeterOutput, PresetState, ReportRow, SceneRow, Snapshot
 } from '@shared/types'
@@ -638,7 +638,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   useEffect(() => {
     const key = shortcut
     const onKey = (e: KeyboardEvent): void => {
-      if (typing(e) || e.repeat) return
+      if (modalCoversApp() || typing(e) || e.repeat) return
 
       if (matches(e, key('keys.record'))) {
         e.preventDefault()

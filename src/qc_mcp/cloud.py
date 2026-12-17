@@ -14,6 +14,8 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -68,6 +70,16 @@ def _identity_value(record, *keys):
     return values[0]
 
 
+def _tls_context():
+    """Python's default context; on macOS with certifi's root certificates too. A Python from python.org has
+    none there until its "Install Certificates" step is run, and every request fails to verify."""
+    context = ssl.create_default_context()
+    if sys.platform == "darwin":
+        import certifi
+        context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Never forward account authorization to another host (or insecure URL).
@@ -79,6 +91,7 @@ class CloudClient:
                  session_store=_DEFAULT_STORE, use_environment=True):
         self._cookies = http.cookiejar.CookieJar()
         self._opener = opener or urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_tls_context()),
             urllib.request.HTTPCookieProcessor(self._cookies), _NoRedirect())
         self._use_environment = use_environment
         self._token = access_token or (os.environ.get("QC_CLOUD_ACCESS_TOKEN", "") if use_environment else "")
@@ -286,7 +299,10 @@ class CloudClient:
                 if exc.code == 429:
                     raise CloudError("Cortex Cloud rate limit reached; try again later", status_code=429) from None
                 raise CloudError(f"Cortex Cloud request failed (HTTP {exc.code})", status_code=exc.code) from None
-            except (urllib.error.URLError, OSError, TimeoutError):
+            except (urllib.error.URLError, OSError, TimeoutError) as exc:
+                if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+                    raise CloudError("Could not verify Cortex Cloud's certificate; check this computer's "
+                                     "date and root certificates") from None
                 raise CloudError("Could not reach Cortex Cloud; check your network and retry") from None
             except (ValueError, UnicodeError):
                 raise CloudError("Cortex Cloud returned an invalid JSON response") from None

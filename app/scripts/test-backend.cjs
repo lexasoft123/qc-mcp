@@ -48,9 +48,10 @@ async function main() {
   let exitCode = 1
   let pythonOutput = ''
   const calls = []
+  const platform = { IS_MAC: true }
   const system = await load('system', {
     '../shared/i18n/index.js': { t: (key) => key },
-    './paths.js': {},
+    './paths.js': platform,
     './util.js': {
       exists: () => installed,
       run: async (...args) => { calls.push(args); return { code: exitCode, out: pythonOutput, err: 'missing dependency' } }
@@ -60,9 +61,12 @@ async function main() {
   assert.equal(await system.backendReady(paths), false)
   assert.equal(calls[0][0], paths.python)
   assert.equal(calls[0][1][0], '-c')
+  assert.match(calls[0][1][1], /import certifi/)
+  platform.IS_MAC = false
   assert.match(calls[0][1][1], /'verify' in inspect.signature\(CloudClient.status\).parameters/)
   exitCode = 0
   assert.equal(await system.backendReady(paths), true)
+  assert.doesNotMatch(calls[1][1][1], /import certifi/)
   installed = false
   assert.equal(await system.backendReady(paths), false)
   assert.equal(calls.length, 2, 'a missing environment should not spawn Python')
@@ -71,7 +75,7 @@ async function main() {
   pythonOutput = '{}'
   assert.equal(await system.readUsbDevices(paths), null, 'invalid discovery is not an empty inventory')
 
-  assert.match(calls[0][1][1], /from rtmidi import MidiIn, MidiOut/)
+  assert.match(calls[1][1][1], /from rtmidi import MidiIn, MidiOut/)
   const installs = []
   const { createVenv } = await load('install', {
     './paths.js': { IS_MAC: false, UV_PYTHON: '3.12' },
@@ -104,15 +108,36 @@ async function main() {
     setClients() {}
     info() { return { state: 'stopped' } }
   }
-  const defaults = { mode: 'auto', deviceId: null, bench: [], repo: null, cortex: null }
+  let saved
+  const app = { isPackaged: true, getPath: () => '/test', getPreferredSystemLanguages: () => ['en'], getLocale: () => 'en' }
+  const prefs = await load('prefs', {
+    electron: { app },
+    'node:fs': {
+      readFileSync() {
+        if (saved === undefined) throw Object.assign(new Error(), { code: 'ENOENT' })
+        return saved
+      },
+      writeFileSync(_path, data) { saved = data }
+    }
+  })
+  assert.equal(prefs.load('0.2.0').releaseNotesSeen, '0.2.0')
+  assert.equal(JSON.parse(saved).releaseNotesSeen, '0.2.0')
+  saved = '{broken'
+  prefs.load('0.2.0')
+  assert.equal(saved, '{broken')
+  saved = JSON.stringify({ mode: 'bridge', updates: false })
   const state = await load('state', {
-    electron: { app: { getPreferredSystemLanguages: () => ['en'], getLocale: () => 'en' }, BrowserWindow: { getAllWindows: () => [] } },
+    electron: { app, BrowserWindow: { getAllWindows: () => [] } },
+    './release-notes.js': await load('release-notes', {
+      './update-rules.js': await load('update-rules', {}),
+      '../shared/releases.js': await load('../shared/releases', {})
+    }),
     '../shared/i18n/index.js': { t: (key) => key, getLocale: () => 'en', setLocale: () => {}, resolveLocale: () => 'en' },
     './lock.js': { read: () => null },
     './updater.js': { version: () => '0.2.0' },
     './clients.js': { list: () => [] },
     './logs.js': { rate: () => 0 },
-    './prefs.js': { DEFAULTS: defaults, load: () => defaults, save: () => {} },
+    './prefs.js': prefs,
     './daemon.js': { Daemon },
     './paths.js': { IS_MAC: false, QC_PIDS: {}, QC_VID: 0, PLATFORM: 'win', findRepo: () => '/test', pathsFor: () => paths },
     './util.js': { exists: () => true },
@@ -125,7 +150,15 @@ async function main() {
     }
   })
   state.init()
-  const stale = (await state.refresh()).checks.find((check) => check.id === 'venv')
+  const first = await state.refresh()
+  assert.equal(first.unseenReleases[0].version, '0.2.0')
+  assert.equal(JSON.parse(saved).releaseNotesSeen, undefined)
+  state.dismissNotes()
+  assert.equal(state.current().unseenReleases.length, 0)
+  assert.equal(JSON.parse(saved).releaseNotesSeen, '0.2.0')
+  assert.equal(JSON.parse(saved).updates, false)
+  console.log('PASS changelog first install, upgrade and dismissal')
+  const stale = first.checks.find((check) => check.id === 'venv')
   assert.equal(stale.status, 'missing')
   assert.equal(stale.fixable, true)
   assert.match(stale.detail, /check.venv.upgrade/)

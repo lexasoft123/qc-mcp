@@ -45,8 +45,8 @@ function stagedRepo(): string | null {
   if (!existsSync(src)) return staged
   const dest = join(app.getPath('userData'), 'qc-mcp')
   const stamp = join(dest, '.staged')
-  // Refresh the staged Windows payload even for same-version upgrades.
-  const version = app.getVersion() + (IS_MAC ? '' : '-win-midi1')
+  // Refresh the staged payload even for same-version upgrades.
+  const version = app.getVersion() + (IS_MAC ? '-cloud-ca1' : '-win-midi1')
   try {
     if (!existsSync(stamp) || readFileSync(stamp, 'utf8').trim() !== version) {
       mkdirSync(dest, { recursive: true })

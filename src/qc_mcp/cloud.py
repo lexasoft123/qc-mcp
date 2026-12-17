@@ -15,11 +15,14 @@ import os
 from pathlib import Path
 import re
 import ssl
+import stat
+import struct
 import sys
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 from .cloud_session import SecureSessionStore, SessionError
 
@@ -61,6 +64,16 @@ def _segment(value):
     return urllib.parse.quote(value, safe="")
 
 
+def _brief(row):
+    """A Home entry's product or user: enough to choose it, then read it by ID or username."""
+    if not isinstance(row, dict):
+        return None
+    if row.get("type") == "user" or "username" in row:
+        return {"username": row.get("username"), "type": "user"}
+    return {"id": row.get("productId") or row.get("id"), "name": row.get("name"), "type": row.get("type"),
+            "author": row.get("authorUsername") or row.get("author_username")}
+
+
 def _identity_value(record, *keys):
     values = [record[key] for key in keys if record.get(key) not in (None, "")]
     if not values:
@@ -68,6 +81,47 @@ def _identity_value(record, *keys):
     if any(not isinstance(value, str) or not value.strip() or value != values[0] for value in values):
         raise CloudError("Cortex Cloud returned invalid or conflicting authorship information")
     return values[0]
+
+
+def _read_ir(path):
+    limit = 5_000_000
+    try:
+        # Refuse FIFOs before opening. Recheck the open handle and bound the read
+        # in case the file was replaced or grew after the initial check.
+        if not path.is_file():
+            raise CloudError("Select a regular WAV file")
+        with open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NONBLOCK", 0))) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise CloudError("Select a regular WAV file")
+            if info.st_size > limit:
+                raise CloudError("The IR file must not exceed 5 MB")
+            audio = f.read(limit + 1)
+    except OSError:
+        raise CloudError("Could not read the IR file") from None
+    if len(audio) > limit:
+        raise CloudError("The IR file must not exceed 5 MB")
+    if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE" or int.from_bytes(audio[4:8], "little") + 8 != len(audio):
+        raise CloudError("The file is not a complete WAV")
+    # Check chunk boundaries and require audio frames. Python's wave reader on
+    # supported older interpreters rejects IEEE float IRs.
+    cursor, frame = 12, 0
+    while cursor + 8 <= len(audio):
+        tag, size = struct.unpack_from("<4sI", audio, cursor)
+        cursor += 8
+        if cursor + size > len(audio):
+            break
+        if tag == b"fmt " and size >= 16:
+            encoding, channels, rate, _, frame, bits = struct.unpack_from("<HHIIHH", audio, cursor)
+            if encoding == 0xfffe and size >= 40:
+                encoding = struct.unpack_from("<H", audio, cursor + 24)[0]
+            if (encoding not in (1, 3) or not channels or not rate or not bits
+                    or frame != channels * ((bits + 7) // 8)):
+                break
+        elif tag == b"data" and frame and size and size % frame == 0:
+            return audio
+        cursor += size + (size & 1)
+    raise CloudError("Expected a WAV with complete PCM or floating-point audio frames")
 
 
 def _tls_context():
@@ -240,7 +294,8 @@ class CloudClient:
             self._clear_session_file()
         self._persist = False
 
-    def _request(self, method, path, *, params=None, data=None, auth=True, retry=True):
+    def _request(self, method, path, *, params=None, data=None, auth=True, retry=True,
+                 body=None, content_type="application/json"):
         with self._session():
             if auth and not self._token:
                 raise CloudError("Log in to Cortex Cloud first (cloud_login)", status_code=401)
@@ -252,13 +307,14 @@ class CloudClient:
                            ",".join(map(str, v)) if isinstance(v, (list, tuple)) else v
                            for k, v in params.items() if v is not None}
                 url += "?" + urllib.parse.urlencode(encoded)
-            headers = {"Content-Type": "application/json", "Accept": "application/json",
+            headers = {"Content-Type": content_type, "Accept": "application/json",
                        "User-Agent": USER_AGENT,
                        "X-Cloud-Api-Client-Type": "web-cloud",
                        "X-Cloud-Api-Client-Version": "1.0.0"}
             if auth:
                 headers["Authorization"] = "Bearer " + self._token
-            body = json.dumps(data).encode() if data is not None else None
+            if data is not None:
+                body = json.dumps(data).encode()
             req = urllib.request.Request(url, data=body, headers=headers, method=method)
             try:
                 send = getattr(self._opener, "open", self._opener)
@@ -287,7 +343,8 @@ class CloudClient:
                         raise CloudError("Cloud session expired; sign in with Patchbay or run qc-mcp cloud login") from None
                     self._token = refreshed["access_token"]
                     self._save()
-                    return self._request(method, path, params=params, data=data, retry=False)
+                    return self._request(method, path, params=params, data=data, retry=False,
+                                         body=body, content_type=content_type)
                 if exc.code == 401:
                     if auth:
                         self._expired()
@@ -367,10 +424,7 @@ class CloudClient:
         kinds = {"presets": "preset", "captures": "neuralCapture", "users": "user"}
         if category not in kinds:
             raise CloudError("category must be presets, captures, or users")
-        if isinstance(page, bool) or not isinstance(page, int) or page < 0:
-            raise CloudError("page must be a nonnegative integer")
-        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 100:
-            raise CloudError("size must be between 1 and 100")
+        self._page(page, size)
         if sort not in {"relevance", "name", "recent", "popular", "author", "device", "gain", "instrument"}:
             raise CloudError("Unsupported Cortex Cloud sort")
         if sort_dir not in {"ascending", "descending"}:
@@ -392,6 +446,83 @@ class CloudClient:
             params[scopes[scope]] = True
         return redact(self._request("GET", "/search/v1/for/" + kinds[category], params=params))
 
+    @staticmethod
+    def _page(page, size):
+        # Cortex Cloud answers a size over 50 with HTTP 400.
+        if isinstance(page, bool) or not isinstance(page, int) or page < 0:
+            raise CloudError("page must be a nonnegative integer")
+        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 50:
+            raise CloudError("size must be between 1 and 50")
+        return {"page": page, "size": size}
+
+    def home(self, section=""):
+        """The website's Home: Staff Picks, Capture Packs, featured users, latest presets and captures.
+        Without a section, only their titles and how many entries each has."""
+        reply = self._request("GET", "/homefeed/v1")
+        sections = reply.get("sections") if isinstance(reply, dict) else None
+        if not isinstance(sections, list):
+            raise CloudError("Cortex Cloud returned an unknown Home")
+        out = []
+        for part in (s for s in sections if isinstance(s, dict)):
+            entries = []
+            for entry in part.get("entries") or []:
+                if isinstance(entry, dict) and isinstance(entry.get("products"), list):
+                    entries.append({"title": entry.get("title"), "description": entry.get("description"),
+                                    "products": [b for b in map(_brief, entry["products"]) if b]})
+                elif _brief(entry):
+                    entries.append(_brief(entry))
+            out.append({"title": part.get("title"), "entries": entries})
+        if not section:
+            return {"sections": [{"title": s["title"], "entries": len(s["entries"])} for s in out]}
+        for found in out:
+            if str(found["title"]).lower() == section.lower():
+                return redact(found)
+        raise CloudError("No such section on the Home; read the titles first")
+
+    def feed(self, page=0, size=20):
+        """Presets and captures of the users the account follows, the most recent first."""
+        return redact(self._request("GET", "/search/v1/for/product", params={
+            "query": "", **self._page(page, size), "sort": "recent", "sortDir": "descending", "byFollowing": True}))
+
+    def my_irs(self, query="", page=0, size=20):
+        """The account's impulse responses."""
+        return redact(self._request("GET", "/search/v1/for/impulseResponse", params={
+            "query": query, **self._page(page, size), "sort": "recent", "sortDir": "descending", "ownedByMe": True}))
+
+    def people(self, which, username="", page=0, size=50):
+        """`friends` (the account's: users following each other), or a user's `followers` or `followings`."""
+        if which == "friends":
+            if username:
+                raise CloudError("friends are the signed-in account's only")
+            self._page(page, size)
+            if page != 0:
+                raise CloudError("Friends are returned together. Use page 0.")
+            return redact(self._request("GET", "/api/v1/user/friends"))
+        if which not in {"followers", "followings"}:
+            raise CloudError("which must be friends, followers, or followings")
+        return redact(self._request("GET", "/api/v1/users/" + _segment(username) + "/" + which,
+                                    params=self._page(page, size)))
+
+    def upload_ir(self, path):
+        """Upload one WAV impulse response to the account, private, named after its file."""
+        path = Path(path)
+        if path.suffix.lower() != ".wav" or not 1 <= len(path.stem) <= 64:
+            raise CloudError("Provide a .wav file whose name has 1 to 64 characters")
+        audio = _read_ir(path)
+        boundary = "qc-mcp-" + uuid.uuid4().hex
+        name = path.name.replace('"', "'").replace("\r", " ").replace("\n", " ")
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                "Content-Type: audio/wav\r\n\r\n").encode() + audio + f"\r\n--{boundary}--\r\n".encode()
+        try:
+            return redact(self._request("POST", "/api/v1/user/products/impulse_response", body=body,
+                                        content_type=f"multipart/form-data; boundary={boundary}"))
+        except CloudError as exc:
+            said = {409: "The account already has an IR with this name",
+                    412: "The account has no room left for IRs"}.get(exc.status_code)
+            if said is None:
+                raise
+            raise CloudError(said, status_code=exc.status_code) from None
+
     def profile(self, username=""):
         path = "/api/v1/users/" + _segment(username) if username else "/api/v1/user/profile"
         return redact(self._request("GET", path))
@@ -409,9 +540,12 @@ class CloudClient:
                                     "/api/v1/user/followings/" + _segment(username)))
 
     def _owned_capture(self, product_id):
+        return self._owned(product_id, "neural_capture", "a Neural Capture", "captures")
+
+    def _owned(self, product_id, kind, article, plural):
         product = self.product(product_id)
-        if not isinstance(product, dict) or product.get("type") != "neural_capture":
-            raise CloudError("This item is not a Neural Capture")
+        if not isinstance(product, dict) or product.get("type") != kind:
+            raise CloudError(f"This item is not {article}")
         profile = self.profile()
         if not isinstance(profile, dict):
             raise CloudError("Cortex Cloud returned an invalid user profile")
@@ -425,7 +559,7 @@ class CloudClient:
             username = _identity_value(profile, "username")
             owned = author_name is not None and author_name == username
         if not owned:
-            raise CloudError("Only your own authored captures can be managed")
+            raise CloudError(f"Only your own authored {plural} can be managed")
         return product
 
     def update_capture(self, product_id, *, name=None, description=None, tags=None,
@@ -467,6 +601,14 @@ class CloudClient:
             raise CloudError("published must be a boolean")
         with self._session():
             self._owned_capture(product_id)
+            return redact(self._request("POST" if published else "DELETE",
+                                        "/api/v1/user/products/" + _segment(product_id) + "/publish"))
+
+    def publish_preset(self, product_id, published=True):
+        if not isinstance(published, bool):
+            raise CloudError("published must be a boolean")
+        with self._session():
+            self._owned(product_id, "preset", "a preset", "presets")
             return redact(self._request("POST" if published else "DELETE",
                                         "/api/v1/user/products/" + _segment(product_id) + "/publish"))
 

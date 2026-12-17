@@ -143,12 +143,15 @@ and `qc-mcp cloud logout` to inspect or remove it. On Linux, use
 
 Use `cloud_search_presets`, `cloud_search_captures`, and `cloud_search_users` for
 discovery; `cloud_get_profile` and `cloud_get_product` for details.
+`cloud_home`, `cloud_feed`, and `cloud_people` read the website's Home, the users
+you follow, and your friends.
 `cloud_queue_download` adds a product to the account's download queue. After the
 device synchronizes, refresh `search_directory` and use `switch_preset` or
 `add_capture` to load it. Queue success alone does not verify a hardware download.
 
 `cloud_my_captures`, `cloud_update_capture`, `cloud_publish_capture`, and
-`cloud_delete_capture` manage your own captures. See
+`cloud_delete_capture` manage your own captures; `cloud_my_presets`,
+`cloud_publish_preset`, `cloud_my_irs`, and `cloud_upload_ir` your presets and IRs. See
 [docs/CORTEX-CLOUD.md](docs/CORTEX-CLOUD.md) for examples, authentication,
 profile following, and verification limits.
 
@@ -339,6 +342,9 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `cloud_login` / `cloud_status` / `cloud_logout` | account | manage the session. Use Patchbay or the terminal to enter credentials privately |
 | `cloud_search_presets` / `cloud_search_captures` / `cloud_get_product` | read | search content and inspect an item by ID |
 | `cloud_search_users` / `cloud_get_profile` / `cloud_my_captures` | read | find creators, inspect a profile or list your captures |
+| `cloud_home` / `cloud_feed` / `cloud_people` | read | the website's Home, the latest from users you follow, friends and followers |
+| `cloud_my_presets` / `cloud_my_irs` | read | list your own presets and impulse responses, private ones included |
+| `cloud_publish_preset` / `cloud_upload_ir` | **write** | make your own preset public or private, or upload a .wav IR |
 | `cloud_queue_download` / `cloud_follow_user` | **write** | queue content for the account or follow/unfollow a creator |
 | `cloud_update_capture` / `cloud_publish_capture` / `cloud_delete_capture` | **write** | edit, publish, unpublish or permanently delete your own capture |
 

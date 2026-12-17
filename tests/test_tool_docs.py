@@ -80,13 +80,15 @@ def test_instructions_cover_the_safety_rules():
 def test_cloud_tools_are_registered_and_distinguish_cloud_from_device():
     names = ("cloud_login", "cloud_logout", "cloud_status", "cloud_search_presets",
              "cloud_search_captures", "cloud_search_users", "cloud_get_profile",
-             "cloud_get_product", "cloud_my_captures", "cloud_queue_download",
+             "cloud_get_product", "cloud_my_captures", "cloud_my_presets", "cloud_my_irs", "cloud_home",
+             "cloud_feed", "cloud_people", "cloud_publish_preset", "cloud_upload_ir", "cloud_queue_download",
              "cloud_update_capture", "cloud_publish_capture", "cloud_delete_capture",
              "cloud_follow_user")
     assert all(name in TOOLS for name in names)
     for name in ("cloud_login", "cloud_logout", "cloud_queue_download",
                  "cloud_update_capture", "cloud_publish_capture",
-                 "cloud_delete_capture", "cloud_follow_user"):
+                 "cloud_delete_capture", "cloud_follow_user",
+                 "cloud_publish_preset", "cloud_upload_ir"):
         assert "WRITE" in TOOLS[name].description.upper(), name
     assert "does not prove" in TOOLS["cloud_queue_download"].description
     assert "confirm" in TOOLS["cloud_delete_capture"].description

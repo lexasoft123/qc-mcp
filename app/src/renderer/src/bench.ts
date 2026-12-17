@@ -126,6 +126,15 @@ export function attribute(sent: BenchSlot[], index: number | null, row: ReportRo
   return byPos.length === 1 ? slotId(byPos[0]) : null
 }
 
+/** The Apply count and the writes must describe the same selected presets. */
+export function applyPlan(selected: BenchSlot[], rows: Record<string, ReportRow>, proposals: Record<string, number>) {
+  return selected.flatMap((slot) => {
+    const id = slotId(slot)
+    const db = proposals[id] ?? rows[id]?.correction_db
+    return db != null && Number.isFinite(db) ? [{ slot, db, row: rows[id]?.row }] : []
+  })
+}
+
 /**
  * The one accented button.
  *

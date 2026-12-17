@@ -18,11 +18,16 @@ if (process.versions.electron) {
   require('playwright-core')._electron.launch({
     executablePath: require('electron'), args: [__filename, '--mute-audio', '--user-data-dir=' + profile]
   }).then(async app => {
-    try { await check(await app.firstWindow()) } finally { await app.close() }
+    try { await check(await app.firstWindow(), app) } finally { await app.close() }
   }).finally(() => rmSync(profile, { recursive: true, force: true }))
 }
 
-async function check(page) {
+async function check(page, app) {
+  const resize = async (width, height) => {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height])
+    await page.waitForFunction(([w, h]) =>
+      innerWidth === w && innerHeight === h, [width, height])
+  }
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
@@ -40,7 +45,7 @@ async function check(page) {
       leveling: { stop: async () => {} },
       midiRead: async () => ({
         mini: true, firmware: '4.2.0',
-        settings: { midi_thru: 2, midi_over_usb: true, midi_channel: 1, midi_clock_out: 0,
+        settings: { midi_thru: 2, midi_over_usb: true, midi_channel: 16, midi_clock_out: 0,
           midi_clock_in_enabled: false, internal_midi_clock_enabled: true, ignore_duplicate_pc: false }
       }),
       snapshot: async () => snap, onProgress() {}, cloudStatus: async () => ({}),
@@ -88,6 +93,17 @@ async function check(page) {
   await focused(settings)
   assert.equal(await page.locator('.app-content[inert]').count(), 0)
   await page.getByRole('button', { name: 'MIDI', exact: true }).click()
+  await resize(980, 716)
+  await page.getByRole('button', { name: 'Input channel · 16' }).click()
+  await focused('.m-options [aria-pressed=true]')
+  await resize(655, 473)
+  await page.waitForFunction(() => {
+    const item = document.activeElement
+    return item.closest('.m-options') && item.getBoundingClientRect().bottom <= item.closest('.view').getBoundingClientRect().bottom
+  })
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await page.locator('.m-options :focus').innerText(), '12')
+  await page.keyboard.press('Escape')
   const thru = page.getByRole('group', { name: 'MIDI Thru', exact: true })
   const merge = thru.getByRole('button', { name: 'Merge' })
   assert.ok(await merge.isDisabled())
@@ -171,16 +187,33 @@ async function check(page) {
   assert.equal(await rows.count(), 0)
   console.log('PASS offline riffs, pause, seek, play all, WAV validation, preview and removal')
 
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     let loaded = null
     const recordings = [
       { name: 'Chords · Strat', seconds: 10.5, peak: -19.71, lufs: -37 },
       { name: 'Dynamics · Les Paul', seconds: 10.4, peak: -5.13, lufs: -28 }
     ]
+    const snap = await window.patchbay.snapshot()
+    snap.devices = [{ id: 'alternate', model: 'QC Mini' }]
+    window.patchbay.selectDevice = async () => snap
+    snap.prefs.bench = Array.from({ length: 5 }, (_, position) => ({
+      folderKey: 'f', position, name: 'Preset ' + position, cloudId: '', scene: null
+    }))
+    window.trims = []
+    let emit
     Object.assign(window.patchbay.leveling, {
-      start: async () => {}, meter: async () => {}, onEvent: () => () => {},
+      start: async () => {}, meter: async () => {}, onEvent: fn => { emit = fn; return () => {} },
+      measureMany: async slots => slots.forEach(({ position, name }) => {
+        const result = position === 1 || window.failAll
+          ? { error: 'silent' } : { measured: -16, correction_db: -2 }
+        emit({ event: 'measured', row: { position, name, ...result } })
+      }),
+      applyTrim: async ({ position, db }) => {
+        window.trims.push([position, db])
+        return { row: 0, from_db: 0, db, applied_db: db }
+      },
       inputLevel: async () => ({ db: 0, minDb: -12, maxDb: 60 }),
-      state: async () => ({ folderKey: 'f', position: 1, lanes: [] }),
+      state: async () => ({ folderKey: 'f', position: 2, lanes: [] }),
       riffs: async () => ({ riffs: recordings, loaded }),
       audio: async () => ({ available: true, sample: loaded }),
       useRiff: async name => {
@@ -198,13 +231,54 @@ async function check(page) {
     await page.locator('.xport-foot.ok').filter({ hasText: 'Original DI level · ' + peak }).waitFor()
     assert.equal(await source.inputValue(), name)
   }
-  await button('Preview riffs').click()
+  await page.waitForSelector('.drw')
+  await page.locator('.device-trigger').press('Enter')
+  await page.locator('.device-list button').press('Enter')
+  await page.waitForSelector('.device-list', { state: 'detached' })
+  assert.equal(await page.locator('.drw').count(), 1)
+  const preview = button('Preview riffs')
+  await preview.press('Enter')
+  await page.waitForSelector('.riff-preview')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.riff-preview', { state: 'detached' })
+  await preview.press('Space')
   await button('Play Chug').click()
   await button('Pause Chug').waitFor()
   await page.keyboard.press('Escape')
   await page.waitForSelector('.riff-preview', { state: 'detached' })
   assert.equal(await source.inputValue(), 'Dynamics · Les Paul')
   console.log('PASS linked bench preview and dismissal')
+  const tableHeight = async h => {
+    await resize(655, h)
+    return page.locator('.bt-body').evaluate(el => el.getBoundingClientRect().height)
+  }
+  const compact = await tableHeight(550)
+  assert.ok(await tableHeight(551) >= compact, 'Taller windows should keep the same preset rows visible')
+  await resize(980, 716)
+  const measure = page.locator('.bt-head button').filter({ hasText: 'Measure all' })
+  await measure.click()
+  const apply = page.locator('.bt-head button').filter({ hasText: 'Apply' })
+  await apply.filter({ hasText: 'Apply 4' }).waitFor()
+  assert.match(await page.locator('.bt-foot-text').innerText(), /Preset 1.*silent/)
+  const trim = page.locator('.prop input').nth(2)
+  await trim.focus()
+  await resize(655, 473)
+  await page.waitForFunction(() => {
+    const field = document.activeElement.getBoundingClientRect()
+    return document.activeElement.matches('.prop input') &&
+      field.top >= document.querySelector('.bt-colhead').getBoundingClientRect().bottom + 4 &&
+      field.bottom <= document.querySelector('.bt-body').getBoundingClientRect().bottom - 4
+  })
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await trim.inputValue(), '-1.5')
+  await apply.click()
+  await page.waitForFunction(() => window.trims.length === 4)
+  assert.deepEqual(await page.evaluate(() => window.trims), [[0, -2], [2, -1.5], [3, -2], [4, -2]])
+  await page.evaluate(() => { window.failAll = true })
+  await measure.click()
+  await apply.filter({ hasText: 'Apply 0' }).waitFor()
+  assert.ok(await apply.isDisabled())
+  console.log('PASS focused controls, MIDI and trim resize, partial and failed measurements')
   assert.deepEqual(errors, [])
   console.log('PASS changelog and preferences focus, Mini MIDI Thru guard, adopted session and compact layout')
 }

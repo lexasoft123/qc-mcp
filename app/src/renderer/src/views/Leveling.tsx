@@ -5,7 +5,7 @@ import type {
 } from '@shared/types'
 import { cleanError, isLinked } from '../derive.js'
 import {
-  activeSlot, attribute, appliedIds, focusIndex, forget, isDirty, leave, markSaved, nextStep,
+  activeSlot, attribute, appliedIds, applyPlan, focusIndex, forget, isDirty, leave, markSaved, nextStep,
   note, noteApply, savePlan, saveTrim, slotId, unsavedIds
 } from '../bench.js'
 import type { Written, WrittenMap } from '../bench.js'
@@ -464,21 +464,20 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   // the buttons do. Every core action in this view was mouse-only, on a screen
   // whose whole premise is that your hands are busy.
 
-  const wanted = useCallback(
-    (): string[] => chosen ?? bench.map(slotId), [chosen, bench])
+  const selected = chosen ? bench.filter((b) => chosen.includes(slotId(b))) : bench
+  const selectedIds = selected.map(slotId)
+  const trims = applyPlan(selected, rows, proposals)
 
   const measureAll = useCallback((): void => {
-    if (busyAll || bench.length === 0) return
+    if (busyAll || !selected.length) return
     abort.current = false
-    const want = wanted()
-    const list = bench.filter((b) => want.includes(slotId(b)))
-    sent.current = list
+    sent.current = selected
     runIndex.current = null
     setRun({ kind: 'measure' }); setRows({}); setProposals({}); setError(null)
-    setRunAt({ n: 0, total: list.length })
+    setRunAt({ n: 0, total: selected.length })
     void window.patchbay.leveling
       .measureMany(
-        list.map((b) => ({
+        selected.map((b) => ({
           folder_key: b.folderKey, position: b.position, name: b.name, cloud_id: b.cloudId,
           is_factory: isFactory(b)
         })),
@@ -489,26 +488,22 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
         setRun(null); setMeasuring(null); setRunAt(null)
       })
-  }, [busyAll, bench, wanted, target, adopt])
+  }, [busyAll, selected, target, adopt])
 
   const applyAll = useCallback((): void => {
-    if (busyAll) return
+    if (busyAll || !trims.length) return
     // Clear the flag a previous Stop left set, or this run gives up on its
     // first preset for a reason nobody can see.
     abort.current = false
-    const want = wanted()
     setRun({ kind: 'apply' })
     void (async () => {
-      for (const b of bench.filter((x) => want.includes(slotId(x)))) {
+      for (const { slot: b, db, row } of trims) {
         if (abort.current) break
         const id = slotId(b)
-        const r = rows[id]
-        const db = proposals[id] ?? r?.correction_db
-        if (db === null || db === undefined) continue
         try {
           const res = await window.patchbay.leveling.applyTrim({
             folderKey: b.folderKey, position: b.position,
-            isFactory: isFactory(b), cloudId: b.cloudId, row: r?.row, db
+            isFactory: isFactory(b), cloudId: b.cloudId, row, db
           })
           if (res.error) { rowFail(b, res.error); continue }
           putWritten((w) => noteApply(w, id, res.row, res.from_db, res.db))
@@ -521,7 +516,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
       setRun(null)
     })()
-  }, [busyAll, bench, wanted, rows, proposals, rowFail, putWritten, adopt])
+  }, [busyAll, trims, rowFail, putWritten, adopt])
 
   /**
    * Save every unsaved trim — actually save it.
@@ -602,12 +597,10 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
    */
   const audition = useCallback((): void => {
     if (auditing !== null) { abort.current = true; return }
-    if (bench.length === 0) return
+    if (!selected.length) return
     abort.current = false
-    const want = wanted()
-    const list = bench.filter((b) => want.includes(slotId(b)))
     void (async () => {
-      for (const b of list) {
+      for (const b of selected) {
         if (abort.current) break
         setRun({ kind: 'audition', at: slotId(b) })
         try {
@@ -626,7 +619,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       setRun(null)
       abort.current = false
     })()
-  }, [auditing, bench, wanted, rowFail, adopt])
+  }, [auditing, selected, rowFail, adopt])
 
   const stopRun = useCallback((): void => {
     if (!busyAll && auditing === null) return
@@ -643,7 +636,12 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   useEffect(() => {
     const key = shortcut
     const onKey = (e: KeyboardEvent): void => {
-      if (!live || preview || modalCoversApp() || typing(e) || e.repeat) return
+      if (!live || preview || modalCoversApp() || typing(e) || e.repeat || e.defaultPrevented) return
+      if (e.target instanceof Element) {
+        if (e.target.closest('[data-sz-popover], [aria-expanded="true"], [role="slider"]')) return
+        const activate = e.key === ' ' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)
+        if (activate && e.target.closest('button, a[href], [role="button"], input')) return
+      }
       if (sceneBusy) {
         if (matches(e, key('keys.stopRun')) && sceneAt !== null) stopRun()
         return
@@ -719,15 +717,17 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           })
         : t('lvl.working')
       : null
-  const rowErrors = bench.map((b) => rows[slotId(b)]?.error).filter((x): x is string => Boolean(x))
+  const rowErrors = bench.flatMap((b) => {
+    const message = rows[slotId(b)]?.error
+    return message ? [b.name + ' · ' + message] : []
+  })
   const footline = error ?? (rowErrors.length ? rowErrors[rowErrors.length - 1] : null)
   const nowDb: Record<string, number> = focusId !== null && preset
     ? { ...lastLevel, [focusId]: level }
     : lastLevel
-  const selectedIds = chosen ?? bench.map(slotId)
   const primary = nextStep({
     hasTake: Boolean(sampler.sample?.path),
-    measured: bench.filter((b) => rows[slotId(b)]?.measured !== undefined).length,
+    measured: trims.length,
     selected: selectedIds.length,
     unsaved: unsavedIds(written).filter((id) => bench.some((b) => slotId(b) === id)).length,
     running: busyAll || auditing !== null
@@ -780,6 +780,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           written={written}
           proposals={proposals}
           selected={selectedIds}
+          applyCount={trims.length}
           focusId={focusId}
           primary={primary}
           pendingId={pendingId}
@@ -796,8 +797,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           canSaveRow={(id) => id === focusId && dirty && busy === null && !busyAll}
           onAutoSave={(on) => void act(() => window.patchbay.setPrefs({ benchAutoSave: on }))}
           onToggle={(id) => {
-            const now = chosen ?? bench.map(slotId)
-            setChosen(now.includes(id) ? now.filter((p) => p !== id) : [...now, id])
+            setChosen(selectedIds.includes(id) ? selectedIds.filter((p) => p !== id) : [...selectedIds, id])
           }}
           onPropose={(id, db) => setProposals((p) => ({ ...p, [id]: db }))}
           onNudge={(id, by) => setProposals((p) => {

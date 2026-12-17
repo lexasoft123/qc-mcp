@@ -253,6 +253,10 @@ async function check(page, app) {
     return page.locator('.bt-body').evaluate(el => el.getBoundingClientRect().height)
   }
   const compact = await tableHeight(550)
+  assert.ok(await page.locator('.xport-tape').evaluate(tape => {
+    const wave = tape.querySelector('.wave svg').getBoundingClientRect()
+    return wave.height > 0 && wave.height <= tape.clientHeight && wave.width <= tape.clientWidth
+  }), 'The compact waveform should fit its track')
   assert.ok(await tableHeight(551) >= compact, 'Taller windows should keep the same preset rows visible')
   await resize(980, 716)
   const measure = page.locator('.bt-head button').filter({ hasText: 'Measure all' })

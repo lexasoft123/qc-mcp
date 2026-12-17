@@ -1426,7 +1426,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .xport-tape {
   position: relative; height: min(52px, var(--transport-button) - 2px); border-radius: 10px; overflow: hidden;
   background: var(--sz-panel-deep); border: 1px solid var(--sz-line);
-  display: grid; align-items: center;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); align-items: center;
 }
 .xport-tape > * { grid-area: 1 / 1; }
 .xport-tape.dim .wave { opacity: 0.35; }

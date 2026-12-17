@@ -33,8 +33,8 @@ async function check(page, app) {
   page.on('pageerror', e => errors.push(e.message))
   await page.addInitScript(() => {
     const snap = {
-      platform: 'mac', locale: 'en', version: '0.5.0',
-      unseenReleases: [{ version: '0.5.0', highlights: ['coros42', 'liveMidi', 'scenes', 'devices'] }],
+      platform: 'mac', locale: 'en', version: '0.6.0',
+      unseenReleases: [{ version: '0.6.0', highlights: ['realRiffs', 'offlinePlayer', 'benchEdits', 'macAudio'] }],
       prefs: { mode: 'bridge', bench: [], language: 'system' }, device: { present: true }, checks: [], clients: [],
       paths: { show: { repo: '/tmp/qc-mcp', cortex: '/Applications/Cortex Control.app' } },
       daemon: { state: 'running', session: 'direct', external: true, clients: [] },

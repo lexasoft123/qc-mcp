@@ -57,3 +57,6 @@ app/build/icon/ico/
 .keys/
 # built output of the component harness (app/harness/README.md)
 app/harness/dist/
+
+# Offline previews rendered from qc_mcp.riffs by electron-vite.
+app/src/renderer/src/generated-riffs/

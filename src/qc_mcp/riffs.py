@@ -1,24 +1,8 @@
-"""Reference riffs, synthesised.
+"""Reference riffs for the leveling bench.
 
-Leveling needs a signal to push through every preset, and the obvious source —
-the player records one — turns out to be the weakest part of the whole chain.
-The first riff recorded against this feature peaked at -22.8 dBFS with 74% of
-its samples near silence, and a preset fed 12 dB of input moved its output by
-3.5: there was nothing there to measure. Nobody notices that while playing, and
-the numbers that come out the far end look like preset differences.
-
-So the bench ships its own. These are Karplus-Strong plucked strings — a burst
-of noise round a delay line the length of one period, damped a little on each
-pass — which is a real physical model of a string and sounds enough like a DI
-to drive an amp model honestly. Cheap, exact, and identical on every machine,
-which also makes them the right input for a test.
-
-Each is normalised to a known peak and carries broadband content with real
-dynamics, because both matter:
-
-  * peak at -6 dBFS, so there is 6 dB of headroom and 60 dB of signal
-  * no long silences — the gate in loudness.analyze would eat them, and a riff
-    that is mostly gaps measures the gaps
+The two dry guitar recordings retain their original 24-bit samples and levels.
+The five synthesized riffs use deterministic Karplus-Strong plucked strings
+and a common peak of -6 dBFS.
 
 `catalogue()` names them; `render(name)` returns float32 mono at 48 kHz, the
 rate the Quad Cortex runs at and the only one it will accept.
@@ -30,6 +14,17 @@ import os
 
 RATE = 48_000
 PEAK_DBFS = -6.0
+
+RECORDINGS = {
+    "Chords · Strat": ("Strat take 2, bridge pickup. Open Em, G, D and A chords.", 10.5),
+    "Chords · Les Paul": ("Les Paul, bridge pickup. Open Em, G, D and A chords.", 11.5),
+    "Chug · Strat": ("Strat take 2, bridge pickup. Sixteen palm-muted low E notes.", 10.5),
+    "Chug · Les Paul": ("Les Paul, bridge pickup. Sixteen palm-muted low E notes.", 10.9),
+    "Dynamics · Strat": ("Strat take 2, bridge pickup. E5 and A5 played softly, then hard.", 10.0),
+    "Dynamics · Les Paul": ("Les Paul, bridge pickup. E5 and A5 played softly, then hard.", 10.4),
+    "Lead · Strat": ("Strat take 2, bridge pickup. High E phrase and natural decay.", 11.6),
+    "Lead · Les Paul": ("Les Paul, bridge pickup. Repeated high E phrase and natural decay.", 11.6),
+}
 
 #: name -> (what it is for, notes as (semitone, beat, duration_beats, velocity))
 #: Semitones are relative to low E (82.41 Hz), the way a guitarist counts frets.
@@ -98,7 +93,7 @@ def _riffs():
 
 def catalogue():
     """`[(name, description, seconds)]` — what the bench can offer."""
-    out = []
+    out = [(name, why, seconds) for name, (why, seconds) in RECORDINGS.items()]
     for name, (why, bpm, notes) in sorted(_riffs().items()):
         end = max(b + d for _s, b, d, _v in notes)
         out.append((name, why, round(end * 60.0 / bpm + 0.4, 2)))
@@ -134,9 +129,14 @@ def render(name, rate=RATE, peak_dbfs=PEAK_DBFS):
     """One riff as float32 mono. Deterministic: same bytes on every machine."""
     import numpy as np
 
+    if name in RECORDINGS:
+        from . import audio_io
+        data, _ = audio_io.load_wav(path_for(name), target_rate=rate)
+        return data[:, 0]
+
     table = _riffs()
     if name not in table:
-        raise KeyError("no such riff %r (have: %s)" % (name, ", ".join(sorted(table))))
+        raise KeyError("no such riff %r (have: %s)" % (name, ", ".join(sorted(table.keys() | RECORDINGS.keys()))))
     _why, bpm, notes = table[name]
     spb = 60.0 / bpm
 
@@ -174,20 +174,17 @@ def default_dir():
 
 
 def path_for(name, directory=None):
+    if name in RECORDINGS:
+        return os.path.join(os.path.dirname(__file__), "recordings", name + ".wav")
     return os.path.join(directory or default_dir(), "%s.wav" % name)
 
 
 def ensure(name, directory=None, rate=RATE):
-    """Render `name` to a wav if it is not already there, and return the path.
-
-    Cached rather than committed: they are a few hundred kilobytes each, they
-    are perfectly reproducible from this file, and a repo is not a good place
-    for generated audio.
-    """
+    """Use the original packaged DI or cache a synthetic riff on first use."""
     from . import audio_io
 
     p = path_for(name, directory)
-    if os.path.exists(p):
+    if name in RECORDINGS or os.path.exists(p):
         return p
     os.makedirs(os.path.dirname(p), exist_ok=True)
     audio_io.save_wav(p, render(name, rate=rate), rate)
@@ -199,8 +196,10 @@ def ensure_all(directory=None, rate=RATE):
 
 
 def describe(name):
+    if name in RECORDINGS:
+        return RECORDINGS[name][0]
     return _riffs()[name][0]
 
 
-__all__ = ["RATE", "catalogue", "describe", "render", "ensure", "ensure_all",
+__all__ = ["RATE", "RECORDINGS", "catalogue", "describe", "render", "ensure", "ensure_all",
            "path_for", "default_dir"]

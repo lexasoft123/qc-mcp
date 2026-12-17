@@ -27,7 +27,7 @@ device. Save pending edits before switching.
 
 ## The workflow
 
-1. **Record a reference riff, once.** `sample_arm()` → play → it stops on its own.
+1. **Choose a reference.** In Patchbay, pick a built-in riff under **Source**, or record your own with `sample_arm()`.
 2. **See what needs changing.** `suggest_levels(...)` reports the needed trims. It temporarily changes reamp routing and verifies restoration after measuring.
 3. **Apply.** `level_preset()`, `level_scenes()`, or `level_setlist([...])`.
 4. **Save** when you're happy (`save=True`, or `save_preset()` separately).
@@ -87,23 +87,30 @@ is no longer going to the XLRs, so nothing reaches the monitors during a run.
 
 ### Reference riffs
 
-`qc_mcp.riffs` synthesises the signal the bench pushes through every preset —
-Karplus-Strong plucked strings, deterministic, cached to `~/.qc-mcp/riffs/`.
-Five of them: `chords`, `chug`, `lead`, `dynamics`, `sweep`. Each is normalised
-to **-6 dBFS peak** and lands between -18 and -25 LUFS.
+Choose a part and guitar under **Source**, for example **Chords · Strat**.
+Each pair comes from Strat take 2 and the Les Paul take. Both used the bridge
+pickup with volume and tone at 10 and QC Input 1 at 0 dB. The individual
+48 kHz, 24-bit mono WAVs preserve the original samples and natural decays.
+Choose the same clip for every scene in a comparison.
 
-They exist because a recorded riff is the weakest link in the chain. The first
-one recorded against this feature peaked at -22.8 dBFS with 74% of its samples
-near silence, and a preset given 12 dB more input moved its output by 3.5 — the
-numbers coming out the far end were noise, and looked exactly like preset
-differences. Nobody notices that while playing.
+| Part | Playing | Strat (duration, peak) | Les Paul (duration, peak) |
+| --- | --- | ---: | ---: |
+| Chords | Open Em, G, D, A | 10.5 s, −19.71 dBFS | 11.5 s, −11.10 dBFS |
+| Chug | 16 palm-muted low E notes | 10.5 s, −16.41 dBFS | 10.9 s, −13.42 dBFS |
+| Dynamics | E5 and A5, soft then hard | 10.0 s, −10.98 dBFS | 10.4 s, −5.13 dBFS |
+| Lead | High E phrase, repeated on Les Paul | 11.6 s, −21.07 dBFS | 11.6 s, −13.16 dBFS |
+
+For a shorter pass, use `chords`, `chug`, `lead`, `dynamics`, or `sweep`.
+Only these synthetic riffs are normalized to −6 dBFS peak and cached in
+`~/.qc-mcp/riffs/` on macOS. Preview volume has no effect on reamping.
 
     from qc_mcp import riffs
     riffs.catalogue()          # [(name, what it is for, seconds)]
+    riffs.ensure("Chords · Strat")  # -> original-level packaged clip
     riffs.ensure("chords")     # -> path to a wav, rendered on first use
 
 The bench lists the built-in riffs with `riffs`. Selecting one with `use_riff`
-uses its cached WAV for playback, metering and measurement during the session.
+uses its WAV for playback, metering and measurement during the session.
 Your recording stays in `~/.qc-mcp/reference_di.wav`. Choose **Your take**
 to switch back, or send an empty name to `use_riff`.
 

@@ -1419,8 +1419,8 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .xport-tape.dim .wave { opacity: 0.35; }
 .tape-empty { font-size: 11.5px; color: var(--sz-faint); text-align: center; visibility: hidden; }
 .tape-empty.on { visibility: visible; }
-.wave { position: relative; height: 52px; padding: 0 4px; visibility: hidden; }
-.wave.on { visibility: visible; }
+.xport-tape .wave { position: relative; height: 52px; padding: 0 4px; visibility: hidden; }
+.xport-tape .wave.on { visibility: visible; }
 .wave svg { width: 100%; height: 100%; display: block; }
 .wave rect { fill: var(--sz-accent); }
 .wave .head {
@@ -1654,4 +1654,48 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
   .mon-columns { grid-template-columns: minmax(0, 1fr); }
   .mon-columns aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mon-columns aside section:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+/* The dry library uses computer audio and is available before Setup. */
+.rp-offline { display: flex; }
+.rp-offline > div { width: min(840px, 100%); margin: auto; }
+.rp-offline h2 { font-size: 26px; letter-spacing: -.025em; margin: 4px 0 16px; }
+.rp-offline .eyebrow { color: var(--sz-accent); }
+.rp-offline > div > .fine { margin-top: 16px; border-top: 1px solid var(--sz-line); padding-top: 12px; }
+.modal-card.rp-card { width: min(840px, 100%); }
+.riff-preview { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.rp-tools, .rp-tools label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rp-tools label { color: var(--sz-dim); font-size: 12px; }
+.rp-tools .slider { width: clamp(72px, 13vw, 138px); }
+.rp-tools .mono { width: 4ch; text-align: right; }
+.riff-preview [role=alert] { color: var(--sz-danger); font-size: 13px; }
+.rp-list {
+  border-radius: 18px; border: 1px solid var(--sz-glass-line); border-top-color: var(--sz-glass-rim);
+  overflow: hidden; background: color-mix(in srgb, var(--sz-panel) 74%, transparent);
+}
+.rp-row {
+  display: grid; grid-template-columns: auto minmax(160px, 26%) minmax(70px, 1fr) 7ch 28px;
+  align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--sz-line);
+}
+.rp-row:last-child { border-bottom: 0; }
+.rp-row.active { background: var(--sz-accent-soft); }
+.rp-row.active strong { color: var(--sz-accent); }
+.rp-row .mono { text-align: right; }
+.rp-row .pill.gear { justify-content: center; width: 32px; height: 32px; padding: 0; }
+.rp-name { display: grid; gap: 3px; }
+.rp-name strong, .rp-name span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.rp-name strong { font-size: 15px; }
+.rp-name span { font-size: 12px; color: var(--sz-dim); }
+.rp-seek { position: relative; height: 44px; }
+.rp-seek .wave-base { opacity: .72; }
+.rp-seek:focus-within { outline: 2px solid var(--sz-accent); border-radius: 4px; }
+.rp-seek input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.rp-row.active .rp-seek::after {
+  content: ''; pointer-events: none; position: absolute; inset: 2px auto 2px var(--p); width: 2px;
+  background: var(--sz-text); border-radius: 1px;
+}
+@media (max-height: 660px) {
+  .rp-row { padding-block: 5px; gap: 10px; }
+  .rp-seek { height: 36px; }
+  .riff-preview { gap: 9px; }
 }

@@ -1,5 +1,5 @@
 import { t } from '../i18n.js'
-import type { Sampler } from '../sampler.js'
+import { guitarDIs, type Sampler } from '../sampler.js'
 
 /**
  * The reference riff, as a looper.
@@ -55,7 +55,10 @@ export function RiffTransport({
   const recDisabled = noAudio || playing || running || loadingRiff !== null
   const playDisabled = noAudio || !ready || running
 
-  const verdict = verdictOf(sample?.peak_dbfs ?? null, sample?.lufs ?? null)
+  const originalDI = guitarDIs.some(name => name === riffs?.loaded)
+  const verdict = originalDI && sample?.peak_dbfs != null
+    ? { good: true, text: t('msd.verdict.di', { peak: sample.peak_dbfs.toFixed(1) }) }
+    : verdictOf(sample?.peak_dbfs ?? null, sample?.lufs ?? null)
   const foot = error
     ? { text: error, tone: 'bad' }
     : noAudio
@@ -166,7 +169,7 @@ export function RiffTransport({
  * at -22.8 dBFS with three-quarters of its samples near silence, and nothing
  * anywhere said so — every reading taken with it was noise wearing a decimal
  * point. This is the one cheap moment to catch that. The thresholds are the
- * ones tests/test_leveling_e2e.py holds the shipped riffs to.
+ * ones used for synthetic references. The guitar DIs retain their recorded dynamics.
  */
 function verdictOf(peak: number | null, lufs: number | null): { good: boolean; text: string } | null {
   if (peak === null) return null

@@ -48,20 +48,16 @@ jobs:
         with:
           python-version: '3.12'
 
-      # The maths half of [audio], and only that half. loudness.analyze needs
-      # numpy, pyloudnorm (the K-weighting) and scipy (4x oversampling for true
-      # peak); all three are pure wheels that install anywhere. Left out:
-      # sounddevice and soundfile, which want PortAudio and a device neither
-      # runner has, and mosqito, which is only for the perceived-loudness metric
-      # and drags matplotlib in with it.
+      # Exercise the loudness maths and bundled WAVs. Soundfile reads files
+      # without an audio device. Leave live PortAudio and perceptual analysis out.
       #
-      # Without them test_leveling_e2e skips its 153 checks — the ones that
+      # Without them test_leveling_e2e skips its signal checks — the ones that
       # caught the true-peak guard reporting "converged" over a clipping preset
       # — and test_loudness skips 18 more.
       #
       # [gui] stays out: it is the macOS-only pyobjc harness, and nothing here
       # drives a GUI.
-      - run: pip install -e ".[midi]" numpy scipy pyloudnorm
+      - run: pip install -e ".[midi]" numpy scipy pyloudnorm soundfile
       - run: python -c "import mido, qc_mcp.midi_monitor; from rtmidi import MidiIn, MidiOut"
 
       # Every test file is its own __main__ that prints "N/N passed" and exits
@@ -109,6 +105,10 @@ jobs:
       # The updater's version comparison and its URL guard are pure functions
       # with real edge cases; typecheck and build say nothing about either.
       - run: npm test
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy soundfile
       - run: npm run build
 
       - name: Package and test macOS CoreAudio
@@ -129,7 +129,12 @@ jobs:
         run: |
           npm run fetch:uv
           npx electron-builder --win --x64 --dir --publish never
-      - name: Smoke test packaged Windows MIDI
+      - name: Exercise packaged riff previews on Windows
+        if: runner.os == 'Windows'
+        run: |
+          node node_modules/electron/install.js
+          node scripts/test-home.cjs dist/win-unpacked/resources/app.asar
+      - name: Smoke test packaged Windows MIDI and leveling
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/check-windows-midi.ps1

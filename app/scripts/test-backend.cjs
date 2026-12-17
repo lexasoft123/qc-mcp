@@ -44,6 +44,18 @@ async function main() {
   assert.equal(pathsFor('/test', '/custom').cortex, '/custom')
   console.log('PASS editor discovery before and after the 4.2 rename')
 
+  const { Leveling } = await load('leveling', {
+    './util.js': { exists: () => true },
+    '../shared/i18n/index.js': { t: key => key },
+    'node:child_process': { spawn(_bin, _args, opts) {
+      assert.equal(opts.env.PYTHONIOENCODING, 'utf-8')
+      return new EventEmitter()
+    } }
+  })
+  const bench = new Leveling(paths)
+  bench.start()
+  assert.ok(bench.running, 'Windows must read UTF-8 riff names from the JSON pipe')
+
   let installed = true
   let exitCode = 1
   let pythonOutput = ''
@@ -77,6 +89,7 @@ async function main() {
   assert.equal(await system.readUsbDevices(paths), null, 'invalid discovery is not an empty inventory')
 
   assert.match(calls[1][1][1], /from rtmidi import MidiIn, MidiOut/)
+  assert.match(calls[1][1][1], /'sounddevice', 'soundfile', 'pyloudnorm'/)
   const installs = []
   const installPlatform = { IS_MAC: false, UV_PYTHON: '3.12' }
   const { createVenv } = await load('install', {
@@ -96,7 +109,9 @@ async function main() {
   }
   assert.equal(installs.length, 4, 'no Windows HID-only fallback')
   assert.ok(installs[0].includes('3.12'))
-  console.log('PASS Windows setup requires MIDI support')
+  assert.equal(installs[1].at(-1), '.[audio,midi]')
+  assert.equal(installs[3].at(-1), '.[audio,midi]')
+  console.log('PASS Windows setup requires audio and MIDI support')
 
   installPlatform.IS_MAC = true
   installPlatform.UV_PYTHON = '3.15'

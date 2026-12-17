@@ -62,9 +62,9 @@ export async function backendReady(paths: Paths): Promise<boolean> {
         'import mido, qc_mcp.midi_windows, qc_mcp.midi_usbpcap',
         'from rtmidi import MidiIn, MidiOut'
       ]),
-      ...(IS_MAC && exists(join(paths.repo, 'src', 'qc_mcp', '_coreaudio')) ? [
+      ...(!IS_MAC || exists(join(paths.repo, 'src', 'qc_mcp', '_coreaudio')) ? [
         'from importlib.util import find_spec',
-        "assert all(find_spec(m) for m in ('_cffi_backend', 'numpy', 'scipy', 'soundfile', 'pyloudnorm'))"
+        "assert all(find_spec(m) for m in ('_cffi_backend', 'numpy', 'scipy', 'sounddevice', 'soundfile', 'pyloudnorm'))"
       ] : []),
       'from cryptography.fernet import Fernet',
       'from qc_mcp.backend import list_devices',

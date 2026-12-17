@@ -14,6 +14,8 @@ import { act, say } from '../store.js'
 import { t } from '../i18n.js'
 import { loudest } from '../components/Meter.js'
 import { PresetPicker } from '../modals/PresetPicker.js'
+import { Dialog } from '../components/Dialog.js'
+import { RiffPreview } from '../components/RiffPreview.js'
 import { RiffTransport } from '../components/RiffTransport.js'
 import { useSampler } from '../sampler.js'
 import { BenchTable } from '../components/BenchTable.js'
@@ -122,6 +124,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
    *  the device is `written`. */
   const [proposals, setProposals] = useState<Record<string, number>>({})
   const [chosen, setChosen] = useState<string[] | null>(null)
+  const [preview, setPreview] = useState(false)
   const [helping, setHelping] = useState(false)
   const [scenes, setScenes] = useState<Record<number, SceneRow>>({})
   const [sceneBusy, setSceneBusy] = useState(false)
@@ -640,7 +643,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   useEffect(() => {
     const key = shortcut
     const onKey = (e: KeyboardEvent): void => {
-      if (modalCoversApp() || typing(e) || e.repeat) return
+      if (!live || preview || modalCoversApp() || typing(e) || e.repeat) return
       if (sceneBusy) {
         if (matches(e, key('keys.stopRun')) && sceneAt !== null) stopRun()
         return
@@ -694,9 +697,11 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
 
   if (!live) {
     return (
-      <div className="view">
-        <div className="empty">
-          <h2>{t('lvl.needSession')}</h2>
+      <div className="view rp-offline">
+        <div>
+          <span className="eyebrow">{t('lvl.title')}</span>
+          <h2>{t('preview.title')}</h2>
+          <RiffPreview />
           <p className="fine">{t('lvl.needSessionBody')}</p>
         </div>
       </div>
@@ -749,6 +754,8 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
             </select>
           </label>
           <span className="grow" />
+          <Button size="sm" disabled={busyAll || !!run || !!busy || playing || inLive || !!sampler.loadingRiff}
+                  onClick={() => setPreview(true)}>{t('preview.open')}</Button>
           <Button size="sm" disabled={busyAll} onClick={() => setPicking(true)}>{t('lvl.addPreset')} <kbd>{MOD}N</kbd></Button>
           <Button size="sm" variant="ghost" onClick={() => setHelping(true)}>{t('lvl.howThisWorks')}</Button>
           <Button size="sm" variant="ghost" onClick={() => setKeysOpen(true)}>{t('keys.all')} <kbd>?</kbd></Button>
@@ -875,6 +882,9 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
               run={runText && (!sceneBusy || sceneAt !== null) ? { text: runText, onStop: stopRun } : null} />
       </div>
 
+      {preview && <Dialog title={t('preview.title')} onClose={() => setPreview(false)} cardClassName="rp-card">
+        <div className="dialog-body"><RiffPreview /></div>
+      </Dialog>}
       {helping && <LevelingHelp onClose={() => setHelping(false)} />}
       {keysOpen && <Shortcuts onClose={() => setKeysOpen(false)} />}
       {picking && (

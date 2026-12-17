@@ -34,6 +34,13 @@ the escaped backslashes JSON requires):
 { "mcpServers": { "quad-cortex": { "command": "C:\\path\\to\\qc-mcp\\.venv\\Scripts\\qc-mcp.exe" } } }
 ```
 
+## Patchbay leveling
+
+Open **Leveling** to preview the four Strat and Les Paul pairs and five synthetic
+riffs without a QC or a Python install. For connected measurements, Setup installs
+both audio and MIDI support. Run Setup again if upgrading from a MIDI-only environment.
+Select a clip under **Source** and keep the same clip for all scenes.
+
 ## Patchbay MIDI
 
 In **MIDI → Live monitor**, the DAW test ports and direct capture work independently.

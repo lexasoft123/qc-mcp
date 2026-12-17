@@ -27,7 +27,8 @@ def _parse(xml_bytes):
     resolving = set()
     fields = {"name": "name", "type": "type", "defaultValue": "default",
               "min": "min", "max": "max", "units": "units", "skew": "skew",
-              "stepNames": "step_names", "hidden": "hidden", "dynamic": "dynamic"}
+              "stepNames": "step_names", "hidden": "hidden", "dynamic": "dynamic",
+              "showAsInteger": "show_as_integer"}
 
     def resolve(mid):
         if mid in out:
@@ -297,7 +298,17 @@ def to_display(block_hash, param_index, nv):
         return value
     lo, hi, skew = conversion
     fraction = max(0.0, min(1.0, value)) ** (1.0 / skew)
-    return lo + fraction * (hi - lo)
+    display = lo + fraction * (hi - lo)
+    if _shows_integer(block_hash, param_index):
+        # What the app and the device show: Transpose SEMITONES stored at
+        # 0.43875 reads -1.47 on the line but is displayed (and dialled) as -1.
+        display = float(math.floor(display + 0.5))
+    return display
+
+
+def _shows_integer(block_hash, param_index):
+    param = _parameter(block_hash, param_index)
+    return bool(param) and (param.get("show_as_integer") or "").strip().lower() == "true"
 
 
 def lookup(block_hash):

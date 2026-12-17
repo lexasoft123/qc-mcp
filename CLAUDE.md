@@ -195,7 +195,8 @@ CGEventPostToPid): `press "<name>"` borrows focus for ~1s and hands it back.
   now defaults to the current folder and verifies the position actually moved.
 - **Value taper**. The catalog resolves ModelRepo clone overrides and uses
   `norm = ((display-lo)/(hi-lo))**skew`. Missing or empty skew and `LIN_SKEW` are
-  linear. For unresolved symbolic skew, readback reports the wire value in
+  linear. A `showAsInteger="true"` param reads back rounded to a whole number,
+  as the app shows it (Transpose SEMITONES 0.43875 = -1, not -1.47). For unresolved symbolic skew, readback reports the wire value in
   `params` with an entry in `raw_params`. Use a verified wire value for writes.
   Symbolic bounds need a calibrated entry in `catalog.SYMBOLIC`. See the cabinet
   filter calibration in [PROTOCOL.md](PROTOCOL.md#parameter-values-and-display-conversion).

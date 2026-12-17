@@ -140,7 +140,7 @@ def register_cloud_tools(mcp):
 
     @mcp.tool()
     def cloud_people(which: str = "friends", username: str = "", page: int = 0) -> dict | list:
-        """Read the signed-in account's friends (users following each other), or
+        """Read the signed-in account's friends (all on page 0), or
         the 'followers' or 'followings' of a username, 50 per page from zero."""
         return _call("people", which, username=username, page=page)
 
@@ -153,7 +153,8 @@ def register_cloud_tools(mcp):
     @mcp.tool()
     def cloud_upload_ir(path: str) -> dict:
         """WRITE: Upload one .wav impulse response from this computer to the
-        signed-in account, private, named after its file. Cortex Cloud keeps its
+        signed-in account, private, named after its file. The entire WAV is
+        uploaded (up to 5 MB including metadata). Cortex Cloud keeps its
         first 1024 samples. This does not put the IR on the Quad Cortex."""
         return _call("upload_ir", path)
 

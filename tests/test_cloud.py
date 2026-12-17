@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -363,6 +364,7 @@ def test_home_feed_irs_and_people_routes():
     assert http.last()[1] == "/search/v1/for/impulseResponse" and http.last()[2]["ownedByMe"] == ["true"]
     client.people("friends")
     assert http.last()[1] == "/api/v1/user/friends"
+    expect_error(lambda: client.people("friends", page=1), "page 0")
     client.people("followers", "artist", page=1)
     assert http.last()[1:3] == ("/api/v1/users/artist/followers", {"page": ["1"], "size": ["50"]})
     for call in (lambda: client.people("everyone"), lambda: client.people("followers"), lambda: client.feed(size=51)):
@@ -370,8 +372,14 @@ def test_home_feed_irs_and_people_routes():
     assert len(http.requests) == 7
 
 
+def ir_wav(encoding=1):
+    fmt = struct.pack("<HHIIHH", encoding, 1, 48000, 192000, 4, 32)
+    body = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<If", 4, 0.5)
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
 def test_ir_upload_sends_the_file_once_and_explains_refusals():
-    wav = b"RIFF\x04\x00\x00\x00WAVE"
+    wav = ir_wav()
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "My cab.wav"
         path.write_bytes(wav)
@@ -385,9 +393,23 @@ def test_ir_upload_sends_the_file_once_and_explains_refusals():
         for code, text in ((409, "already has"), (412, "no room")):
             refused = HTTPError("https://cloud-api.neuraldsp.com", code, "", {}, io.BytesIO(b""))
             expect_error(lambda: CloudClient(opener=HTTP(refused), access_token="token").upload_ir(path), text)
-        path.write_bytes(b"not audio")
+        path.write_bytes(ir_wav(3))
+        expired = HTTPError("https://cloud-api.neuraldsp.com", 401, "", {}, io.BytesIO(b""))
+        http = HTTP(expired, {"access_token": "new"}, {"id": "ir-id"})
+        CloudClient(opener=http, access_token="token", session_store=None).upload_ir(path)
+        first, refresh, retry = http.requests
+        assert first.data == retry.data and ir_wav(3) in retry.data
+        assert first.get_header("Content-type") == retry.get_header("Content-type")
+        assert refresh.full_url.endswith("/refresh_token")
         http = HTTP()
         client = CloudClient(opener=http, access_token="token")
+        for bad in (b"RIFF\x04\x00\x00\x00WAVE", wav[:-1], ir_wav(7), b"X" * 5_000_001, b"not audio"):
+            path.write_bytes(bad)
+            expect_error(lambda: client.upload_ir(path))
+        if hasattr(os, "mkfifo"):
+            fifo = Path(directory) / "stream.wav"
+            os.mkfifo(fifo)
+            expect_error(lambda: client.upload_ir(fifo), "regular")
         for bad in (path, Path(directory) / "missing.wav", Path(directory) / "notes.txt"):
             expect_error(lambda bad=bad: client.upload_ir(bad))
         assert not http.requests

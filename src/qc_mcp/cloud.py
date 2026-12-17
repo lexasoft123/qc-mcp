@@ -14,6 +14,8 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
+import struct
 import threading
 import urllib.error
 import urllib.parse
@@ -77,6 +79,47 @@ def _identity_value(record, *keys):
     if any(not isinstance(value, str) or not value.strip() or value != values[0] for value in values):
         raise CloudError("Cortex Cloud returned invalid or conflicting authorship information")
     return values[0]
+
+
+def _read_ir(path):
+    limit = 5_000_000
+    try:
+        # Refuse FIFOs before opening. Recheck the open handle and bound the read
+        # in case the file was replaced or grew after the initial check.
+        if not path.is_file():
+            raise CloudError("Select a regular WAV file")
+        with open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NONBLOCK", 0))) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise CloudError("Select a regular WAV file")
+            if info.st_size > limit:
+                raise CloudError("The IR file must not exceed 5 MB")
+            audio = f.read(limit + 1)
+    except OSError:
+        raise CloudError("Could not read the IR file") from None
+    if len(audio) > limit:
+        raise CloudError("The IR file must not exceed 5 MB")
+    if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE" or int.from_bytes(audio[4:8], "little") + 8 != len(audio):
+        raise CloudError("The file is not a complete WAV")
+    # Check chunk boundaries and require audio frames. Python's wave reader on
+    # supported older interpreters rejects IEEE float IRs.
+    cursor, frame = 12, 0
+    while cursor + 8 <= len(audio):
+        tag, size = struct.unpack_from("<4sI", audio, cursor)
+        cursor += 8
+        if cursor + size > len(audio):
+            break
+        if tag == b"fmt " and size >= 16:
+            encoding, channels, rate, _, frame, bits = struct.unpack_from("<HHIIHH", audio, cursor)
+            if encoding == 0xfffe and size >= 40:
+                encoding = struct.unpack_from("<H", audio, cursor + 24)[0]
+            if (encoding not in (1, 3) or not channels or not rate or not bits
+                    or frame != channels * ((bits + 7) // 8)):
+                break
+        elif tag == b"data" and frame and size and size % frame == 0:
+            return audio
+        cursor += size + (size & 1)
+    raise CloudError("Expected a WAV with complete PCM or floating-point audio frames")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -435,6 +478,9 @@ class CloudClient:
         if which == "friends":
             if username:
                 raise CloudError("friends are the signed-in account's only")
+            self._page(page, size)
+            if page != 0:
+                raise CloudError("Friends are returned together. Use page 0.")
             return redact(self._request("GET", "/api/v1/user/friends"))
         if which not in {"followers", "followings"}:
             raise CloudError("which must be friends, followers, or followings")
@@ -446,14 +492,7 @@ class CloudClient:
         path = Path(path)
         if path.suffix.lower() != ".wav" or not 1 <= len(path.stem) <= 64:
             raise CloudError("Provide a .wav file whose name has 1 to 64 characters")
-        try:
-            if path.stat().st_size > 5_000_000:
-                raise CloudError("The IR file must not exceed 5 MB")
-            audio = path.read_bytes()
-        except OSError:
-            raise CloudError("Could not read the IR file") from None
-        if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
-            raise CloudError("The file is not a WAV")
+        audio = _read_ir(path)
         boundary = "qc-mcp-" + uuid.uuid4().hex
         name = path.name.replace('"', "'").replace("\r", " ").replace("\n", " ")
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'

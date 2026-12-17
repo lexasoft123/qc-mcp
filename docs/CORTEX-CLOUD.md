@@ -170,7 +170,9 @@ cloud_my_irs(query="", page=0, size=20)
 cloud_upload_ir(path="C:/IRs/My cab.wav")
 ```
 
-An uploaded IR is private and named after its file. Cortex Cloud refuses a name the
+The entire WAV, including embedded metadata, is sent to Cortex Cloud. Choose
+a local PCM or floating-point WAV up to 5 MB. An uploaded IR is private and
+named after its file. Cortex Cloud refuses a name the
 account already has, and keeps the first 1024 samples. The Quad Cortex lists it under
 Cloud IRs, to be downloaded there. These tools do not upload presets.
 
@@ -180,7 +182,8 @@ Cloud IRs, to be downloaded there. These tools do not upload presets.
 `cloud_home(section="Staff Picks")` returns one section. `cloud_feed()` returns the latest
 presets and captures of the users you follow. `cloud_people()` lists your friends (users
 following each other); `cloud_people(which="followers", username="artist")` and
-`which="followings"` list a user's. Pages hold 50 items at most.
+`which="followings"` list a user's. Friends are returned together on page 0.
+Followers and followings use pages of up to 50 items.
 
 ## API evidence and verification
 

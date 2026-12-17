@@ -77,6 +77,8 @@ def test_every_numeric_skew_in_the_catalog_round_trips():
                 v = lo + (hi - lo) * frac
                 back = catalog.to_display(mid, i, catalog.to_norm(mid, i, v))
                 tol = max(1e-6, abs(hi - lo) * 1e-9)
+                if catalog._shows_integer(mid, i):
+                    tol = 0.5 + 1e-9   # displayed (and so read back) as a whole number
                 assert abs(back - v) < tol, (mid, m["name"], i, v, back)
             checked += 1
     assert checked > 500, "expected hundreds of skewed params, saw %d" % checked

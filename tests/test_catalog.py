@@ -44,9 +44,21 @@ def test_cabinet_filters_match_known_normalized_targets():
 
 
 def test_old_bad_writes_decode_to_the_independently_observed_display():
-    # The UI screenshot showed 26 Hz / 4206 Hz for the old heuristic's writes.
-    close(catalog.to_display(12001, 16, 0.27263760255213887), 26.307545874083353)
-    close(catalog.to_display(12001, 17, 0.6076784759319833), 4206.358782128637)
+    # The UI screenshot showed 26 Hz / 4206 Hz for the old heuristic's writes:
+    # both filters are showAsInteger, so the display is the whole number.
+    close(catalog.to_display(12001, 16, 0.27263760255213887), 26.0)
+    close(catalog.to_display(12001, 17, 0.6076784759319833), 4206.0)
+
+
+def test_show_as_integer_params_read_back_as_the_app_shows_them():
+    # Transpose (18010) SEMITONES, -12..+12 in 25 steps, showAsInteger. A preset
+    # stored 0.43875 ("1/2 DOWN") and 0.301 ("BARRY"); Cortex Control shows -1
+    # and -5, the line alone gives -1.47 and -4.78.
+    close(catalog.to_display(18010, 3, 0.43875), -1.0)
+    close(catalog.to_display(18010, 3, 0.301), -5.0)
+    close(catalog.to_norm(18010, 3, -1), 11 / 24)
+    # MIX is not showAsInteger: it keeps its fraction.
+    close(catalog.to_display(18010, 0, 0.4321), 43.21)
 
 
 def test_forward_and_nested_clones_merge_partial_overrides_and_append():

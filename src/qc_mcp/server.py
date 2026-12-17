@@ -1050,7 +1050,8 @@ def cpu_load(detail: bool = True) -> dict:
             for ridx, ch in enumerate(bp.chains):
                 for cidx, m in enumerate(ch.models):   # array index == physical column
                     if m.hash:
-                        names[(ridx, cidx)] = catalog.name_of(m.hash).split(" [")[0]
+                        names[(ridx, cidx)] = (_capture_name(m)
+                                               or catalog.name_of(m.hash).split(" [")[0])
     except Exception:
         pass
     blocks = []

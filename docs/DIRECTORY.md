@@ -419,3 +419,38 @@ the factory captures/IRs needs).
   `single_stomp_labels`, `stomp_is_momentary`, `volume`/`pan`, `tags`,
   `description`…) and be diffed on the raw message, not on a summary.
 - **default_scene** = whichever scene is active when the save happens.
+
+## IRs and captures: files and folders (Quad Cortex Mini, CorOS 4.1.1, 2026-11-28)
+
+Captured from Cortex Control 4.1.0, then sent from our own code and confirmed by the device's answer, except where
+noted. All `File`(4) messages with `type: 1` for IRs. Captures take the same folder, copy, move and
+delete messages with `type: 2`; sending a capture from the computer was not tried.
+
+The roots are `local_ir_root` (IRs Library) and `local_nc_root` (Captures Library); other folders have keys such as
+`5_q`. The root holds every file; a folder lists some of them, and the same file can be in several.
+
+- **Send an IR from the computer** — `CREATE, folder{key:"local_ir_root", files{name, date}}, ir_payload:<a WAV>`,
+  one message. Cortex Control first makes the file 32-bit float, 48 kHz, mono, 1024 samples. The answer is the folder
+  with the new file and its `CIR_...` key. Five IRs sent this way and measured through an IR loader were within 0.5 dB
+  of their files, 100 Hz to 10 kHz.
+  - **One sound is one IR**: a payload identical to one the device holds is not added; the one held takes the new name.
+- **New folder** — `CREATE, folder{key:"", parent_key:"local_ir_root", name}`; the answer gives its key. With another
+  folder's key as `parent_key` it is a subfolder.
+- **Rename a folder** — `UPDATE, folder{key, name, is_factory:false}`.
+- **Rename an IR** — `UPDATE, folder{key:"local_ir_root", files{key, name}}`. Its key stays, so presets keep it.
+- **Copy into a folder** — `COPY, folder{key:<from>, files{key}}, to_folder{key:<to>, files{}}`. The same file in both:
+  no space is taken. From the root use COPY, never MOVE (a MOVE out of the root was not tried).
+- **Move** — `MOVE, folder{key:<from>, files{key}}, to_folder{key:<to>, files{index:0}}`.
+- **Take out of a folder** — `DELETE, folder{key:<folder>, files{key}}`. The file stays in the library.
+- **Delete from the device** — the same DELETE **on the root**. The file leaves every folder, and presets that use it
+  lose it. The same message with another key: check which folder is in it before sending.
+- **Delete a folder** — `DELETE, folder{key, is_factory:false}, delete_from_library:false`. Its subfolders go too;
+  the files stay in the library and in their other folders.
+
+**Reading one kind**: `File` READ with `type` 1 or 2 streams only those folders (2.7 s for IRs and 4.1 s for captures,
+against about 12 s for everything). Folders below the Captures Library list captures by key alone: names, authors and
+dates are in the root's entry with the same key.
+
+**An IR of the Cortex Cloud account is not on the device** until it is downloaded there:
+`CloudProduct`(46) `{action: DOWNLOAD, type: 1, to_folder: "2_q", product_keys:[<cloud id>]}`. Captured only: the
+download itself is the device's own encrypted traffic, carried by Cortex Control.

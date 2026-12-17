@@ -678,7 +678,68 @@ only on its own: the device answers an assignment with its own
 MCP: `assign_stomp`, `unassign_stomp`; `get_current_preset` reports
 `stomp_assignments`.
 
-## 12c. Still unreversed
+### Expression Bypass
+
+Quad Cortex Mini, CorOS 4.1.1, 2026-11-05: captured from Cortex Control, then sent from our own code and read
+back. A pedal that switches a block's bypass is two Grid UPDATEs of that block, each answered with the same:
+
+    models[0] { column, bypass_expression { expression: 1, expression_max: 1 } }       # EXP 1 (2 = EXP 2)
+    models[0] { column, expression_bypass_info { type: 2, delay_ms: 600 } }            # what Cortex Control starts with
+
+- `type`: 0 Stop, 1 Switch, 2 Heel-Toe. `invert` goes with Switch and Heel-Toe, `delay_ms` with Stop and Heel-Toe,
+  `latch_emulation` with Switch only (the field left out for off).
+- `expression_bypass_info` is sent whole at each change. Changing the pedal puts it back to the values above.
+- **Removing it is another message**: the block's bypass param (one past the last readable one) with
+  `expression: 0, expression_min: 0, expression_max: 1`.
+
+## 12c. Undo and redo — `UndoRedo`(21)
+
+Quad Cortex Mini, CorOS 4.1.1 (2026-10-14 to 2026-11-05), from our own code. The history is the device's own.
+
+- **READ** answers `undo_frames`, the last 20 actions, oldest first, and `redo_frames`, what can be redone. A frame
+  is a code: **0 an edit** (a param, a block placed, routing, the grid cleared), **5 a preset loaded**.
+- **UPDATE `{undo: true}`** takes the last action back, **`{redo: true}`** does it again. The device also sends an
+  `UndoRedo` UPDATE after each edit.
+- **Undo crosses preset changes.** After another slot is loaded, one undo brings back the slot that was left, with its
+  unsaved edits, and `SetlistPosition` reads that slot again. Check the last frame before sending an undo: after a
+  5 it changes the preset, not a value.
+- Not in the history: scene names and colours, a param or a bypass assigned to scenes or taken off them, a footswitch
+  assignment, `SceneCopy`. They still leave the preset unsaved, and an undo sent after one takes back the edit
+  before it.
+- **An edit that leaves no frame** (CorOS 4.2.0, 2026-12-16; not looked for on 4.1): the first param written after a
+  preset is loaded, when it is on the same cell as the last param written before the load. The last frame stays 5, so
+  an undo goes to the previous preset.
+
+## 12d. Tuner — `ShowTuner`(27), `Tuner`(6)
+
+Quad Cortex Mini, CorOS 4.1.1, 2026-11-04 and 2026-11-07: captured from Cortex Control, then sent from our own code.
+
+- **Open**: `ShowTuner` UPDATE `{show: true}`, then `Tuner` UPDATE `{enable_meter: true}`. **Close**: the same with
+  false. Left on, `enable_meter` keeps the pitch coming with the tuner closed.
+- **The pitch** comes as `Tuner` UPDATEs with `meter`, in Hz; 0 when there is none.
+- **Settings the device keeps**, one field per message (with two in one, the second was ignored):
+  - `input_port_id`: 1 Input 1, 2 Input 2, 3 Input 1/2, 4 Return 1, 5 Return 2, 8 USB 5, 9 USB 6
+  - `frequency`: the reference as Hz above or below A = 440 (442 is `2`). The device's tuner goes from 400 to 480 Hz,
+    but the field keeps whatever is written: limit it to -40..+40
+  - `mute`
+
+## 12e. Backups — `LocalBackup`(40), `CloudBackup`(41)
+
+**Captured only** (Cortex Control 4.1.0, two Minis on CorOS 4.1.1, 2026-11-07); nothing here was sent from our code.
+
+- At the start the device locks itself, `GeneralSettings {lock_screen_and_volume_knob: true}` and
+  `SuspendConnection {suspend: true, reason: BACKUP}`; the same with false at the end.
+- **Local**: `LocalBackup` READ; the device answers with `backup_json` in chunks of 150,000 characters, the last one
+  with `is_last_chunk`. The JSON's head is readable (`name`, `created` in UTC, `creator_version`, `compatibility`, and
+  the author: **the account's e-mail address is in it**, so do not share one). Its `payload` is encrypted: no preset
+  can be read out of it.
+- **Cloud**: `CloudBackup`, `ProductForward`(29) and `BackupsForward`(30), all encrypted. Cortex Control carries the
+  device's own traffic to the server.
+- **Restoring** one from the cloud first deletes the user's content, file by file (`File` DELETE: setlists, the plugins'
+  User folders, captures, favourites), then sends the backup. I/O settings, Global EQ and general settings are in it
+  too; the device's name is not.
+
+## 12f. Still unreversed
 
 **`RemoteControl`(72)** — `RemoteControlMouse` (PRESS/RELEASE/MOVE/TAP/DRAG),
 `RemoteControlScreenshot {payload, x, y, w, h}`, `RemoteControlGraphicsTree` —

@@ -10802,7 +10802,7 @@ wheels = [
 
 [[package]]
 name = "qc-mcp"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "certifi", marker = "sys_platform == 'darwin'" },

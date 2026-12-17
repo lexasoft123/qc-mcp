@@ -1,61 +1,106 @@
 ---
 name: release-poster
-description: Make the Patchbay release poster and the channel post text for a version — a vertical collage of real app interface highlights plus short EN/RU copy. Use this whenever the user asks for a release poster, a Telegram/WhatsApp post or announcement for a release, an "announce v0.x" image, channel copy for a new version, or a visual to go with release notes — and whenever a release is being cut and the channel needs telling. Also use it to redo or restyle an existing poster.
+description: Create or restyle a Patchbay release poster with GPT Image using real desktop screenshots as references. Use for version previews, release visuals, Telegram or WhatsApp announcements, EN/RU captions and post kits. Also supports exact screenshot collages.
 ---
 
 # Patchbay release poster
 
-Adapted from the SingZ skill of the same name. The direction and the rules are
-that skill's; what changed is that Patchbay is a **desktop app only**, so every
-fragment is an app window rather than a phone, and the capture is driven over
-CDP rather than by a simulator harness.
+For an image request, use **$imagegen** to generate the complete 4:5 poster,
+including the type and interface. For a channel announcement, also prepare
+English and Russian captions. For copy alone, skip image generation. Use the
+[HTML collage](#exact-screenshot-collage) when the user requests original
+screenshot pixels or an exact reproduction.
 
-Two deliverables, and they carry different loads:
+## Cover the release
 
-1. **The poster** — a 4:5 image, real interface fragments collaged, read at the
-   size of a phone chat column.
-2. **The post text** — English and Russian, short, in the release-notes voice.
+Read `docs/release-notes/v<version>.md` and compare the target with the
+previous release tag. For an unreleased draft, check all merged changes,
+mark a proposed version **PREVIEW** and omit download links.
 
-The split matters. The poster is seen at ~400 px wide and carries **very few,
-very large words**; the prose lives in the caption, where the reader gets it at
-native size. Trying to fit the release notes onto the image is the single
-easiest way to produce something nobody can read.
+Default to a **release overview**. Group changes by what players can do.
+Lead with the most significant addition. Say explicitly what is **new**,
+describe what it includes and show how a player would use it. For a new
+recording library, name the instruments and describe the playing in each
+set. Distinguish the recordings from the controls used to preview them.
+Keep two or three other highlights visible when available. Give each a
+short benefit and a matching visual. Use the footer for an important
+platform fix or compatibility detail and the caption for remaining changes.
+Keep existing capabilities such as the MCP launcher separate from new work.
+Use a single-feature spotlight only when requested or for a single-topic release.
 
-## Before anything else: what release is this?
+## Capture real references
 
-Read `docs/release-notes/v<version>.md`. It is the source of truth for what
-shipped, and its first line is the release's own framing. Pick the **two or
-three** changes a guitarist would actually notice — not the longest section, not
-the cleverest engineering. If the notes do not exist yet, they get written
-first; a poster for a release nobody has described is guesswork.
+Use the current Patchbay desktop UI. Check existing `docs/patchbay/*.png`
+against the target build before reuse. Otherwise capture the running app
+or its built renderer at 2×–4× with fonts loaded. For offline features such
+as riff previews, no device is required. For live readings use a real session
+and verify the device, connection mode and values. Keep fixtures out of claims
+about measured results.
 
-## Capture: real UI only
-
-Every fragment is a screenshot of the running app. Never mock up, redraw or
-"clean" a screen — this repo verifies by driving the real app, and a poster of
-invented UI is a claim about the product that no test covers.
-
-**Stage a real session first.** The app has to be genuinely connected, or the
-poster shows an empty state: Quad Cortex on USB, Cortex Control up, the daemon
-running in bridge mode. A poster of "no device found" announces nothing.
-
-Launch the packaged app with a debugging port and drive it over CDP:
+To drive the installed build over CDP on macOS, launch it with a debugging port.
 
 ```bash
 open -a /Applications/Patchbay.app --args --remote-debugging-port=9333
-# then, per view: click the tab, wait, screencapture -l <window id>
 ```
 
-`docs/patchbay/*.png` are the README screenshots and are usually current enough
-to reuse — check them against the build being announced before you do. If the
-change being announced is in the main process, the installed build must postdate
-it: a stale binary photographs the old app perfectly.
+Capture one tightly framed detail per visible workflow, with complete labels
+and rows. Measure
+the element with `getBoundingClientRect()`. Use CSS pixels for a browser
+screenshot clip or multiply by device scale for a source pixel crop. Include
+a wordmark reference if needed. Inspect **each** reference
+before sending. Exclude private paths, accounts, identifiers, unrelated
+projects and stale versions. Recapture a clean state if necessary.
 
-**Read every screenshot you take.** Look for: a home directory in a path (the
-app collapses `$HOME` to `~`, but only where `paths.show` is used), an empty
-state where you expected content, a daemon that says stopped.
+## Generate the final poster
 
-## The zoomed detail is what sells it
+Read the **imagegen** skill from the active skills catalog. Use the built-in
+`image_gen` tool. Pass the inspected PNGs in `referenced_image_paths` and
+assign each a numbered role in the prompt. Attach the actual screenshot
+even if a previous generation already includes it. If needed, generate a
+text-free background first and include it as an additional reference in
+the final call. The final image must come directly from GPT Image. If the
+tool or screenshots are missing, report the gap before substituting a collage.
+
+Adapt this brief. Repeat the UI line for each workflow, name its location
+and match the order of the attachments. Delete unused roles.
+
+```text
+Create a finished full-bleed vertical 4:5 Patchbay poster at high resolution.
+Image 1 — real UI. Reproduce the complete crop once, large, sharp, front-facing
+and undistorted. Preserve controls, waveforms, labels and values: "<transcript>".
+Image 2 — use only the Patchbay wordmark, cream Patch and italic amber bay.
+Image 3 — background artwork. Preserve <specific subject and lighting>.
+Masthead: Patchbay and "<version / preview status>".
+Headline: "<new addition>". Description: "<specific contents and use>".
+Pair each UI detail with its own
+short exact benefit. Footer: "<verified fix or compatibility>".
+Use warm black #12100d, amber #ffa028, cream, bold Bricolage Grotesque
+and Martian Mono accents. Leave negative space around the headline and UI.
+Make the story legible at 400 px wide. No extra text, invented controls,
+duplicate screens, device frames or watermarks.
+```
+
+Compare the result with the originals at full size. Check spelling, version,
+branding, physical hardware, every UI label, value, waveform and control.
+For recognizable instruments, include a real full-body reference and check
+the silhouette, pickup angles, bridge, knob shape, spacing and labels against
+it. Preserve intentional headline overlap. Keep the instrument's contour
+continuous behind the lettering and check that the text stays legible.
+At 400 px wide check that a reader can identify what was added, what it
+contains and the other changes without reading the small UI labels.
+For errors, retry with the generated poster and original screenshots, naming
+the specific correction and what to preserve. Disclose remaining differences.
+A generated interface is an illustration, even when the text matches.
+
+Keep the native PNG, references and exact prompt in a local draft directory
+under `build/`. Report the actual dimensions. For a post kit, capture a separate
+400 px wide preview of the PNG in a browser. Keep the master untouched.
+
+## Exact screenshot collage
+
+Use the original screenshot files and the existing renderer for this path.
+
+### Choose the zoomed detail
 
 At chat-column size a whole app window is texture — pleasant, unreadable, and it
 proves nothing. What lands is **one control, blown up**: the device card, the
@@ -79,7 +124,7 @@ repeats the fragment behind it reads as a duplicate. The first attempt zoomed
 Home's signal path with Home in the big slot; the device card from Console works
 because at 430 px that card is texture.
 
-## Compose
+### Compose
 
 Start from `assets/poster-template.html`. Replace `__REPO__` with the repo path
 (the brand fonts load from `app/node_modules/@fontsource-variable/…`),
@@ -115,7 +160,7 @@ Composition rules that came from getting them wrong here:
 The template's collage CSS is split into a **STRUCTURE** block and a
 **POSITION** block. Re-compose POSITION freely; keep STRUCTURE verbatim.
 
-## Sharpness: resize once, render 1:1
+### Resize once and render 1:1
 
 A soft poster is the most common failure, and the cause is always the same — the
 same pixels resampled two or three times. Do the reduction **once**, before
@@ -145,11 +190,7 @@ ignores `force-device-scale-factor`, so a "1024×1280" render silently comes out
 2048×2560 with every fragment resampled 2× — precisely the softness
 `prep-fragments.sh` exists to prevent. That was tried and reverted.
 
-Finally, quantize the render to a 256-colour adaptive palette. On this dark UI
-with one accent it is visually lossless and roughly halves the file.
-
-**Read the 400 px preview.** It is the acceptance test: if a bullet, the version
-or the zoomed control cannot be read there, it cannot be read in the channel.
+Check the 400 px preview for readable copy, version and zoomed control.
 
 ## The post text
 
@@ -166,7 +207,7 @@ Telegram allows **1024 characters on a photo caption**; aim well under. Shape:
 
 <one smaller change worth knowing, one line>
 
-macOS · Windows · Quad Cortex on CorOS 4.0/4.1
+macOS · Windows · <verified devices and CorOS versions>
 ⬇ [Windows](<exe url>) · [Mac — Apple silicon](<arm64 dmg>) · [Mac — Intel](<x64 dmg>) · [all builds](<releases/latest>)
 ```
 
@@ -181,7 +222,10 @@ Write from the player's side: "Ask Claude for a tone and it builds it on the
 device" — not "the MCP server exposes preset construction". Sizes and times earn
 their place ("about eight seconds", "82 MB"); adjectives do not.
 
-## Ship it as a post kit, not as loose files
+For a product introduction, explain that Patchbay launches qc-mcp so a
+connected AI assistant can work with the player's Quad Cortex.
+
+## Assemble a post kit for a published release
 
 Build the download list from the release itself — asset names carry the version
 and the release decides them, so a link typed from memory is a 404 posted to a
@@ -197,23 +241,13 @@ row. The `.blockmap` files are updater plumbing and do not belong on a post.
 
 ```bash
 node .claude/skills/release-poster/scripts/make-post-kit.cjs \
-  --poster docs/release-notes/v<version>-poster.png \
+  --poster <out>/v<version>-poster.png \
   --preview <out>/v<version>-poster-phone-preview.png \
   --en <out>/caption-en.txt --ru <out>/caption-ru.txt \
   --downloads <out>/dl.json \
   --version v<version> --out <out>/post-kit.html
 ```
 
-Keep it a **local** file and hand it over with `SendUserFile`. Don't commit it —
-it carries a base64 copy of the poster and is regenerated in seconds.
-
-## What goes in the repo
-
-Only the poster, next to the notes it belongs to:
-
-```
-docs/release-notes/v<version>-poster.png
-```
-
-Posting to the channel is the user's call — say the image is send-as-photo safe
-at 1280.
+Deliver the local HTML with the poster. Keep the kit, drafts and reference
+files out of git. For a release asset, copy only the approved poster to
+`docs/release-notes/v<version>-poster.png`. Publish only when requested.

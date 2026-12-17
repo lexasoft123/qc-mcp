@@ -75,9 +75,12 @@ class FakeInterposer:
 
     def push(self, data):
         """Write raw bytes down the out pipe (caller does its own framing)."""
+        self._c.join(timeout=4)
+        assert not self._c.is_alive(), "reader did not connect to the out pipe"
         n = ctypes.c_uint32(0)
-        self.k32.WriteFile(self.out_h, data, len(data), ctypes.byref(n), None)
-        return n.value
+        if not self.k32.WriteFile(self.out_h, data, len(data), ctypes.byref(n), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        assert n.value == len(data), "short write to the out pipe"
 
     def close(self):
         # Same trap the bridge itself hit: CloseHandle does NOT unblock the
@@ -151,30 +154,27 @@ def test_reader_survives_the_app_going_away():
         return
     srv = FakeInterposer()
     br = WinBridge(inject_path=INJECT_PIPE, out_path=OUT_PIPE).open()
+
+    def expect_report(server, marker):
+        rpt = bytes([1, 1, 0xC0]) + marker.ljust(126, b"\x00")
+        server.push(_frame(rpt))
+        for _ in range(20):
+            got = br.read_reports(0.1)
+            if got:
+                assert got == [(1, rpt)], got
+                return
+        raise AssertionError(f"reader missed {marker!r}")
+
     try:
-        rpt = bytes([1, 1, 0xC0]) + b"x".ljust(126, b"\x00")
-        srv.push(_frame(rpt))
-        time.sleep(0.3)
-        assert br.read_reports(0.1), "no report before the restart"
-        srv.close()                       # Cortex Control quits
-        time.sleep(0.3)
-        srv2 = FakeInterposer()           # ...and comes back
         try:
-            # Retry the reconnect, don't just wait on it. Both servers use the
-            # same pipe NAME, and a named pipe allows many instances of one
-            # name: while srv's handles are still winding down, reopen() can
-            # land on the dead instance instead of srv2's and then sit there
-            # forever. Reconnecting each round converges once the old instance
-            # is gone. That collision is an artifact of two fake servers in one
-            # process — Cortex Control is a single writer.
-            got = []
-            for _ in range(20):
-                br.reopen()
-                srv2.push(_frame(rpt))
-                got += br.read_reports(0.2)
-                if got:
-                    break
-            assert got, "reader did not recover after the app restarted"
+            expect_report(srv, b"before")
+        finally:
+            srv.close()
+        # The reader reconnects itself. Forcing reopen() can drop the only
+        # connection accepted by the replacement server.
+        srv2 = FakeInterposer()
+        try:
+            expect_report(srv2, b"after")
         finally:
             srv2.close()
     finally:

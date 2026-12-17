@@ -8,6 +8,7 @@ author's machine only ever exercise one of them.
 import ctypes
 import inspect
 import os
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -469,6 +470,36 @@ def test_server_hides_bridge_mode_where_it_cannot_run():
         assert S._launch_bridge() == S._NO_BRIDGE
     finally:
         B.bridge_supported = real
+
+
+def test_windows_process_check_failure_never_opens_usb():
+    failures = [subprocess.TimeoutExpired("tasklist", 10), OSError("unavailable"),
+                subprocess.CompletedProcess("tasklist", 1, stdout="")]
+    with (patch.object(sys, "platform", "win32"), patch.object(S, "_qc", None),
+          patch.object(S, "_selected_device_id", None), patch.object(S, "_configured_device_id", None),
+          patch.object(S, "_attach_socket", None), patch.object(B, "list_devices", return_value=[{"device_id": "mini"}]),
+          patch.object(S, "_open_connection") as opened, patch.object(S, "_quit_cortex") as quit_editor,
+          patch.object(S, "_launch_bridge") as launch, patch.object(B, "bridge_supported", return_value=True),
+          patch.dict(os.environ)):
+        for failure in failures:
+            for mode, target in (("direct", "mini"), ("direct", None), ("bridge", None)):
+                S._selected_device_id = None
+                with patch.object(subprocess, "run", side_effect=[failure]) as run:
+                    result = S.connect(mode=mode, device_id=target)
+                    assert "Could not check" in result["error"], result
+                    assert run.call_count == 1 and run.call_args.kwargs["timeout"] == 10
+        opened.assert_not_called()
+        quit_editor.assert_not_called()
+        launch.assert_not_called()
+
+
+def test_windows_process_check_recognizes_both_editor_names_in_one_call():
+    with patch.object(sys, "platform", "win32"), patch.object(S, "_bridge_running", return_value=False):
+        for image in ("Quad Cortex Control.exe", "CortexControl.exe", "explorer.exe"):
+            reply = subprocess.CompletedProcess("tasklist", 0, stdout=f'"{image}","123"')
+            with patch.object(subprocess, "run", return_value=reply) as run:
+                assert S._editor_running() == (image != "explorer.exe")
+                assert run.call_count == 1
 
 
 def test_connect_docstring_states_the_platform_limits():

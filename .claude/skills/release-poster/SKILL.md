@@ -84,7 +84,8 @@ Compare the result with the originals at full size. Check spelling, version,
 branding, physical hardware, every UI label, value, waveform and control.
 For recognizable instruments, include a real full-body reference and check
 the silhouette, pickup angles, bridge, knob shape, spacing and labels against
-it. Keep text clear of the body contour so the instrument stays in proportion.
+it. Preserve intentional headline overlap. Keep the instrument's contour
+continuous behind the lettering and check that the text stays legible.
 At 400 px wide check that a reader can identify what was added, what it
 contains and the other changes without reading the small UI labels.
 For errors, retry with the generated poster and original screenshots, naming

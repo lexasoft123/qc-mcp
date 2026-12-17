@@ -33,6 +33,11 @@ async function check(page) {
       cortex: { installed: true, running: false, instrumented: { built: true } }
     }
     window.patchbay = {
+      midiRead: async () => ({
+        mini: true, firmware: '4.2.0',
+        settings: { midi_thru: 2, midi_over_usb: true, midi_channel: 1, midi_clock_out: 0,
+          midi_clock_in_enabled: false, internal_midi_clock_enabled: true, ignore_duplicate_pc: false }
+      }),
       snapshot: async () => snap, onProgress() {}, cloudStatus: async () => ({}),
       onSnapshot(fn) {
         window.stopSession = () => fn({ ...snap, daemon: { state: 'stopped' } })
@@ -74,6 +79,15 @@ async function check(page) {
   await page.keyboard.press('Escape')
   await focused(settings)
   assert.equal(await page.locator('.app-content[inert]').count(), 0)
+  await page.getByRole('button', { name: 'MIDI', exact: true }).click()
+  const thru = page.getByRole('group', { name: 'MIDI Thru', exact: true })
+  const merge = thru.getByRole('button', { name: 'Merge' })
+  assert.ok(await merge.isDisabled())
+  assert.equal(await merge.getAttribute('aria-pressed'), 'true')
+  await thru.getByRole('button', { name: 'Off' }).click()
+  assert.equal(await merge.getAttribute('aria-pressed'), 'false')
+  assert.ok(await merge.isDisabled())
+  await page.getByRole('button', { name: 'Home', exact: true }).click()
   const checkSignalPath = async () => {
     await page.evaluate(() => document.fonts.ready)
     const offsets = await page.evaluate(() => {
@@ -100,5 +114,5 @@ async function check(page) {
       plan.bottom <= actions.top && actions.bottom <= rect('.rail').top
   }), 'Keep the centered mode, warning and action visible at minimum window size')
   assert.deepEqual(errors, [])
-  console.log('PASS changelog and preferences keyboard focus, adopted session and compact layout')
+  console.log('PASS changelog and preferences focus, Mini MIDI Thru guard, adopted session and compact layout')
 }

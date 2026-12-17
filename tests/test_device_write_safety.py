@@ -78,6 +78,9 @@ class OfflineDevice(QuadCortex):
                                      key=f"{FOLDER}/{target.name}.pb",
                                      date_ms_since_epoch=date)
                 self.frame(command, ack)
+        elif command == "GeneralSettings":
+            self.frame(command, cls(request_id=rid - 1, midi_thru=1))
+            self.frame(command, cls(request_id=rid, midi_thru=2))
         elif command == "IOSettings":
             echo = cls(request_id=rid - 1, action=P.ACTION["UPDATE"])
             echo.settings.in_port.add(input_port_id=1, level=0.9)
@@ -98,7 +101,8 @@ class OfflineDevice(QuadCortex):
             settings = response.settings
             settings.hp_port.level = 0.5
             settings.hp_port.hp_feed.add(output_port_id=1, level=0.5)
-            settings.midi_port.midi_thru = 0.0
+            if hasattr(settings, "midi_port"):
+                settings.midi_port.midi_thru = 0.0
             settings.usb_port.level = settings.usb_port.hp_select = settings.usb_port.dry_wet = 0.5
             for ident in (1, 2):
                 settings.exp_port.add(exp_port_id=ident, level=0.0, plugged=False, calibrating=False)
@@ -210,6 +214,121 @@ class SaveTests(unittest.TestCase):
 
 
 class OtherSafetyTests(unittest.TestCase):
+    def test_move_sends_pre_move_layout_and_checks_scene_bypass(self):
+        qc = OfflineDevice()
+        for chain in qc.bp.chains:
+            bypass = qc.bp.bypass.add()
+            for _ in range(8):
+                chain.models.add()
+                bypass.colBypass.add()
+        model = qc.bp.chains[0].models[2]
+        model.hash = 1083
+        model.params.add(scene_mode=True).param_values.add(float_value=.32)
+        old_bypass = qc.bp.bypass[0].colBypass[2]
+        old_bypass.sceneMode = True
+        old_bypass.sceneBypass.add(bypass=True)
+        old_bypass.sceneBypass.add(bypass=False)
+        send = qc.send
+
+        def drop(command, message):
+            if command != "GridMove":
+                return send(command, message)
+            qc.sent.append((command, message))
+            qc.bp.chains[2].models[4].CopyFrom(model)
+            model.Clear()
+            qc.bp.bypass[2].colBypass[4].CopyFrom(old_bypass)
+            old_bypass.Clear()
+
+        with patch.object(qc, "send", side_effect=drop):
+            self.assertEqual(qc.move_block(0, 2, 2, 4), 1083)
+            with self.assertRaisesRegex(QCError, "occupied source and an empty destination"):
+                qc.move_block(0, 2, 2, 4)
+        message, = [m for c, m in qc.sent if c == "GridMove"]
+        self.assertEqual([len(r.modelIds) for r in message.grid.rows], [8] * 4)
+        self.assertEqual(message.grid.rows[0].modelIds[2], 1083)
+        self.assertEqual(message.grid.rows[2].modelIds[4], 0)
+        self.assertTrue(message.move[0].is_drop)
+
+    def test_lane_volume_scenes_assign_only_volume_and_restore_active_scene(self):
+        qc = OfflineDevice()
+        param = qc.bp.chains[0].output_control.add(hash=23000).params.add()
+        param.param_values.add(float_value=.75)
+        initial_scene = 3
+        scene = initial_scene
+        send = qc.send
+
+        def confirm(value):
+            nonlocal scene
+            scene = value
+
+        def edit(command, message):
+            if command != "Grid":
+                return send(command, message)
+            qc.sent.append((command, message))
+            chain, = message.preset.chains
+            self.assertFalse(chain.models)
+            delta, = chain.output_control[0].params
+            self.assertEqual(delta.index, 0)
+            if delta.scene_mode:
+                self.assertFalse(delta.param_values)
+                param.scene_mode = True
+                for _ in range(7):
+                    param.param_values.add(float_value=.75)
+            else:
+                param.param_values[scene].CopyFrom(delta.param_values[0])
+
+        state = P.message_class("Scene")(selected_scene=initial_scene)
+        with patch.object(qc, "send", side_effect=edit), \
+             patch.object(qc, "read_state", return_value=state), \
+             patch.object(qc, "confirm_scene", side_effect=confirm):
+            after = qc.set_lane_volume_scenes(0, {0: .5, 6: .625})
+        self.assertEqual(after, [.5, .75, .75, .75, .75, .75, .625, .75])
+        self.assertEqual(scene, initial_scene)
+        summary = server._preset_summary(qc.bp)["chains"][0]["output_block"]
+        self.assertEqual(summary["scene_assigned_parameters"], ["VOLUME"])
+        self.assertEqual(summary["scene_params"]["VOLUME"], [-14, -1, -1, -1, -1, -1, -7.5, -1])
+
+    def test_splitter_balance_uses_combined_splitter_without_rewriting_route(self):
+        qc = OfflineDevice()
+        chain = qc.bp.chains[0]
+        chain.split_control_points.add(split=4, mix=-1)
+        splitter = chain.combined_splitter.add(hash=10004)
+        for value in (0, 0, .5):
+            splitter.params.add().param_values.add(float_value=value)
+        send = qc.send
+
+        def edit(command, message):
+            if command != "Grid":
+                return send(command, message)
+            delta, = message.preset.chains
+            self.assertFalse(delta.HasField("out_portid"))
+            knob, = delta.combined_splitter[0].params
+            self.assertEqual(knob.index, 2)
+            splitter.params[2].param_values[0].CopyFrom(knob.param_values[0])
+
+        with patch.object(qc, "send", side_effect=edit):
+            self.assertEqual(qc.set_splitter_balance(0, 1), 1)
+        self.assertEqual(splitter.params[2].param_values[0].float_value, 1)
+
+    def test_shared_peak_ceiling_reduces_the_target_for_all_measured_scenes(self):
+        qc = OfflineDevice()
+        readings = [{"lufs_integrated": -22.0, "true_peak_dbtp": -8},
+                    {"lufs_integrated": -15.0, "true_peak_dbtp": -12}]
+        with patch.object(autolevel, "reamp_routing", return_value=nullcontext()), \
+             patch.object(autolevel, "measure", side_effect=readings), \
+             patch.object(qc, "_await_scene", return_value=True), \
+             patch.object(qc, "lane_volume_values", return_value=(False, [.75] * 8)), \
+             patch.object(qc, "set_lane_volume_scenes") as write:
+            result = autolevel.level_scenes(qc, scenes=[0, 2], target=-18,
+                                            trim="lane", peak_ceiling_dbtp=-9)
+        self.assertEqual(result["target"], -23)
+        self.assertEqual([s["delta_db"] for s in result["scenes"]], [-1, -8])
+        row, trims = write.call_args.args
+        self.assertEqual(row, 0)
+        self.assertEqual(set(trims), {0, 2})
+        self.assertAlmostEqual(catalog.to_display(23000, 0, trims[0]), -2)
+        self.assertAlmostEqual(catalog.to_display(23000, 0, trims[2]), -9)
+
     def test_first_gated_tool_negotiates_before_testing_both_generations(self):
         self.addCleanup(P.set_version, P.active_version())
         for previous, actual in (("4.1", "4.0"), ("4.0", "4.1")):
@@ -272,6 +391,25 @@ class OtherSafetyTests(unittest.TestCase):
         self.assertTrue(all(not m.preset.chains[0].models[0].hash == 777
                             for c, m in qc.sent if c == "Grid" and m.preset.chains
                             and m.preset.chains[0].models))
+
+    def test_42_catalog_and_block_preflight_follow_reconnects(self):
+        self.addCleanup(P.set_version, P.active_version())
+        qc = OfflineDevice()
+        for version in ("4.2", "4.1", "4.0", "4.2"):
+            P.set_version(version)
+            self.assertTrue(catalog.find("US Tweed Basslad Bright"))
+            if version == "4.2":
+                self.assertEqual(catalog.lookup(1198)["name"], "Corn Vixen")
+                self.assertEqual(len(catalog.lookup(31000)["params"]), 58)
+                continue
+            self.assertIsNone(catalog.lookup(1198))
+            self.assertEqual(len(catalog.lookup(31000)["params"]), 52)
+            with patch.object(server, "_conn", return_value=qc):
+                with self.assertRaisesRegex(ValueError, "needs CorOS 4.2"):
+                    server.build_preset({"chains": [{"blocks": [{"hash": 1198, "col": 0}]}]})
+                with self.assertRaisesRegex(ValueError, "needs CorOS 4.2"):
+                    server.add_block(0, 0, 1198)
+            self.assertFalse(qc.sent)
 
     def test_unresolved_taper_fails_before_add_or_clear(self):
         block = {"hash": 18007, "col": 0, "params": {"13": 250}}
@@ -408,9 +546,10 @@ class OtherSafetyTests(unittest.TestCase):
 
     def test_snapshot_ignores_write_echo_and_preserves_serializable_fields(self):
         self.addCleanup(P.set_version, P.active_version())
-        for version in ("4.0", "4.1"):
+        for version in P.PROTOCOL_VERSIONS:
             P.set_version(version)
             snap = server._io_snapshot(OfflineDevice())
+            self.assertEqual(snap["midi"]["midiThru"], "MODE_MERGE" if version == "4.2" else 0.0)
             self.assertNotIn("error", json.dumps(snap, allow_nan=False))
             self.assertEqual(len(snap["in_ports"]), 4)
             self.assertEqual(snap["in_ports"][0]["level"], 0.25)
@@ -418,6 +557,18 @@ class OtherSafetyTests(unittest.TestCase):
             self.assertEqual(len(snap["out_ports"]), 8)
             self.assertEqual([p["expPortId"] for p in snap["exp_ports"]], [1, 2])
             self.assertEqual(snap["headphones"]["hpFeed"][0]["outputPortId"], 1)
+
+    def test_missing_or_unknown_42_midi_thru_blocks_io_write(self):
+        self.addCleanup(P.set_version, P.active_version())
+        P.set_version("4.2")
+        qc = OfflineDevice()
+        cls = P.message_class("GeneralSettings")
+        for general in (None, cls(), cls(midi_thru=99)):
+            with patch.object(server, "_conn", return_value=qc), patch.object(
+                    qc, "read_message", side_effect=[qc.read_message("IOSettings"), general]), patch.object(
+                    qc, "set_io_port") as write:
+                self.assertIn("snapshot", server.set_io_port("in", 1, level=0.5)["error"])
+                write.assert_not_called()
 
     def test_io_readout_names_only_verified_full_size_combo_input_types(self):
         qc = OfflineDevice()

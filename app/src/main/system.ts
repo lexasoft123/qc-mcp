@@ -33,7 +33,7 @@ export async function findPython(): Promise<PythonInfo> {
   }
   const candidates = IS_MAC
     ? [['python3', []], ['/usr/bin/python3', []]] as const
-    : [['py', ['-3']], ['python', []]] as const
+    : [['py', ['-3.12']], ['python', []]] as const
   for (const [cmd, pre] of candidates) {
     const r = await run(cmd, [...pre, '--version'], { timeout: 5000 })
     const m = (r.out + r.err).match(/Python (\d+)\.(\d+)\.(\d+)/)
@@ -41,7 +41,7 @@ export async function findPython(): Promise<PythonInfo> {
     const ok = Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 10)
     return { path: pre.length ? `${cmd} ${pre.join(' ')}` : cmd, version: m[0].replace('Python ', ''), ok, uv: false }
   }
-  return { path: IS_MAC ? 'python3' : 'py -3', version: null, ok: false, uv: false }
+  return { path: IS_MAC ? 'python3' : 'py -3.12', version: null, ok: false, uv: false }
 }
 
 /** Human label for the python check — the uv case has nothing to install. */
@@ -58,7 +58,10 @@ export async function backendReady(paths: Paths): Promise<boolean> {
   const result = await run(paths.python, [
     '-c', [
       'import inspect, keyring',
-      ...(IS_MAC ? ['import certifi'] : []),
+      ...(IS_MAC ? ['import certifi'] : [
+        'import mido, qc_mcp.midi_windows, qc_mcp.midi_usbpcap',
+        'from rtmidi import MidiIn, MidiOut'
+      ]),
       'from cryptography.fernet import Fernet',
       'from qc_mcp.backend import list_devices',
       'from qc_mcp.cloud_auth import CloudClient',
@@ -110,7 +113,7 @@ async function readInstrumented(repo: string): Promise<InstrumentedInfo> {
 /** pid of a running Cortex Control, instrumented or stock. Cheap: polled. */
 export async function cortexPid(repo: string): Promise<{ pid: number | null; instrumented: boolean }> {
   if (IS_MAC) {
-    const r = await run('pgrep', ['-x', 'Cortex Control'], { timeout: 5000 })
+    const r = await run('pgrep', ['-f', '^/.*/Contents/MacOS/(Quad )?Cortex Control( |$)'], { timeout: 5000 })
     const pids = r.out.trim().split('\n').filter(Boolean).map(Number)
     for (const pid of pids) {
       const c = await run('ps', ['-o', 'command=', '-p', String(pid)], { timeout: 5000 })
@@ -118,7 +121,7 @@ export async function cortexPid(repo: string): Promise<{ pid: number | null; ins
     }
     return { pid: pids[0] ?? null, instrumented: false }
   }
-  const out = await ps('(Get-Process -Name "Cortex Control" -ErrorAction SilentlyContinue | Select-Object -First 1).Id')
+  const out = await ps('(Get-Process -Name "Quad Cortex Control","Cortex Control" -ErrorAction SilentlyContinue | Select-Object -First 1).Id')
   const pid = Number(out)
   return { pid: Number.isFinite(pid) && pid > 0 ? pid : null, instrumented: false }
 }

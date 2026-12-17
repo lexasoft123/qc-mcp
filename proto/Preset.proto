@@ -114,6 +114,11 @@ message StompModeAssignment {
   uint32 row = 1;
   uint32 column = 2;
   uint32 stomp_index = 3;
+  StompModeAssignment.Type type = 4;
+  enum Type {
+    PRIMARY = 0;
+    SECONDARY = 1;
+  }
 }
 message MidiMessageInfo {
   uint32 type = 1;

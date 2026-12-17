@@ -145,18 +145,22 @@ export { cortexPid } from './system.js'
  * is still there.
  */
 export async function quit(repo: string): Promise<void> {
+  const { pid } = await cortexPid(repo)
+  if (pid === null) return
   if (!IS_MAC) {
-    await run('taskkill', ['/IM', 'Cortex Control.exe'], { timeout: 10000 })
+    await run('taskkill', ['/PID', String(pid)], { timeout: 10000 })
     return
   }
-  await run('osascript', ['-e', 'quit app "Cortex Control"'], { timeout: 10000 })
+  await run('osascript', ['-l', 'JavaScript', '-e',
+    `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}).terminate`
+  ], { timeout: 10000 })
   for (let i = 0; i < 24; i++) {
     if ((await cortexPid(repo)).pid === null) return
     await sleep(500)
   }
-  // The instrumented copy is a separate bundle: the AppleScript names the stock
-  // one and never reaches it, so this is its normal exit, not a kill.
-  await run('pkill', ['-f', 'CortexControl-instrumented.app'], { timeout: 5000 })
+  const remaining = await cortexPid(repo)
+  if (remaining.pid !== pid || !remaining.instrumented) return
+  await run('kill', [String(pid)], { timeout: 5000 })
   for (let i = 0; i < 10; i++) {
     if ((await cortexPid(repo)).pid === null) return
     await sleep(500)

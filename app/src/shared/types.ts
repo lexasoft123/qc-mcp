@@ -464,7 +464,65 @@ export type UpdateState =
   | { state: 'ready'; version: string }
   | { state: 'error'; message: string }
 
+export type MidiRoute = 'qcIn' | 'dawIn' | 'dawOut' | 'qcOut' | 'qcDest' | 'local'
+export type MidiSlot = { type: number; channel: number; param1: number; param2: number; param3: number }
+export interface FootState {
+  name: string
+  position: Record<string, string | number | boolean>
+  mode: number
+  scene: number
+  blocks: Record<string, { model: number; bypass: boolean; switches: string }>
+  slots: MidiSlot[][]
+}
+export type FootEdit = Pick<FootState, 'name' | 'position'> & {
+  session: string; source: number; slot: number; expected: MidiSlot
+  message: Record<string, number | string | null>
+  confirm: true
+}
+export interface MidiEvent {
+  activity?: string
+  at: number
+  route: MidiRoute
+  data: number[]
+  size: number
+}
+export type MidiTest = { channel: number; value: number } &
+  ({ kind: 'cc'; controller: number } | { kind: 'pc' })
+
+export interface MidiSettings {
+  midi_channel: number
+  midi_over_usb: boolean
+  midi_thru: number
+  ignore_duplicate_pc: boolean
+  internal_midi_clock_enabled: boolean
+  midi_clock_in_enabled: boolean
+  midi_clock_out: number
+}
+
+export interface MidiStatus {
+  session: string
+  firmware: string
+  mini: boolean
+  settings: MidiSettings
+  ports: { to_qc: string[]; from_qc: string[] } | null
+  bpm: number
+  outOfRange: boolean
+}
+
 export interface Api {
+  monitor: {
+    start(): Promise<{ routes: MidiRoute[]; direct: boolean; installed: boolean }>
+    direct(): Promise<void>
+    read(): Promise<{ usbInput?: boolean; usb?: 'active' | 'pending' | 'failed'; events: MidiEvent[]; dropped: number; direct: boolean }>
+    installDriver(): Promise<void>
+    stop(): Promise<void>
+    send(test: MidiTest): Promise<void>
+    scene(session: string, channel: number, scene: number, confirm: true): Promise<MidiEvent>
+  }
+  midiRead(): Promise<MidiStatus>
+  midiFoot(session: string): Promise<FootState>
+  midiEdit(edit: FootEdit): Promise<{ current: MidiSlot }>
+  midiApply(session: string, expected: MidiSettings, changes: Partial<MidiSettings>, confirm: true): Promise<{ settings: MidiSettings }>
   cloudSearch(category: CloudCategory, query: string, page: number): Promise<CloudProductPage>
   cloudPresetDetails(productId: string): Promise<CloudPresetDetails>
   cloudStatus(): Promise<CloudStatus>
@@ -493,7 +551,7 @@ export interface Api {
   cortexFocus(): Promise<Snapshot>
   cortexQuit(): Promise<Snapshot>
   /** Bring a running Cortex Control forward WITHOUT relaunching it. */
-  cortexRebuild(): Promise<Snapshot>
+  cortexRebuild(): Promise<boolean>
 
   readLog(limit: number): Promise<LogLine[]>
   clearLog(): Promise<void>

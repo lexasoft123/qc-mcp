@@ -5,7 +5,7 @@ internal **USB-HID / protobuf** protocol (not MIDI). See `PROTOCOL.md` for the w
 protocol, `docs/DIRECTORY.md` for the preset/capture/IR catalog + scenes,
 and `docs/COROS-4.1.md` for the 4.1 feature set (device presets, stomps,
 Global EQ / I/O presets) with usage examples.
-Supports **CorOS 4.0 and 4.1** — the schema is picked per connection from the
+Supports **CorOS 4.0, 4.1 and 4.2** — the schema is picked per connection from the
 device's firmware (PROTOCOL.md §12) — on **macOS and Windows** (`docs/WINDOWS.md`),
 and on **Linux** in direct mode only (`docs/LINUX.md`).
 

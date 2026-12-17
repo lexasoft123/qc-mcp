@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { CheckId, Paths, Progress } from '../shared/types.js'
 import { IS_MAC, UV_PYTHON, buildScript } from './paths.js'
-import type { PythonInfo } from './system.js'
+import { backendReady, type PythonInfo } from './system.js'
 import { exists, run } from './util.js'
 import { t } from '../shared/i18n/index.js'
 
@@ -32,9 +32,7 @@ function stream(
  * bundled uv (fetches its own CPython, ~8s from nothing on a machine with no
  * usable Python), or a system interpreter that already satisfies >=3.10.
  *
- * No extras either way. `[gui]` is pyobjc for the tools/gui harness — ~35 MB,
- * and tools/ is not part of what a packaged Patchbay carries. Nothing under
- * src/qc_mcp imports it; the macOS HID transport is ctypes against IOKit.
+ * Only macOS permits a HID-only fallback when RtMidi needs a compiler.
  */
 export async function createVenv(paths: Paths, python: PythonInfo, emit: Emit): Promise<string | null> {
   const venv = join(paths.repo, '.venv')
@@ -44,23 +42,31 @@ export async function createVenv(paths: Paths, python: PythonInfo, emit: Emit): 
     // that fetch is the entire reason uv is bundled.
     const env = { ...process.env, VIRTUAL_ENV: venv, UV_PYTHON_DOWNLOADS: 'automatic' }
     const mk = await stream(
-      python.path, ['venv', '--python', UV_PYTHON, venv],
+      python.path, ['venv', '--allow-existing', '--python', UV_PYTHON, venv],
       paths.repo, t('install.python', { version: UV_PYTHON }), emit, env
     )
     if (mk !== 0) return t('install.uvVenvFail', { version: UV_PYTHON })
-    const code = await stream(
+    const midi = await stream(
+      python.path, ['pip', 'install', '--python', paths.python, '-e', '.[midi]'],
+      paths.repo, t('midi.install'), emit, env
+    )
+    if (!IS_MAC && midi) return t('midi.installFailed')
+    const code = midi || !exists(paths.bin) ? await stream(
       python.path, ['pip', 'install', '--python', paths.python, '-e', '.'],
       paths.repo, t('install.qcmcp'), emit, env
-    )
+    ) : 0
     if (code !== 0) return t('install.uvPipFail')
   } else {
     const [cmd, ...pre] = python.path.split(' ')
     const mk = await stream(cmd, [...pre, '-m', 'venv', venv], paths.repo, t('install.venv'), emit)
     if (mk !== 0) return t('install.venvFail')
     const pip = IS_MAC ? join(venv, 'bin', 'pip') : join(venv, 'Scripts', 'pip.exe')
-    const code = await stream(pip, ['install', '-e', '.'], paths.repo, t('install.qcmcp'), emit)
+    const midi = await stream(pip, ['install', '-e', '.[midi]'], paths.repo, t('midi.install'), emit)
+    if (!IS_MAC && midi) return t('midi.installFailed')
+    const code = midi ? await stream(pip, ['install', '-e', '.'], paths.repo, t('install.qcmcp'), emit) : 0
     if (code !== 0) return t('install.pipFail')
   }
+  if (!IS_MAC && !await backendReady(paths)) return t('midi.installFailed')
   return exists(paths.bin) ? null : t('install.binMissing', { bin: paths.bin })
 }
 
@@ -80,7 +86,8 @@ export async function buildInstrumented(paths: Paths, emit: Emit): Promise<strin
   if (!IS_MAC) return null
   const script = buildScript(paths.repo)
   if (!exists(script)) return t('install.scriptMissing', { script })
-  const code = await stream(script, [], paths.repo, t('install.building'), emit)
+  const code = await stream(script, [], paths.repo, t('install.building'), emit,
+    { ...process.env, SRC_APP: paths.cortex })
   return code === 0 ? null : t('install.buildFail')
 }
 

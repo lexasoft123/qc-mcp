@@ -13,6 +13,7 @@ import { Console } from './views/Console.js'
 import { Setup } from './views/Setup.js'
 import { Logs } from './views/Logs.js'
 import { Leveling } from './views/Leveling.js'
+import { Midi } from './views/Midi.js'
 import { Prefs } from './modals/Prefs.js'
 import { Shortcuts } from './modals/Shortcuts.js'
 import { WhatsNew } from './modals/WhatsNew.js'
@@ -20,7 +21,7 @@ import { matches, shortcut, typing } from './keys.js'
 import { Cloud } from './modals/Cloud.js'
 import { DeviceSelector } from './components/DeviceSelector.js'
 
-type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs'
+type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs' | 'midi'
 
 /** Built per render: the labels follow the language. */
 const views = (): { value: View; label: string }[] => [
@@ -28,7 +29,8 @@ const views = (): { value: View; label: string }[] => [
   { value: 'console', label: t('view.console') },
   { value: 'leveling', label: t('view.leveling') },
   { value: 'setup', label: t('view.setup') },
-  { value: 'logs', label: t('view.logs') }
+  { value: 'logs', label: t('view.logs') },
+  { value: 'midi', label: 'MIDI' }
 ]
 
 export function App(): React.JSX.Element {
@@ -158,6 +160,8 @@ export function App(): React.JSX.Element {
         {view === 'leveling' && <Leveling key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
         {view === 'setup' && <Setup snap={snap} />}
         {view === 'logs' && <Logs snap={snap} />}
+        {view === 'midi' && <Midi snap={snap} key={[snap.prefs.deviceId, snap.daemon.deviceId,
+          snap.daemon.startedAt, snap.daemon.state, snap.device.serial].join('/')} />}
 
         <div className="rail">
           <div className="sess">

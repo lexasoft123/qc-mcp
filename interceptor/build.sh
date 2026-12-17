@@ -16,7 +16,10 @@
 # Env overrides: SRC_APP, OUT_APP.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SRC_APP="${SRC_APP:-/Applications/Neural DSP/Cortex Control.app}"
+if [ -z "${SRC_APP:-}" ]; then
+  SRC_APP="/Applications/Neural DSP/Quad Cortex Control.app"
+  [ -d "$SRC_APP" ] || SRC_APP="/Applications/Neural DSP/Cortex Control.app"
+fi
 OUT_APP="${OUT_APP:-$HERE/CortexControl-instrumented.app}"
 DYLIB="$HERE/interpose.dylib"
 ENT="$HERE/entitlements.plist"
@@ -29,6 +32,8 @@ command -v clang    >/dev/null || fail "clang not found (install Xcode command l
 command -v codesign >/dev/null || fail "codesign not found"
 [ -d "$SRC_APP" ]   || fail "Cortex Control not found at: $SRC_APP"
 
+EXECUTABLE="$(plutil -extract CFBundleExecutable raw "$SRC_APP/Contents/Info.plist")"
+[ -x "$SRC_APP/Contents/MacOS/$EXECUTABLE" ] || fail "missing executable: $EXECUTABLE"
 ARCH="$(uname -m)"; [ "$ARCH" = "arm64" ] || ARCH="x86_64"
 
 echo "[1/5] compiling interpose.dylib ($ARCH)"
@@ -82,7 +87,7 @@ echo "  entitlements: $(grep -c '<key>' "$ENT") keys merged"
 echo "[4/5] re-signing app (ad-hoc, no hardened runtime)"
 # sign the main executable then the bundle; NO '--options runtime' => hardened
 # runtime disabled => DYLD injection permitted.
-codesign -f -s - --entitlements "$ENT" "$OUT_APP/Contents/MacOS/Cortex Control"
+codesign -f -s - --entitlements "$ENT" "$OUT_APP/Contents/MacOS/$EXECUTABLE"
 codesign -f -s - --entitlements "$ENT" "$OUT_APP"
 
 echo "[5/5] verifying"
@@ -118,5 +123,5 @@ Run with the HID bridge (Cortex Control + MCP simultaneously):
 Or capture traffic to a log (verbose):
     QC_VERBOSE=1 QC_LOG=$HERE/hid_log.txt \\
       DYLD_INSERT_LIBRARIES=$DYLIB \\
-      "$OUT_APP/Contents/MacOS/Cortex Control"
+      "$OUT_APP/Contents/MacOS/$EXECUTABLE"
 EOF

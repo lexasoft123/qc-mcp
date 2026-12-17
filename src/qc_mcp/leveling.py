@@ -684,7 +684,7 @@ def measure_ops(bench, emit):
         row = int(m["row"]) if m.get("row") is not None else tail
         # The lane's own output volume is the right knob here: it is stored in the
         # preset, it is what the bench's fader already shows, and it adds nothing
-        # to the grid. Scene work still needs the Gain block.
+        # to the grid. An assigned lane Volume reads and writes the active scene.
         knob = (autolevel.LaneVolumeTrim(bench, row) if m.get("knob", "lane") == "lane"
                 else autolevel.GainBlockTrim(bench.qc, row))
         # Report-only unless the caller says otherwise. The measured half exists to
@@ -851,6 +851,7 @@ def io_ops(bench):
 def serve(socket_path):
     """Attach to the daemon and serve the bench on stdio until stdin closes."""
     from .daemon import attach
+    from .midi import patchbay_ops
 
     out_lock = threading.Lock()
 
@@ -886,6 +887,7 @@ def serve(socket_path):
     }
     ops.update(measure_ops(bench, emit))
     ops.update(io_ops(bench))
+    ops.update(patchbay_ops(qc))
 
     while True:
         # Block for a command, and pump once per idle tick. `get_nowait` here

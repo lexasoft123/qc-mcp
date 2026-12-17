@@ -150,18 +150,82 @@ Routing and the fader were both restored afterwards.
 
 ## What gets trimmed
 
-A **Gain** block (hash `16005`, param 0 `LEVEL`, −60..+12 dB) appended to the measured
-lane, added automatically if absent. Amp master, cab and drive are never touched —
-those change the tone, not the level.
+A final **Gain** block (hash `16005`, param 0 `LEVEL`, −60 to +12 dB) is the default
+for MCP auto-leveling. For one final output lane, `level_scenes(trim="lane")` uses
+the lane's **Volume** (−40 to +12 dB) after the last effect and uses no grid slot.
+`set_lane_output_scenes` also takes explicit A–H values in dB. Use `null` to leave
+a scene's value alone. Lane Volume is a preset control. Hardware I/O and the
+Master Volume knob are separate controls.
 
 `LEVEL` carries a JUCE `skew` of 3.8018, so 0 dB sits at normalized **0.5** exactly, a
 deliberate unity centre detent. `catalog.py` honours the declared skew on all 773
 skewed parameters; before this it treated them as linear and a requested "+6 dB" landed
 somewhere else entirely.
 
-Per-scene leveling writes the same parameter through `set_param_scenes`, which assigns
-it to scenes first and confirms each scene switch before writing — a fixed sleep races
-the device and silently drops values.
+Both trim controls store independent scene values. The writer confirms each scene
+switch before editing. A fixed delay can land a write in the wrong scene.
+
+## Stage a guitar preset before matching scenes
+
+1. **Input and amp response.** Check the instrument input on strong attacks and
+   leave headroom. Resolve input clipping at the input. Set amp Gain or preamp
+   Volume for breakup, Master for the modeled power-amp response, and the tone
+   stack by ear. A blackface `US TWN Normal` or `US DLX Normal` uses **Volume**
+   for preamp drive. `Brit TM45 Patch` has two channel gains, and `Solo 100
+   Crunch Normal` has separate Gain and Master. Use **Amp Output** to set the
+   signal feeding the cab once the amp's response is dialed in.
+2. **Cab and effects feed.** Set the cab microphones' individual Level controls
+   for their blend. Use **Cab Output Volume** to trim the whole mic'd cabinet
+   before the effects. Set HPF and LPF in Hz and read back the actual values.
+   A clean cab can keep more top end than a fizzy driven cab. Put studio-style
+   stereo delays and reverbs after mono cabs when the repeats and tails should
+   retain their width. Put delays or reverbs before a driven amp when you want
+   the amp to color and compress the repeats or tails.
+3. **Final scene balance.** Use a scene-specific amp or cab output change when
+   the level mismatch is already present at that stage. Use the final lane's
+   Volume if the FX feed is already right and the finished scene is too loud.
+   Because lane Volume is last, a scene change there also scales any delay or
+   reverb tail still running. Trim upstream when the outgoing tail should keep
+   its level as it decays.
+   Trim high-gain scenes down when they measure louder. Compression can raise
+   average loudness even when the peak is lower than a clean scene's peak.
+   Check for clipping upstream as well as at the final output.
+
+Neural DSP documents the [amp controls](https://downloads.neuraldsp.com/file/quad-cortex/Quad%20Cortex%20User%20Manual%20v3.0.0.pdf#page=43),
+[cab editor](https://downloads.neuraldsp.com/file/cortex-control-installers/v_1.2.0/Cortex%20Control%20v1.2.0.pdf#page=22),
+and [lane output and USB routing](https://neuraldsp.com/manual/quad-cortex).
+
+### How factory presets use the controls
+
+On CorOS 4.1.1, **Solo 100 Lead** used −4.18 dB amp Output with its cab and final
+lane at 0 dB. **Go To Scene Mode** used scene-specific amp Output (0 and +1.815 dB)
+with a 0 dB cab and final lane. **Major Strat Vibes** scenes its two Plexis' Output
+controls, leaves both cab outputs at 0 dB, varies one cab's mic blend by scene,
+and trims both contributing lanes to −7.7 dB. Those are examples from different
+topologies. Match the amp, cab and number of summed lanes when choosing a reference.
+
+### Match loudness under a peak ceiling
+
+Use the **same dry DI** for each scene, ideally at a level representative of the
+player's stronger attacks. The built-in riffs in `src/qc_mcp/riffs.py` provide a
+repeatable alternative. Measure LUFS to compare scene loudness, then true peak to
+set headroom. Compare input peaks when using live strums, even with the guitar
+volume at maximum.
+
+For example, `level_scenes(trim="lane", target_lufs=-18, peak_ceiling_dbtp=-8,
+dry_run=True)` lowers the requested LUFS target until the highest predicted true
+peak fits. It uses a *shared* target for the measured scenes, so a dynamic clean
+sets headroom without raising a compressed lead to the same peak. The ceiling
+applies to the input sample used for the measurement.
+Run the same measurement after applying, audition scene transitions, verify the
+restored routing, and save only after checking the result.
+
+In an eight-scene Knopfler preset, a common +10.9 dB lane setting left a 12.15 LU
+spread. With separate amp/EQ Output settings and a 0 dB final lane, the same
+Strat DI measured a 0.10 LU spread. Sultans of Swing used +5.5 dB at the Twin's
+Output and peaked at −8.76 dBTP. Brothers in Arms used −7.3 dB at the Soldano's
+Output and peaked at −16.12 dBTP at essentially the same integrated loudness.
+The highest true peak across all eight was −7.92 dBTP.
 
 ## Metrics
 
@@ -219,14 +283,15 @@ that opens the stream. Running from a terminal inherits that terminal's grant. W
 
 | Tool | What it does |
 |---|---|
-| `output_meter` | Device IOMeter: per-port peak-hold + limiter flags. No audio extra needed. |
+| `output_meter` | Per-port peak hold and over-full-scale indicators from device telemetry. |
 | `audio_devices` | CoreAudio devices, flagging the Quad Cortex. |
 | `sample_arm` / `sample_status` / `sample_stop` / `sample_discard` | The looper-style reference recorder. |
 | `measure_loudness` | Measure whatever is currently coming out. |
 | `measure_preset` | Play the riff into the current preset and measure. |
 | `suggest_levels` | Report-only table of corrections. |
 | `level_preset` | Close the loop on one preset. |
-| `level_scenes` | Per-scene trims for the current preset. |
+| `level_scenes` | Per-scene Gain or final lane trims, with optional shared true-peak ceiling. |
+| `set_lane_output_scenes` | Write explicit final lane volumes in dB for selected scenes. |
 | `level_setlist` | Unattended pass over several presets. |
 | `compare_presets` | Is the difference LEVEL or TONE? Report only. |
 

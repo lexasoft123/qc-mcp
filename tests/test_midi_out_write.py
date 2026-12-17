@@ -10,6 +10,8 @@ class MidiOutWriteTests(unittest.TestCase):
         self.qc = QuadCortex(io=Mock())
         self.qc.device_type = "ATMA"
         self.qc.firmware = "4.1.1"
+        self.addCleanup(protocol.set_version, protocol.active_version())
+        self.qc.protocol_version = protocol.set_version(self.qc.firmware)
         self.position = {"folder_key": "Test", "position": 3}
         self.qc.get_setlist_position = Mock(return_value=self.position)
         self.preset_class = protocol.message_class("RecallPreset", "4.1")
@@ -51,6 +53,23 @@ class MidiOutWriteTests(unittest.TestCase):
                 self.assertEqual(group.source, max(0, source))
                 self.assertEqual(list(group.msg), list(changed_slots[start:start + 12]))
                 self.assertEqual(result["current"]["param3"], 100)
+
+    def test_mini_value_edit_requires_legacy_or_verified_generation(self):
+        for firmware, verified, accepted in (
+                ("4.0.1", True, False), ("4.1.0", True, False), ("4.1.1", True, True),
+                ("4.2.0", False, False), ("4.2.0", True, True), ("4.2.1", True, True),
+                ("4.3.0", True, False)):
+            self.qc.firmware = firmware
+            self.qc.protocol_version = protocol.set_version(firmware)
+            self.qc.protocol_version_verified = verified
+            with self.subTest(firmware=firmware, verified=verified), patch.object(self.qc, "send") as send:
+                # A stale slot must reach the comparison only on allowed firmware.
+                preset = protocol.message_class("RecallPreset")().preset
+                preset.ParseFromString(self.response.preset.SerializeToString())
+                self.qc.get_current_preset = Mock(return_value=preset)
+                with self.assertRaisesRegex(QCError, "slot differs" if accepted else "verified CorOS"):
+                    self.qc.set_preset_midi_out_value("Synthetic", 0, 0, {}, 100, self.position)
+                send.assert_not_called()
 
     def test_refuses_stale_expected_slot_without_sending(self):
         with patch.object(self.qc, "get_current_preset", return_value=self.response.preset), \

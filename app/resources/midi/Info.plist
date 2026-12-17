@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.lexasoft.patchbay.qctap</string>
+<key>CFBundleExecutable</key><string>PatchbayQC</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFPlugInDynamicRegistration</key><string>NO</string>
+<key>CFPlugInFactories</key><dict>
+<key>46821591-41A1-483B-A365-54E16CE79A28</key><string>PatchbayFactory</string>
+</dict>
+<key>CFPlugInTypes</key><dict>
+<key>ECDE9574-0FE4-11D4-BB1A-0050E4CEA526</key>
+<array><string>46821591-41A1-483B-A365-54E16CE79A28</string></array>
+</dict>
+</dict></plist>

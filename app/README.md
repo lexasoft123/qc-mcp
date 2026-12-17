@@ -17,7 +17,7 @@ component, so the class names (`pill`, `dot`, `mode-seg`, `modal-card`) are the
 same contract SingZ uses.
 
 **A fresh machine needs nothing pre-installed.** Not even Python: Patchbay
-ships `uv`, which fetches its own CPython 3.12 and builds the environment in
+ships `uv`, which fetches CPython 3.12 x64 on Windows or 3.15 on macOS and builds the environment in
 about eight seconds. That gap is the whole reason — macOS's `/usr/bin/python3`
 is 3.9.6, under the 3.10 the package needs, and Windows has none at all.
 
@@ -87,6 +87,76 @@ the [MCP tool list](../README.md#mcp-tools).
   written: direction, report size, hex, and a filter for errors.
 - **Your installed Cortex Control is never touched.** The instrumented build is
   a *local copy*, re-signed ad-hoc with the app's own entitlements carried over.
+
+### MIDI setup and help
+
+Open **MIDI** with ⌘6 on macOS or Ctrl+6 on Windows. The DAW guide covers
+REAPER, Ableton Live and Logic Pro. The preset calculator and searchable
+CorOS 4.2 CC reference also work offline. Select Mini for four-slot banks.
+Copying events does not transmit MIDI.
+
+On a connected 4.2 unit, check both USB ports and refresh during playback
+to read incoming BPM. Edit the global MIDI settings, choose **Review changes**,
+then **Apply to device**. Patchbay verifies the changes. They persist without
+saving a preset. If another client changes the settings, refresh and review
+the new values first. Port detection requires the Python MIDI extra, which
+Setup installs and verifies on Windows. On macOS hardware settings remain available if RtMidi cannot build.
+
+### Live MIDI monitor
+
+Open **MIDI → Live monitor**. On macOS, use **Install QC monitor driver**
+under DAW routing once, then sign out and back in. With one hardware QC
+connected, look for **Mac → QC ✓**. Keep the DAW's hardware output on
+**Quad Cortex**. The driver reports sends to that destination from all apps,
+including Patchbay. CoreMIDI does not identify the sending app. **In · QC**
+shows messages coming back from the device. Nothing is automatically forwarded.
+
+The per-user driver is `~/Library/Audio/MIDI Drivers/PatchbayQC.plugin`.
+Stopping the monitor disables capture. A watchdog also disables capture if
+Patchbay exits unexpectedly. To uninstall, quit Patchbay, remove just this
+plugin and sign out and back in. Restart the monitor after changing devices.
+
+For manual routing, macOS creates virtual ports while the monitor runs.
+On Windows, Patchbay creates **Patchbay In** and **Patchbay Out** using an
+installed virtualMIDI driver or Windows MIDI Services Tools. An existing pair of
+named loopbacks also works. Use the public names in your DAW. Leave the two
+**Link** endpoints for Patchbay. MIDI Services pairs last until the service
+restarts. The virtualMIDI driver releases ports when you stop monitoring.
+
+To monitor **REAPER → Quad Cortex** directly on Windows, install
+[USBPcap](https://github.com/desowin/usbpcap/releases), restart Windows and
+connect one QC. Select **Capture QC over USB** and approve the Windows prompt.
+Wait for **PC → QC ✓**. Keep REAPER’s hardware output set to **Quad Cortex**.
+All apps sending to the device appear together. The driver reads USB transfers
+for that device. Patchbay parses only its MIDI endpoints in memory. It never
+saves a USB trace. Stop the monitor to end capture. See the
+[Windows instructions](../docs/WINDOWS.md#patchbay-midi) for troubleshooting.
+
+- Send a copy of your DAW track to **Patchbay In** to inspect its messages.
+- To test the other direction, arm a separate track with **Patchbay Out** as
+  its input, enable monitoring and leave the hardware output unassigned.
+  Choose channel 1–16 and send a CC or program change (values 0–127).
+- **Scene** sends CC 43 directly to a connected 4.2 QC. It changes the live
+  scene without saving. Select the original scene again to return.
+
+Freeze holds the display while capture continues. Clear resets the 500-event
+history. Enable **Show clock** to capture clock and active sensing.
+
+### Footswitches and QC activity
+
+On a connected 4.2 unit, **QC activity** samples the active scene and block
+bypass state. Rows without MIDI bytes show state changes. Rapid changes
+between reads, repeat presses with no state change and secondary functions
+may not appear. A block label identifies its current binding, not what
+triggered the change. A scene change is logged once.
+
+Open **MIDI → Footswitches** to check the current mode, USB MIDI status and
+assignments. Choose A–H and a slot (1–12), then select CC Absolute, CC Toggle,
+CC Relative or Program Change. CC Relative uses encoder turns. Blank program
+or bank fields mean off. **Apply to working preset** verifies the current
+device session, preset and original slot before writing and checks the result.
+To remove a message, select **None → Clear this slot**. Patchbay never saves
+these edits. Save on the QC only if you want to keep them.
 
 ### Leveling — balance a setlist without walking the rig
 
@@ -218,7 +288,7 @@ Everything the main process reports is measured, not mocked:
 
 | check | how |
 |---|---|
-| Python | the bundled `uv --version`, or a system `python3` / `py -3`, parsed and version-gated |
+| Python | the bundled `uv --version`, or a system `python3` / `py -3.12`, parsed and version-gated |
 | venv | the entry point and Python exist, and device discovery and Cloud dependencies load |
 | clang | `clang --version` (macOS only) |
 | Cortex Control | `Info.plist` via `defaults read`, or the exe's `ProductVersion` |

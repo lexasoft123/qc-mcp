@@ -1,5 +1,7 @@
 import { BrowserWindow, Menu, app, dialog, ipcMain, screen, shell } from 'electron'
 import { join } from 'node:path'
+import { cp, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import type { CheckId, Mode, Prefs, Progress, Snapshot } from '../shared/types.js'
 import type { Goal } from '../shared/session.js'
@@ -13,7 +15,7 @@ import * as logs from './logs.js'
 import * as session from './session.js'
 import * as state from './state.js'
 import * as updater from './updater.js'
-import { Leveling } from './leveling.js'
+import { JsonService, Leveling } from './leveling.js'
 import { IS_MAC } from './paths.js'
 import { findPython } from './system.js'
 import { t } from '../shared/i18n/index.js'
@@ -22,6 +24,11 @@ import { cloudAuth, cloudPresetDetails, searchCloud } from './cloud.js'
 let win: BrowserWindow | null = null
 let ticker: NodeJS.Timeout | null = null
 let leveling: Leveling | null = null
+let monitor: JsonService | null = null
+function stopMonitor(): void {
+  monitor?.stop()
+  monitor = null
+}
 let changingDevice = false
 
 function stopBench(): void {
@@ -117,7 +124,9 @@ function create(): void {
   // pointing at a DESTROYED window and `win?.webContents` throws — optional
   // chaining does not catch that. Harmless while every emit() came from a
   // renderer call, fatal once the updater started pushing on a timer.
-  win.on('closed', () => { win = null })
+  win.webContents.on('render-process-gone', stopMonitor)
+  win.webContents.on('did-start-loading', stopMonitor)
+  win.on('closed', () => { stopMonitor(); win = null })
   // The renderer squares the window's corners off when this is true. Aero Snap
   // never fires 'maximize', but a snapped window is just as flush against the
   // work area — and now that the window is transparent, leaving it rounded shows
@@ -148,12 +157,12 @@ function create(): void {
 // ── IPC ─────────────────────────────────────────────────────────────────
 
 function handlers(): void {
-  const trustedCloudSender = (event: Electron.IpcMainInvokeEvent): boolean =>
+  const trustedSender = (event: Electron.IpcMainInvokeEvent): boolean =>
     Boolean(win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
       && event.senderFrame?.url === rendererURL())
   const denied = { authenticated: false, session_persisted: false, error: 'This window cannot access Cortex Cloud sign-in.' }
   ipcMain.handle('cloud:search', (event, category: unknown, query: unknown, page: unknown) => {
-    if (!trustedCloudSender(event)) return { error: denied.error }
+    if (!trustedSender(event)) return { error: denied.error }
     if ((category !== 'presets' && category !== 'captures') ||
         typeof query !== 'string' || !query.trim() || query.length > 120 || query.includes('\0') ||
         typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1000) {
@@ -162,20 +171,84 @@ function handlers(): void {
     return searchCloud(state.getPaths(), category, query.trim(), page)
   })
   ipcMain.handle('cloud:preset-details', (event, productId: unknown) => {
-    if (!trustedCloudSender(event)) return { error: denied.error }
+    if (!trustedSender(event)) return { error: denied.error }
     if (typeof productId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(productId)) {
       return { error: 'Invalid Cloud product ID.' }
     }
     return cloudPresetDetails(state.getPaths(), productId)
   })
-  ipcMain.handle('cloud:status', (event) => trustedCloudSender(event) ? cloudAuth(state.getPaths(), 'status') : denied)
-  ipcMain.handle('cloud:logout', (event) => trustedCloudSender(event) ? cloudAuth(state.getPaths(), 'logout') : denied)
+  ipcMain.handle('cloud:status', (event) => trustedSender(event) ? cloudAuth(state.getPaths(), 'status') : denied)
+  ipcMain.handle('cloud:logout', (event) => trustedSender(event) ? cloudAuth(state.getPaths(), 'logout') : denied)
   ipcMain.handle('cloud:login', (event, email: unknown, password: unknown) => {
-    if (!trustedCloudSender(event)) return denied
+    if (!trustedSender(event)) return denied
     if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password || email.length > 320 || password.length > 4096) {
       return { authenticated: false, session_persisted: false, error: 'Enter your Cortex Cloud email address and password.' }
     }
     return cloudAuth(state.getPaths(), 'login', { email: email.trim(), password })
+  })
+  ipcMain.handle('monitor:driver', async event => {
+    if (!IS_MAC || !app.isPackaged || !trustedSender(event)) throw new Error(t('midi.denied'))
+    const folder = join(app.getPath('home'), 'Library', 'Audio', 'MIDI Drivers')
+    const bundle = 'PatchbayQC.plugin'
+    await mkdir(folder, { recursive: true })
+    await cp(join(process.resourcesPath, bundle), join(folder, bundle),
+      { recursive: true, force: false, errorOnExist: true })
+  })
+  ipcMain.handle('monitor:start', async event => {
+    if (!trustedSender(event)) throw new Error(t('midi.denied'))
+    stopMonitor()
+    const service = new JsonService(state.getPaths(), 'monitor')
+    monitor = service
+    try {
+      const result = await service.call('start')
+      if (!IS_MAC) return result
+      return { ...result, installed: existsSync(join(app.getPath('home'), 'Library',
+        'Audio', 'MIDI Drivers', 'PatchbayQC.plugin')) }
+    }
+    catch (err) {
+      if (service === monitor) stopMonitor()
+      throw err
+    }
+  })
+  ipcMain.handle('monitor:stop', event => { if (trustedSender(event)) stopMonitor() })
+  ipcMain.handle('monitor:direct', event => {
+    if (IS_MAC || !trustedSender(event) || !monitor?.running) throw new Error(t('midi.denied'))
+    return monitor.call('direct')
+  })
+  ipcMain.handle('monitor:read', event => {
+    if (!trustedSender(event) || !monitor?.running) throw new Error(t('midi.denied'))
+    return monitor.call('read')
+  })
+  ipcMain.handle('monitor:send', async (event, test) => {
+    if (!trustedSender(event) || !monitor?.running || !test || !['cc', 'pc'].includes(test.kind))
+      throw new Error(t('midi.denied'))
+    const { channel, kind, value, controller } = test
+    await monitor.call('send', { channel, kind, value, controller })
+  })
+  ipcMain.handle('monitor:scene', (event, session, channel, scene, confirm) => {
+    if (!trustedSender(event) || !monitor?.running || confirm !== true || typeof session !== 'string')
+      throw new Error(t('midi.denied'))
+    return bench().call('midi_scene', { session, channel, scene, confirm })
+  })
+  ipcMain.handle('midi:foot', (event, session) => {
+    if (!trustedSender(event) || typeof session !== 'string') throw new Error(t('midi.denied'))
+    return bench().call('midi_foot', { session })
+  })
+  ipcMain.handle('midi:edit', (event, edit) => {
+    if (!trustedSender(event) || edit?.confirm !== true || typeof edit.session !== 'string')
+      throw new Error(t('midi.denied'))
+    const { session, name, position, source, slot, expected, message, confirm } = edit
+    return bench().call('midi_edit', { session, name, position, source, slot, expected, message, confirm })
+  })
+  ipcMain.handle('midi:read', (event) => {
+    if (!trustedSender(event)) throw new Error(t('midi.denied'))
+    return bench().call('midi_read')
+  })
+  ipcMain.handle('midi:apply', (event, session: unknown, expected: unknown, changes: unknown, confirm: unknown) => {
+    if (!trustedSender(event) || confirm !== true || typeof session !== 'string' ||
+        !expected || typeof expected !== 'object' || !changes || typeof changes !== 'object' ||
+        Array.isArray(expected) || Array.isArray(changes)) throw new Error(t('midi.denied'))
+    return bench().call('midi_apply', { session, expected, changes, confirm })
   })
   ipcMain.handle('snapshot', () => state.current() ?? state.refresh())
   ipcMain.handle('checks:run', () => state.push(true))
@@ -335,7 +408,8 @@ function handlers(): void {
     await cortex.quit(state.getPaths().repo)
     const err = await install.buildInstrumented(state.getPaths(), (p) => emit('progress', p))
     emit('progress', { label: err ?? t('prog.rebuilt'), done: 1, total: 1, finished: true, error: err ?? undefined })
-    return state.push(true)
+    await state.push(true)
+    return err === null
   })
 
   ipcMain.handle('logs:read', (_e, limit: number) => logs.read(state.getPaths().logPath, limit))
@@ -548,6 +622,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  stopMonitor()
   if (ticker) clearInterval(ticker)
   updater.stop()
   leveling?.stop()

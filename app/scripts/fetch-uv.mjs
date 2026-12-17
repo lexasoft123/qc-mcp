@@ -24,23 +24,23 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const UV_VERSION = '0.12.7'
+const UV_VERSION = '0.13.16'
 
 /** sha256 of each release archive, from the .sha256 files astral-sh publishes. */
 const TARGETS = {
   'aarch64-apple-darwin': {
     archive: `uv-aarch64-apple-darwin.tar.gz`,
-    sha256: '127ebdda7ad953cdf198e964b570ea5771b85467ea93eb7cb6d6f8e6f55408f3',
+    sha256: '6705a3fdf9d789910aeb02bcd0b5aa865c62e7a524c5ef997599f263d98ec94c',
     bin: 'uv'
   },
   'x86_64-apple-darwin': {
     archive: `uv-x86_64-apple-darwin.tar.gz`,
-    sha256: '06b8ae1da8c2661c5434507a66f8c2b0b835933bf955b5958a9ac357a37d1959',
+    sha256: 'e76e05d64074f93886ea529d35cbadea6e416761c901912ccf2e921529b51ef2',
     bin: 'uv'
   },
   'x86_64-pc-windows-msvc': {
     archive: `uv-x86_64-pc-windows-msvc.zip`,
-    sha256: 'bf1518af459a3915511a11fdc6e2f43ef9a2afa138b9d498eeb9642fe9d85218',
+    sha256: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351',
     bin: 'uv.exe'
   }
 }

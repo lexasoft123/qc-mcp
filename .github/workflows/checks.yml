@@ -61,7 +61,8 @@ jobs:
       #
       # [gui] stays out: it is the macOS-only pyobjc harness, and nothing here
       # drives a GUI.
-      - run: pip install -e . numpy scipy pyloudnorm
+      - run: pip install -e ".[midi]" numpy scipy pyloudnorm
+      - run: python -c "import mido, qc_mcp.midi_monitor; from rtmidi import MidiIn, MidiOut"
 
       # Every test file is its own __main__ that prints "N/N passed" and exits
       # non-zero on failure, so the loop is the runner. bash so one step serves
@@ -77,8 +78,11 @@ jobs:
           exit $fail
 
   app:
-    name: Patchbay (typecheck + build)
-    runs-on: macos-latest
+    name: Patchbay (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -106,3 +110,13 @@ jobs:
       # with real edge cases; typecheck and build say nothing about either.
       - run: npm test
       - run: npm run build
+
+      - name: Package Windows MIDI
+        if: runner.os == 'Windows'
+        run: |
+          npm run fetch:uv
+          npx electron-builder --win --x64 --dir --publish never
+      - name: Smoke test packaged Windows MIDI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/check-windows-midi.ps1

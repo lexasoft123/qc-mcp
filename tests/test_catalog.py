@@ -99,7 +99,7 @@ def test_numeric_and_linear_skews_and_empty_override():
       <Parameter min="3" max="60" skew="LIN_SKEW"/>
       <Parameter min="3" max="60" skew=""/>
     </Model></Category></Models>''')
-    with patch.object(catalog, "_by_id", parsed):
+    with patch.object(catalog, "_catalog", return_value=parsed):
         close(catalog.to_norm(1, 0, 0), 0.25)
         close(catalog.to_display(1, 0, 0.25), 0)
         close(catalog.to_norm(1, 1, 12), 9 / 57)
@@ -109,7 +109,7 @@ def test_numeric_and_linear_skews_and_empty_override():
 def test_unknown_or_invalid_skew_is_not_guessed():
     for skew in ["LOG_SKEW", "0", "-1", "nan", "inf"]:
         parsed = catalog._parse(f'<Models><Category id="1" name="Test"><Model id="1"><Parameter min="0" max="10" skew="{skew}"/></Model></Category></Models>'.encode())
-        with patch.object(catalog, "_by_id", parsed):
+        with patch.object(catalog, "_catalog", return_value=parsed):
             for convert, value in [(catalog.to_norm, 5), (catalog.to_display, 0.5)]:
                 rejects(lambda: convert(1, 0, value), "skew")
 

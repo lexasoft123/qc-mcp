@@ -637,6 +637,69 @@ class QuadCortex:
                                         "hash": mm.hash}
         return None
 
+    @_serialized
+    def move_block(self, from_row, from_column, to_row, to_column):
+        """Move a block to an empty cell with the device's native GridMove."""
+        source = (from_row, from_column)
+        target = (to_row, to_column)
+        if (source == target or any(not 0 <= row < 4 or not 0 <= col < 8
+                                    for row, col in (source, target))):
+            raise QCError("move requires two different cells in the 4×8 grid")
+        expected = self.require_setlist_position()
+        before = self.get_current_preset()
+        if before is None or len(before.chains) != 4 or any(len(c.models) != 8 for c in before.chains):
+            raise QCError("could not read a complete grid before moving the block")
+        layout = [[m.hash for m in c.models] for c in before.chains]
+        model_hash = layout[from_row][from_column]
+        if not model_hash or layout[to_row][to_column]:
+            raise QCError("move requires an occupied source and an empty destination")
+        self._check_scene_target(expected)
+        move = P.message_class("GridMove")()
+        move.move.add(from_row=from_row, from_col=from_column, to_row=to_row,
+                      to_col=to_column, is_drop=True)
+        # Cortex Control sends the BEFORE layout in the outbound drop message.
+        for models in layout:
+            move.grid.rows.add().modelIds.extend(models)
+        self.send("GridMove", move)
+        layout[from_row][from_column] = 0
+        layout[to_row][to_column] = model_hash
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            after = self.get_current_preset(timeout_ms=1200)
+            self._check_scene_target(expected)
+            if after is not None and [[m.hash for m in c.models] for c in after.chains] == layout:
+                break
+            time.sleep(0.05)
+        else:
+            raise QCError("device did not confirm the requested block move")
+        old_model = before.chains[from_row].models[from_column]
+        new_model = after.chains[to_row].models[to_column]
+        from . import catalog
+        schema = (catalog.lookup(model_hash) or {}).get("params", ())
+        for index, (old, new) in enumerate(zip(old_model.params, new_model.params)):
+            if index < len(schema) and schema[index]["type"] == "grMeter":
+                continue
+            if old != new:
+                raise QCError("block moved but a stored parameter changed; inspect before saving")
+        if (len(old_model.params) != len(new_model.params)
+                or old_model.bypass_expression != new_model.bypass_expression
+                or old_model.expression_bypass_info != new_model.expression_bypass_info):
+            raise QCError("block moved but its controls changed; inspect before saving")
+        try:
+            old_bypass = before.bypass[from_row].colBypass[from_column]
+            new_bypass = after.bypass[to_row].colBypass[to_column]
+        except IndexError as exc:
+            raise QCError("could not verify bypass after moving the block") from exc
+        if (old_bypass.sceneBypass != new_bypass.sceneBypass
+                or old_bypass.sceneMode != new_bypass.sceneMode):
+            raise QCError("block moved but scene bypass changed; inspect before saving")
+        def assignments(preset, cell):
+            return [(a.stomp_index, getattr(a, "type", 0))
+                    for a in preset.stomp_mode_assignments if (a.row, a.column) == cell]
+        if assignments(before, source) != assignments(after, target) or assignments(after, source):
+            raise QCError("block moved but a stomp assignment changed; inspect before saving")
+        return model_hash
+
     def get_current_preset(self, timeout_ms=6000):
         """Read the full currently-loaded preset (BinaryPreset) from the device,
         the way Cortex Control does on boot. Requires the heartbeat (started in
@@ -675,10 +738,19 @@ class QuadCortex:
     @_serialized
     def set_preset_midi_out_value(self, preset_name, source, slot, expected, value,
                                   preset_position):
-        """Change param3 of one existing Preset MIDI Out slot and verify readback."""
-        if self.device_type != "ATMA" or P.parse_version(self.firmware) != (4, 1, 1):
-            raise QCError("MIDI Out writes are validated on Quad Cortex Mini with CorOS 4.1.1")
-        if not (preset_name and -1 <= source <= 9 and 0 <= slot < 12 and 0 <= value <= 127):
+        """Change the value of one existing Preset MIDI Out slot and verify readback."""
+        return self.edit_midi_slot(preset_name, source, slot, expected, preset_position, value=value)
+
+    @_serialized
+    def edit_midi_slot(self, preset_name, source, slot, expected, preset_position, *,
+                       message=None, value=None):
+        from .midi import (absolute_uses_param2, encode_slot, require_42, same_assignment,
+                           same_general_slots, slot_fields)
+        if not (message is None and self.device_type == "ATMA"
+                and P.parse_version(self.firmware) == (4, 1, 1)):
+            require_42(self)
+        if not (preset_name and -1 <= source <= 9 and 0 <= slot < 12
+                and (message is not None or type(value) is int and 0 <= value <= 127)):
             raise QCError("Expected a preset name, source -1–9, slot 0–11 and value 0–127")
 
         if not preset_position or self.get_setlist_position() != preset_position:
@@ -692,20 +764,27 @@ class QuadCortex:
         slots = bp.midi_messages if on_load else bp.midi_messages_general_v2
         start = 0 if on_load else 12 * source
         msg = slots[start + slot]
-        previous = {field.name: getattr(msg, field.name) for field in msg.DESCRIPTOR.fields}
-        if expected != previous:
+        previous = slot_fields(msg)
+        live_encoders = self.protocol_version == "4.2"
+        if not same_assignment(source, expected, previous, live_encoders=live_encoders):
             raise QCError("The current MIDI slot differs from the expected fields")
-        allowed_types = (1, 3) if on_load else (1,) if source >= 8 else (1, 2, 3)
-        if msg.type not in allowed_types:
-            raise QCError("The slot must contain a supported MIDI message")
-        if (msg.type == 2 or source >= 8) and value < msg.param2:
-            raise QCError("The requested maximum is below the current minimum")
+        if message is not None:
+            target = encode_slot(source, message)
+        else:
+            allowed_types = (1, 3) if on_load else (1,) if source >= 8 else (1, 2, 3)
+            if msg.type not in allowed_types:
+                raise QCError("The slot must contain a supported MIDI message")
+            if (msg.type == 2 or source >= 8) and value < msg.param2:
+                raise QCError("The requested maximum is below the current minimum")
+            foot_cc = self.protocol_version == "4.2" and msg.type == 1 and absolute_uses_param2(source)
+            target = {**previous, "param2" if foot_cc else "param3": value}
         if self.get_setlist_position() != preset_position:
             raise QCError("The active preset changed during the MIDI Out edit")
-        if value == msg.param3:
+        if same_assignment(source, target, previous, live_encoders=live_encoders):
             return {"previous": previous, "current": previous, "changed": False}
 
-        msg.param3 = value
+        for field, number in target.items():
+            setattr(msg, field, number)
         update = P.message_class("MIDISettings")(
             action=P.ACTION["UPDATE"], request_id=self.next_request_id())
         if on_load:
@@ -718,10 +797,12 @@ class QuadCortex:
         verified = self.get_current_preset()
         if (verified is None or verified.name != preset_name
                 or verified.midi_messages != bp.midi_messages
-                or verified.midi_messages_general_v2 != bp.midi_messages_general_v2
+                or not same_general_slots(bp.midi_messages_general_v2, verified.midi_messages_general_v2,
+                                          live_encoders=live_encoders)
                 or self.get_setlist_position() != preset_position):
             raise QCError("MIDI write readback differed from the requested state; inspect before retrying")
-        return {"previous": previous, "current": {**previous, "param3": value}, "changed": True}
+        actual = verified.midi_messages if on_load else verified.midi_messages_general_v2
+        return {"previous": previous, "current": slot_fields(actual[start + slot]), "changed": True}
 
     def reconnect(self):
         """Recover a stale connection in place. In bridge mode this reopens the
@@ -853,7 +934,7 @@ class QuadCortex:
         self.set_split_points(row, split if split >= 0 else column, mix)
 
     def set_lane_param(self, row, field, param_index, value, column=0):
-        """Set a parameter on a lane sub-block: field is 'splitter', 'mixer',
+        """Set a parameter on a lane sub-block: field is 'splitter', 'combined_splitter', 'mixer',
         'input_control', or 'output_control'."""
         g = P.message_class("Grid")()
         g.action = P.ACTION["UPDATE"]
@@ -866,6 +947,69 @@ class QuadCortex:
         p.index = param_index
         p.param_values.add().float_value = float(value)
         self.send("Grid", g)
+
+    @_serialized
+    def set_splitter_balance(self, row, balance):
+        """Set the combined splitter's Balance knob, 0 to A and 1 to B."""
+        if row not in (0, 2) or not 0 <= balance <= 1:
+            raise QCError("balance requires grid row 0 or 2 and a value from 0 to 1")
+        expected = self.require_setlist_position()
+
+        def splitter():
+            bp = self.get_current_preset()
+            self._check_scene_target(expected)
+            if bp is None or row >= len(bp.chains):
+                raise QCError("could not read the splitter")
+            chain = bp.chains[row]
+            model = next((m for m in chain.combined_splitter if m.hash == 10004), None)
+            if (not any(p.split >= 0 for p in chain.split_control_points)
+                    or model is None or len(model.params) < 3
+                    or not model.params[0].param_values or not model.params[2].param_values
+                    or model.params[0].param_values[0].float_value != 0):
+                raise QCError("the row needs an active splitter of type Balance")
+            if model.params[0].scene_mode or model.params[2].scene_mode:
+                raise QCError("the splitter type and balance must be shared across scenes")
+            return model.params[2].param_values[0].float_value
+
+        if not math.isclose(splitter(), balance, abs_tol=1e-5):
+            self.set_lane_param(row, "combined_splitter", 2, balance)
+            time.sleep(0.1)
+            if not math.isclose(splitter(), balance, abs_tol=1e-5):
+                raise QCError("device did not confirm the requested splitter balance")
+        return balance
+
+    def lane_volume_values(self, row):
+        """Return (assigned, eight normalized values) for a final lane Volume."""
+        bp = self.get_current_preset()
+        if bp is None or not 0 <= row < len(bp.chains):
+            raise QCError("could not read the requested output lane")
+        ch = bp.chains[row]
+        model = next((m for m in ch.output_control if m.hash == 23000), None)
+        if ch.out_portid in (0, 16, 17, 18) or model is None or not model.params:
+            raise QCError("the row must have a lane output routed to an output port")
+        param = model.params[0]
+        values = [v.float_value for v in param.param_values if v.WhichOneof("value") == "float_value"]
+        if (len(values) not in (1, 8) or len(values) != len(param.param_values)
+                or not all(0 <= v <= 1 for v in values) or (param.scene_mode and len(values) != 8)):
+            raise QCError("could not read all lane Volume values")
+        return param.scene_mode, values if param.scene_mode else values[:1] * 8
+
+    @_serialized
+    def set_lane_volume_scenes(self, row, changes, *, expected=None):
+        """Assign lane Volume to scenes and write only the supplied wire values."""
+        if not changes or any(not 0 <= i < 8 or not 0 <= v <= 1 for i, v in changes.items()):
+            raise QCError("specify normalized Volume values for scenes 0 to 7")
+        if expected is None:
+            expected = self.require_setlist_position()
+        assigned, before = self.lane_volume_values(row)
+        self._write_scene_values(row, 0, 0, changes.items(), expected=expected,
+                                 assign=not assigned, field="output_control")
+        assigned, after = self.lane_volume_values(row)
+        self._check_scene_target(expected)
+        if not assigned or any(not math.isclose(value, changes.get(i, before[i]), abs_tol=1e-5)
+                               for i, value in enumerate(after)):
+            raise QCError("lane Volume scene readback differed from the request")
+        return after
 
     def add_mixer(self, row, model_hash=11000, column=0):
         # the mixer/merge is created by the mix column in set_split_points; kept
@@ -1097,11 +1241,11 @@ class QuadCortex:
                 g.preset.default_scene = int(default_scene)
             self.send("Grid", g)
 
-    def assign_param_to_scenes(self, row, column, param_index):
+    def assign_param_to_scenes(self, row, column, param_index, *, field="models"):
         """Make a param scene-varying — the "Assign to Scenes" right-click action in
         Cortex Control. Verified message: Grid UPDATE with the param carrying only
         scene_mode:true (no param_values)."""
-        self._set_param_scene_mode(row, column, param_index, True)
+        self._set_param_scene_mode(row, column, param_index, True, field=field)
 
     def unassign_param_from_scenes(self, row, column, param_index):
         """Make a scene-assigned param shared by every scene again: the same message
@@ -1110,13 +1254,13 @@ class QuadCortex:
         false goes on the wire."""
         self._set_param_scene_mode(row, column, param_index, False)
 
-    def _set_param_scene_mode(self, row, column, param_index, enabled):
+    def _set_param_scene_mode(self, row, column, param_index, enabled, *, field="models"):
         g = P.message_class("Grid")()
         g.action = P.ACTION["UPDATE"]
         g.request_id = self.next_request_id()
         ch = g.preset.chains.add()
         ch.row = row
-        m = ch.models.add()
+        m = getattr(ch, field).add()
         m.column = column
         p = m.params.add()
         p.index = param_index
@@ -1192,7 +1336,7 @@ class QuadCortex:
                                         expected=expected, assign=False)
 
     def _write_scene_values(self, row, column, param_index, values, *, expected=None,
-                            assign=True, bypass=False):
+                            assign=True, bypass=False, field="models"):
         # Validate the entire batch in wire precision before assigning or switching.
         edits = []
         for scene, value in values:
@@ -1215,7 +1359,14 @@ class QuadCortex:
             param_index = self.bypass_param_index(row, column)
         active = home
         try:
-            if assign:
+            if assign and field == "output_control":
+                self._check_scene_target(expected)
+                self.assign_param_to_scenes(row, column, param_index, field=field)
+                time.sleep(0.1)
+                assigned, _ = self.lane_volume_values(row)
+                if not assigned:
+                    raise QCError("device did not assign lane Volume to scenes")
+            elif assign:
                 self._check_scene_target(expected)
                 self.confirm_scene(0)
                 active = 0
@@ -1230,6 +1381,8 @@ class QuadCortex:
                 self._check_scene_target(expected)
                 if bypass:
                     self._write_bypass(row, column, value)
+                elif field == "output_control":
+                    self.set_lane_param(row, field, param_index, value, column=column)
                 else:
                     self._write_active_scene_param(row, column, param_index, value)
                 time.sleep(0.04)

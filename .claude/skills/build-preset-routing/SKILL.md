@@ -86,6 +86,16 @@ verify the visible grid. Protocol readback works on all supported platforms.
   the output row **after `mix_col`** so it processes the merged signal, not one lane. FX
   before the merge only affect that lane (why one amp ended up "dry" of the delay once).
 
+- **Four serial rows.** Put front effects in row 1 and take a
+  no-merge split after them to row 2. Route row 2's output to Row 3 (`out=16`) and
+  row 3's input to Prev. row (`in=7`). Use a second no-merge split after row 3's
+  blocks to row 4, with row 4 routed to Multi Out. The live-verified ports for
+  rows 1–4 are `(1,0)`, `(7,16)`, `(7,0)`, `(7,19)`. On both Balance splitters
+  call `set_splitter_balance(balance=1)` to send the full signal to B. Put B's
+  blocks at or after the split column. A centered Balance split attenuates the
+  branch even when A carries no output. Measure with the same DI before and
+  after a routing-only change to catch attenuation or a duplicate dry path.
+
 ## 2b. Transparent Blend — parallel/side-chain without spending lanes
 `Transparent Blend` (hash **16013**, Utility; sibling `Plugin Blend` 16008) is a
 **single-slot** block that taps another point in the grid and blends it into the current
@@ -132,8 +142,8 @@ lane. Params (display): `SOURCE` (0–44 — picks the tap), `BLEND` 0–100 %, 
   each at unity overloads the output. **Reduce each parallel lane's output volume** (Lane
   Output Control VOLUME, or the mixer level) so the summed level stays below clipping —
   order of −20·log₁₀(N) dB, e.g. ≈1/3 for three amps (default lane VOLUME is 0.769 → drop
-  the amp lanes to ~0.4–0.5). **Verify with `output_meter(hold_s=2)` while playing** —
-  `limiters.*` must all be false; leave headroom for the reverb. For a real number
+  the amp lanes to ~0.4–0.5). **Verify with `output_meter(hold_s=2)` while playing** and
+  inspect `over_full_scale` (see [meter calibration](../../../docs/METERS.md)). For a real number
   rather than a meter, `measure_loudness()` gives LUFS + true peak (needs `.[audio]`).
 
 ## 4. Build gotchas that cause silent failures
@@ -141,8 +151,8 @@ lane. Params (display): `SOURCE` (0–44 — picks the tap), `BLEND` 0–100 %, 
   it clears nothing and the next `build_preset` **merges onto the old grid** (ghost
   blocks, duplicated amps). Confirm reads work first.
 - **`add_block` de-dupes:** re-adding a hash already present on that row is a no-op. To
-  move a block, delete it first (or place a different hash); don't "overwrite" with the
-  same model.
+  reposition a block, use `move_block` into an empty cell to keep its settings and
+  scene state. Recheck routing and splits after crossing rows.
 - **Whole-preset Grid UPDATE merges**, doesn't replace — build incrementally or clear.
 - Recalling an empty slot doesn't always reset the live grid over the bridge; use
   `clear_grid` + verify.
@@ -205,7 +215,7 @@ and delay toggles are what a footswitch is for, while scenes carry the whole ton
 ## MCP tools — the complete interface (no scripts needed)
 The bridge is reliable now, so **do everything through MCP tools** — never fall back to
 ad-hoc scripts for device control. The full toolbox:
-- **Blocks:** `build_preset` (whole topology), `add_block` / `remove_block`, `clear_grid`,
+- **Blocks:** `build_preset` (whole topology), `add_block` / `remove_block` / `move_block`, `clear_grid`,
   `add_capture`, `add_ir`.
 - **Params:** `set_parameter(row, column, param_index, display_value, device_hash=hash)`
   converts display units using the model catalog. Without `device_hash` the value
@@ -213,7 +223,8 @@ ad-hoc scripts for device control. The full toolbox:
   Use `find_devices` for the hash and `get_current_preset` for the placed block's
   `param_indices`. `build_preset` block parameters use display units.
 - **Routing / stereo:** `set_lane_routing(row, in_portid, out_portid)`,
-  `set_lane_output(row, pan, volume, mute, solo)`, `add_split` (splits are also set via
+  `set_lane_output(row, pan, volume, mute, solo)`, `set_lane_output_scenes(row, values_db)`,
+  `set_splitter_balance(row, balance)`, `add_split` (splits are also set via
   `build_preset`'s `splitter`).
 - **Scenes:** `set_parameter_scenes(row, column, param_index, values, device_hash=hash)`
   uses display units with the hash and wire values without it. It confirms each

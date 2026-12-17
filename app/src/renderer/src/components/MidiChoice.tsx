@@ -1,0 +1,45 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button, Chip, SegmentedControl, useDismissable } from '@singz/ui'
+
+export function Choice({ label, items, value, disabled, disabledValue, onChange }: {
+  label: string; items: string[]; value: number; disabled?: boolean; disabledValue?: number; onChange: (v: number) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const close = () => {
+    setOpen(false)
+    if (panel.current?.contains(document.activeElement)) trigger.current?.focus()
+  }
+  useDismissable(panel, close, { enabled: open })
+  useEffect(() => {
+    if (open) panel.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus()
+  }, [open])
+  if (items.length <= 4) return <SegmentedControl aria-label={label} disabled={disabled}
+    options={items.map((label, value) => ({ label, value, disabled: value === disabledValue }))}
+    value={value} onChange={onChange} />
+  const isChannel = items.length >= 16
+  return <div className="m-picker" onBlur={e => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
+  }}>
+    <Button size="sm" ref={trigger} disabled={disabled} aria-label={label + ' · ' + items[value]}
+      aria-expanded={open} active={open} onClick={() => setOpen(!open)}>
+      {items[value]}
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="m3 4.5 3 3 3-3" />
+      </svg>
+    </Button>
+    {open && <div ref={panel} className={isChannel ? 'm-options channels' : 'm-options'} role="group"
+      aria-label={label} data-sz-popover="" onKeyDown={e => {
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 }[e.key]
+        if (!step) return
+        e.preventDefault()
+        const options = Array.from(e.currentTarget.querySelectorAll('button'))
+        const index = options.indexOf(document.activeElement as HTMLButtonElement)
+        options[Math.max(0, Math.min(index + step, options.length - 1))]?.focus()
+      }}>
+      {items.map((text, i) => <Chip key={i} wide active={i === value} aria-label={text} title={text}
+        onClick={() => { onChange(i); close() }}>{isChannel || i < 2 ? text : i}</Chip>)}
+    </div>}
+  </div>
+}

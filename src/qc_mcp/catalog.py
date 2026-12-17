@@ -9,12 +9,14 @@ The device names and emulated-gear references are Neural DSP's public device lis
 https://neuraldsp.com/device-list
 """
 from __future__ import annotations
+from functools import lru_cache
 import math
 import os
 import xml.etree.ElementTree as ET
 
-_XML = os.path.join(os.path.dirname(__file__), "ModelRepo.xml")
-_by_id = None
+from . import protocol
+
+_live = {}
 
 
 def _parse(xml_bytes):
@@ -24,7 +26,8 @@ def _parse(xml_bytes):
     out = {}
     resolving = set()
     fields = {"name": "name", "type": "type", "defaultValue": "default",
-              "min": "min", "max": "max", "units": "units", "skew": "skew"}
+              "min": "min", "max": "max", "units": "units", "skew": "skew",
+              "stepNames": "step_names", "hidden": "hidden", "dynamic": "dynamic"}
 
     def resolve(mid):
         if mid in out:
@@ -63,25 +66,36 @@ def _parse(xml_bytes):
     return out
 
 
+@lru_cache(maxsize=2)
+def _bundled(current):
+    name = "ModelRepo.xml" if current else "ModelRepo-4.1.xml"
+    with open(os.path.join(os.path.dirname(__file__), name), "rb") as f:
+        return _parse(f.read())
+
+
 def _catalog():
-    global _by_id
-    if _by_id is None:
-        with open(_XML, "rb") as f:
-            _by_id = _parse(f.read())
-    return _by_id
+    return _live.get(protocol.active_version()) or _bundled(protocol.supports("4.2"))
+
+
+def require_model(model_hash):
+    """Reject known newer blocks before a preset build clears the grid."""
+    if not protocol.supports("4.2") and int(model_hash) not in _catalog():
+        model = _bundled(True).get(int(model_hash))
+        if model:
+            raise ValueError(f"{model['name']} needs CorOS 4.2 or newer")
 
 
 def load_from_bytes(model_repo_payload):
     """Refresh the catalog from a live ModelRepo payload (gzip+tar of the xml)."""
-    global _by_id
     import io, tarfile, zlib
     data = model_repo_payload
     if data[:3] == b"\x1f\x8b\x08":
         data = zlib.decompress(data, 16 + zlib.MAX_WBITS)
     tf = tarfile.open(fileobj=io.BytesIO(data))
     xml = tf.extractfile("ModelRepo.xml").read()
-    _by_id = _parse(xml)
-    return len(_by_id)
+    models = _parse(xml)
+    _live[protocol.active_version()] = models
+    return len(models)
 
 
 # Some ranges in ModelRepo.xml are symbolic names the app resolves from a table

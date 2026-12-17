@@ -13,6 +13,20 @@ function on<T>(channel: string, cb: (v: T) => void): () => void {
 }
 
 const api: Api = {
+  monitor: {
+    start: () => ipcRenderer.invoke('monitor:start'),
+    direct: () => ipcRenderer.invoke('monitor:direct'),
+    installDriver: () => ipcRenderer.invoke('monitor:driver'),
+    read: () => ipcRenderer.invoke('monitor:read'),
+    stop: () => ipcRenderer.invoke('monitor:stop'),
+    send: (test) => ipcRenderer.invoke('monitor:send', test),
+    scene: (session, channel, scene, confirm) => ipcRenderer.invoke('monitor:scene', session, channel, scene, confirm)
+  },
+  midiRead: () => ipcRenderer.invoke('midi:read'),
+  midiFoot: session => ipcRenderer.invoke('midi:foot', session),
+  midiEdit: edit => ipcRenderer.invoke('midi:edit', edit),
+  midiApply: (session, expected, changes, confirm) =>
+    ipcRenderer.invoke('midi:apply', session, expected, changes, confirm),
   cloudSearch: (category, query, page) => ipcRenderer.invoke('cloud:search', category, query, page) as Promise<CloudProductPage>,
   cloudPresetDetails: (productId) => ipcRenderer.invoke('cloud:preset-details', productId) as Promise<CloudPresetDetails>,
   cloudStatus: () => ipcRenderer.invoke('cloud:status') as Promise<CloudStatus>,
@@ -41,7 +55,7 @@ const api: Api = {
   cortexLaunch: () => ipcRenderer.invoke('cortex:launch') as Promise<Snapshot>,
   cortexFocus: () => ipcRenderer.invoke('cortex:focus') as Promise<Snapshot>,
   cortexQuit: () => ipcRenderer.invoke('cortex:quit') as Promise<Snapshot>,
-  cortexRebuild: () => ipcRenderer.invoke('cortex:rebuild') as Promise<Snapshot>,
+  cortexRebuild: () => ipcRenderer.invoke('cortex:rebuild') as Promise<boolean>,
 
   readLog: (limit: number) => ipcRenderer.invoke('logs:read', limit) as Promise<LogLine[]>,
   clearLog: () => ipcRenderer.invoke('logs:clear') as Promise<void>,

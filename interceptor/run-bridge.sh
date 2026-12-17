@@ -6,7 +6,10 @@
 # (see build.sh — only needed once; the dylib can be recompiled on its own).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP="$HERE/CortexControl-instrumented.app/Contents/MacOS/Cortex Control"
+BUNDLE="$HERE/CortexControl-instrumented.app"
+EXECUTABLE="$(plutil -extract CFBundleExecutable raw "$BUNDLE/Contents/Info.plist")"
+APP="$BUNDLE/Contents/MacOS/$EXECUTABLE"
+[ -x "$APP" ] || { echo "Rebuild the bridge with interceptor/build.sh" >&2; exit 1; }
 DYLIB="$HERE/interpose.dylib"
 
 # Make sure NO Cortex Control is still holding the device — the stock app, and
@@ -15,10 +18,10 @@ DYLIB="$HERE/interpose.dylib"
 # top of an instance that has been signalled but has not yet released the USB
 # endpoint brings the new app up against a device it cannot own, and it
 # segfaults about nine seconds in (EXC_BAD_ACCESS, JUCE message thread).
-pkill -f "Applications/Neural DSP/Cortex Control.app" 2>/dev/null || true
-pkill -f "CortexControl-instrumented.app" 2>/dev/null || true
+pkill -f "^/Applications/Neural DSP/(Quad )?Cortex Control[.]app/Contents/MacOS/" 2>/dev/null || true
+pkill -f "^.*/CortexControl-instrumented[.]app/Contents/MacOS/(Quad )?Cortex Control( |$)" 2>/dev/null || true
 for _ in $(seq 1 40); do
-  pgrep -f "Contents/MacOS/Cortex Control" >/dev/null 2>&1 || break
+  pgrep -f "^/.*/Contents/MacOS/(Quad )?Cortex Control( |$)" >/dev/null 2>&1 || break
   sleep 0.5
 done
 sleep 1   # and a moment more for the USB endpoint to come free

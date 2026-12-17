@@ -35,7 +35,8 @@ def test_every_tool_is_documented():
 
 def test_write_tools_say_so():
     """A caller must be able to tell a read from a write before calling it."""
-    writes = ["add_block", "remove_block", "clear_grid", "set_parameter", "set_semitones",
+    writes = ["add_block", "remove_block", "move_block", "clear_grid", "set_parameter", "set_semitones",
+              "set_lane_output_scenes", "set_splitter_balance", "level_scenes",
               "save_preset_as", "recall_preset", "assign_stomp", "unassign_stomp",
               "load_device_preset", "save_device_preset", "delete_device_preset",
               "load_settings_preset", "set_io_port"]
@@ -53,6 +54,10 @@ def test_every_gated_feature_has_a_tool():
         "dual_footswitch": ("assign_stomp",),
         "favorites_by_type": ("list_favorites",),
         "midi_clock_readout": ("get_tempo",),
+        "midi_settings": ("get_midi_settings", "set_midi_settings"),
+        "relative_cc": ("set_preset_midi_out",),
+        "grid_midi": ("midi_control",),
+        "menu_shortcuts": ("main_menu",),
     }
     assert set(users) == set(P.FEATURES), (
         f"FEATURES changed — every gated capability needs a tool: "

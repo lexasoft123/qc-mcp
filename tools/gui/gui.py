@@ -64,7 +64,9 @@ except ImportError:
         os.environ["_QC_GUI_REEXEC"] = "1"
         os.execv(_venv, [_venv, *sys.argv])
 
-APP = os.environ.get("QC_GUI_APP", "Cortex Control")
+APP = os.environ.get("QC_GUI_APP") or (
+    "Quad Cortex Control" if os.path.isdir("/Applications/Neural DSP/Quad Cortex Control.app")
+    else "Cortex Control")
 LOG = os.environ.get("QC_HID_LOG", os.path.join(os.path.dirname(__file__), "..", "..", "interceptor", "hid_log.txt"))
 SHOT = os.environ.get("QC_GUI_SHOT", "/tmp/cc.png")
 

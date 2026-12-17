@@ -147,10 +147,15 @@ def _require_single_bridge_device():
                       "list_connected_devices() and connect(device_id=...) in direct mode.")
 
 
+def _editor_running():
+    # On Windows the bridge check already looks for the stock editor.
+    return _bridge_running() or (sys.platform != "win32" and _cortex_running())
+
+
 def _require_cortex_closed():
     from subprocess import TimeoutExpired
     try:
-        app_running = _bridge_running() or _cortex_running()
+        app_running = _editor_running()
     except TimeoutExpired as exc:
         raise QCError("Could not check whether Cortex Control is running") from exc
     if app_running:
@@ -255,12 +260,13 @@ def _app_running(pattern):
         # No pgrep: match the pattern against tasklist's image names, loosely,
         # so "Cortex Control.exe" and "CortexControl.exe" both hit.
         try:
-            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
-                                 capture_output=True, text=True, timeout=10).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return False
+            result = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
+                                    capture_output=True, text=True, timeout=10, errors="replace")
+            result.check_returncode()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise QCError("Could not check whether Cortex Control is running. Retry the connection.") from exc
         needle = pattern.lower().replace(" ", "").removesuffix(".app")
-        return any(needle in line.lower().replace(" ", "") for line in out.splitlines())
+        return any(needle in line.lower().replace(" ", "") for line in result.stdout.splitlines())
     import re
     # Concurrent launches must not mistake each other's pgrep for the app.
     needle = f"[{pattern[0]}]{re.escape(pattern[1:])}"
@@ -589,8 +595,9 @@ def _connect(mode, quit_app, device_id):
     else:
         _require_single_bridge_device()
 
+    bridge_running = mode == "auto" and _bridge_running()
     if mode == "auto":
-        if _bridge_running():
+        if bridge_running:
             mode = "bridge"
         elif not backend.bridge_supported():
             mode = "direct"               # only one mode here — nothing to ask
@@ -608,7 +615,7 @@ def _connect(mode, quit_app, device_id):
         if not backend.bridge_supported():
             return {"error": _NO_BRIDGE}
         os.environ.pop("QC_BRIDGE", None)   # undo a prior direct-mode override
-        if not _bridge_running():
+        if not bridge_running and not _bridge_running():
             err = _launch_bridge()
             if err:
                 return {"error": err}
@@ -620,7 +627,8 @@ def _connect(mode, quit_app, device_id):
         if sys.platform == "win32":
             os.environ["QC_SHARE"] = "1"    # alongside the app = a shared handle
     elif mode == "direct":
-        if _bridge_running() or _cortex_running():
+        # A selected device is checked in _conn immediately before opening it.
+        if (not target or quit_app) and _editor_running():
             if not quit_app:
                 alt = (" or use mode='bridge' to share its session."
                        if backend.bridge_supported() else ".")
@@ -628,6 +636,8 @@ def _connect(mode, quit_app, device_id):
                                  "Pass quit_app=True to quit it and connect direct"
                                  + alt}
             _quit_cortex()
+            if not target:
+                _require_cortex_closed()
         os.environ.pop("QC_SHARE", None)
         os.environ["QC_BRIDGE"] = "0"     # _conn() honors this: force direct
     return _connected_status(_conn(), mode)

@@ -62,6 +62,8 @@ export class JsonService {
     this.stderr = ''
     const child = spawn(bin, monitor ? ['-m', 'qc_mcp.midi_monitor'] : ['--leveling', '--socket', this.paths.socket], {
       cwd: this.paths.repo,
+      // Node writes UTF-8 JSON. Windows otherwise decodes piped names in the local code page.
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       stdio: ['pipe', 'pipe', 'pipe']
     })
     this.child = child
@@ -275,7 +277,6 @@ export class Leveling extends JsonService {
   ): Promise<ReportResult> {
     return (await this.call('measure_many', {
       presets, target: o.target ?? -18, metric: o.metric ?? 'lufs'
-      // Generous: every preset is a recall plus a full playback of the riff.
     }, 600000)) as unknown as ReportResult
   }
 
@@ -331,7 +332,7 @@ export class Leveling extends JsonService {
   }
 
   async useRiff(name: string): Promise<SampleState> {
-    // Built-ins render once into the cache. An empty name selects the recorded take.
+    // Built-ins use a bundled recording or a cached render. An empty name selects the recorded take.
     return (await this.call('use_riff', { name }, 60000)) as unknown as SampleState
   }
 

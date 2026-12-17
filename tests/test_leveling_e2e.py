@@ -13,10 +13,12 @@ hide. Nothing here touches a device, an audio interface, or a socket.
 
 Run: .venv/bin/python tests/test_leveling_e2e.py
 """
+import hashlib
 import math
 import os
 import sys
 import threading
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
@@ -206,11 +208,41 @@ def wire(device, source="chords"):
 
 # ── the riffs themselves ─────────────────────────────────────────────────
 
-def test_every_riff_is_worth_measuring():
+def synthetic_riffs():
+    return [entry for entry in riffs.catalogue() if entry[0] not in riffs.RECORDINGS]
+
+
+def test_original_guitar_recordings():
+    # Fingerprints of the eight trimmed 48 kHz mono PCM24 exports, before packaging.
+    for name, seconds, peak, sha in [
+        ("Chords · Strat", 10.5, -19.71, "6c461de010bf2a551deab045afdd44a2dea196d620a649c6f2639f1724c31657"),
+        ("Chords · Les Paul", 11.5, -11.1, "e070686e5c2d83fd8b93e21edc79227104a3e9ed8bca0701b211d2e43e83f368"),
+        ("Chug · Strat", 10.5, -16.41, "5ecbd3d8e6489958feb30a199c939923b372d7b56d6355beb36158985423e18c"),
+        ("Chug · Les Paul", 10.9, -13.42, "18a9565eac0a49d25e16880dd8ecfef31849e02a2a759336085df1f97e5988c3"),
+        ("Dynamics · Strat", 10.0, -10.98, "8bbcfcd542af693525622408fc7851e341277a774730dfada2aef8156c0233e8"),
+        ("Dynamics · Les Paul", 10.4, -5.13, "f1f71ae3f155558c560f0e76a333bf826ea5ce54153dfe32036a68331cd7f718"),
+        ("Lead · Strat", 11.6, -21.07, "cc35c7823e05e12aa68e723046e277ef4eae640ff243b96127b1572e8bdd47f1"),
+        ("Lead · Les Paul", 11.6, -13.16, "f850ff45a439b108ecb421035bc0fc8c06b7611753917f4e7c3343ff0db418c3"),
+    ]:
+        path = Path(riffs.ensure(name))
+        check(name + " is the original WAV", hashlib.sha256(path.read_bytes()).hexdigest() == sha)
+        check(name + " has the right duration", (name, riffs.describe(name), seconds) in riffs.catalogue())
+        if HAVE_SOUNDFILE:
+            data, rate = soundfile.read(path, dtype="float32")
+            check(name + " is a mono 48 kHz DI", rate == RATE and data.shape == (int(seconds * RATE),))
+            check(name + " bypasses synthetic normalization",
+                  np.array_equal(data, riffs.render(name, peak_dbfs=-18)))
+            info = loudness.analyze(data, RATE)
+            check(name + " retains headroom and its recorded peak",
+                  abs(info["sample_peak_dbfs"] - peak) < 0.01 and info["true_peak_dbtp"] < 0)
+            check(name + " measures", info["lufs_integrated"] is not None and not info["silent"])
+
+
+def test_synthetic_riffs_are_worth_measuring():
     """The recorded riff this feature was first tried with peaked at -22.8 dBFS
     with 74% of it near silence, and nothing downstream could tell that from a
     quiet preset. These have to be better than that, by the same measures."""
-    for name, why, secs in riffs.catalogue():
+    for name, why, secs in synthetic_riffs():
         a = riff(name)
         r = loudness.analyze(a, RATE)
         quiet = float(np.mean(np.abs(a) < 10 ** (-40 / 20.0)))
@@ -228,7 +260,7 @@ def test_every_riff_is_worth_measuring():
 def test_riffs_are_identical_on_every_machine():
     """Cached to disk and used as a measurement reference, so the bytes have to
     be the same twice — otherwise two runs of the bench are not comparable."""
-    for name, _w, _s in riffs.catalogue():
+    for name, _w, _s in synthetic_riffs():
         a, b = riffs.render(name), riffs.render(name)
         check("%s renders identically" % name, np.array_equal(a, b))
     check("an unknown riff says so", _raises(KeyError, riffs.render, "nope"))
@@ -237,7 +269,7 @@ def test_riffs_are_identical_on_every_machine():
 def test_riffs_differ_from_each_other():
     """Five copies of one riff would be a worse catalogue than one riff."""
     sigs = {}
-    for name, _w, _s in riffs.catalogue():
+    for name, _w, _s in synthetic_riffs():
         r = loudness.analyze(riff(name), RATE)
         sigs[name] = (round(r["lufs_integrated"], 1), round(r["duration_s"], 1))
     check("each riff is its own signal", len(set(sigs.values())) == len(sigs), sigs)
@@ -602,7 +634,6 @@ def test_the_bench_can_list_and_load_a_shipped_riff():
     """The gap the review opened with: five riffs in the package and no way in.
     A player without a guitar to hand could not start at all."""
     import tempfile
-    from pathlib import Path
     from unittest.mock import patch
     from qc_mcp import audio_io
 
@@ -619,7 +650,10 @@ def test_the_bench_can_list_and_load_a_shipped_riff():
 
         listed = ops["riffs"]({})
         names = [r["name"] for r in listed.get("riffs", [])]
-        check("all five are listed", len(names) == 5, names)
+        check("the four DI pairs lead the catalogue", names[:8] == [
+            f"{part} · {guitar}" for part in ("Chords", "Chug", "Dynamics", "Lead")
+            for guitar in ("Strat", "Les Paul")], names)
+        check("all synthetic riffs remain", sorted(names[8:]) == ["chords", "chug", "dynamics", "lead", "sweep"])
         check("each carries a reason", all(len(r["why"]) > 30 for r in listed["riffs"]))
         check("each carries a length", all(r["seconds"] > 2 for r in listed["riffs"]))
         if not HAVE_SOUNDFILE:
@@ -636,6 +670,11 @@ def test_the_bench_can_list_and_load_a_shipped_riff():
 
         audio_io.save_wav(str(take), riff("chords") * 0.5, RATE)
         original = take.read_bytes()
+        for name in riffs.RECORDINGS:
+            pick = ops["use_riff"]({"name": name})
+            check(name + " is selected directly from the package",
+                  pick["path"] == riffs.path_for(name) == ops["sample_info"]({})["path"]
+                  and pick["loaded"] == name and take.read_bytes() == original)
         path = ops["use_riff"]({"name": "chug"})["path"]
         check("the built-in stays in its own cache", path == riffs.path_for("chug"))
         check("the take is intact and still available", take.read_bytes() == original and ops["riffs"]({})["recorded"])
@@ -675,10 +714,10 @@ def test_the_bench_can_list_and_load_a_shipped_riff():
         check("a finished recorder cannot mask a new selection", ops["sample_status"]({})["path"] == path)
 
 
-def test_a_loaded_riff_is_good_enough_to_measure_with():
-    """Whatever the bench offers has to pass the bar the verdict shows the user:
+def test_synthetic_riffs_pass_the_level_check():
+    """Synthetic reference signals should pass the user take check:
     hotter than -12 dBFS peak and not mostly gaps."""
-    for name, _w, _s in riffs.catalogue():
+    for name, _w, _s in synthetic_riffs():
         a = riff(name)
         r = loudness.analyze(a, RATE)
         check("%s would pass the verdict" % name,

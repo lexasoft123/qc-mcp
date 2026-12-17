@@ -108,6 +108,7 @@ jobs:
         working-directory: app
         run: npm run fetch:uv
 
+      - run: python -m pip install numpy soundfile
       - name: Build
         working-directory: app
         run: npm run build

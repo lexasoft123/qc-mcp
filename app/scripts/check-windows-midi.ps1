@@ -8,11 +8,19 @@ Push-Location (Join-Path $root 'qc-mcp')
 try {
     & $uv venv --allow-existing --python 3.12 .venv
     if ($LASTEXITCODE) { throw 'Packaged uv failed to create the Windows venv' }
-    & $uv pip install --python $python -e '.[midi]'
-    if ($LASTEXITCODE) { throw 'Packaged MIDI dependencies failed' }
+    & $uv pip install --python $python -e '.[audio,midi]'
+    if ($LASTEXITCODE) { throw 'Packaged audio and MIDI dependencies failed' }
     @'
 import json, pathlib, subprocess, sys
-import mido, rtmidi
+import mido, rtmidi, sounddevice
+from qc_mcp import leveling, riffs
+ops = leveling.measure_ops(leveling.Bench(None), lambda event: None)
+assert len(riffs.RECORDINGS) == 8
+for name, (_, seconds) in riffs.RECORDINGS.items():
+    info = ops["use_riff"]({"name": name})
+    assert info["loaded"] == name and info["duration_s"] == seconds
+    assert info["lufs"] is not None and info["true_peak_dbtp"] < 0
+print("All eight packaged DIs load and meter")
 from qc_mcp import midi_monitor, midi_windows, midi_usbpcap, server
 assert sys.version_info[:2] == (3, 12)
 assert pathlib.Path(midi_monitor.__file__).resolve().is_relative_to(pathlib.Path.cwd())

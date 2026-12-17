@@ -38,7 +38,7 @@ export async function createVenv(paths: Paths, python: PythonInfo, emit: Emit): 
   const venv = join(paths.repo, '.venv')
   // The macOS package stages its own CoreAudio backend. Keep the audio
   // dependencies even if RtMidi can't be built on a particular Python.
-  const audio = IS_MAC && exists(join(paths.repo, 'src', 'qc_mcp', '_coreaudio'))
+  const audio = !IS_MAC || exists(join(paths.repo, 'src', 'qc_mcp', '_coreaudio'))
   const extras = audio ? '.[audio,midi]' : '.[midi]'
   const fallback = audio ? '.[audio]' : '.'
   if (python.uv) {

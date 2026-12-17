@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AudioState, RiffList, SampleState } from '@shared/types'
 
+export const guitarDIs = (['Chords', 'Chug', 'Dynamics', 'Lead'] as const)
+  .flatMap(part => [`${part} · Strat`, `${part} · Les Paul`] as const)
+
 /**
  * The reference-riff recorder, as state.
  *

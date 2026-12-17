@@ -160,6 +160,20 @@ these edits. Save on the QC only if you want to keep them.
 
 ### Leveling — balance a setlist without walking the rig
 
+Open **Leveling** to audition the built-in riffs through the computer’s default
+output. In a live session, choose **Preview riffs** to listen, then select a
+**Source** to measure. Each part comes in a **Strat** (take 2) and a **Les Paul**
+version. Choose **Chords** for open strums, **Chug** for palm mutes,
+**Dynamics** for soft and hard power chords or **Lead** for single notes.
+Each clip retains its original bridge-pickup level at 0 dB input gain. Use the
+same clip across scenes. The five synthetic riffs are still available.
+
+Select **Add DI WAVs** to compare up to eight local mono
+or stereo recordings (24 MiB and 60 seconds each). The player keeps each
+take at its original relative level and has a separate listening volume.
+Closing the player clears the list of added files. Previewing a file leaves
+the leveling reference and QC settings untouched.
+
 Park the presets you want to balance on one strip. Patchbay loads them on the
 device one at a time, so the arrow keys A/B them without touching the hardware,
 and it remembers the scene each preset was left on.
@@ -362,6 +376,8 @@ caution in the Console describes.
 ## Develop
 
 ```bash
+# The build renders the five offline previews using the repo venv or system Python.
+python3 -m pip install numpy soundfile  # use python on Windows or activate the repo venv
 npm ci          # use Node.js 24 as in CI
 npm run dev     # fetches Electron on first launch, then starts the app with HMR
 npm run build   # typecheck + bundle into out/

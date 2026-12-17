@@ -24,6 +24,7 @@ Two consequences the rest of the codebase depends on:
 from __future__ import annotations
 
 import os
+import sys
 
 from .loudness import AudioDepsMissing
 
@@ -37,7 +38,11 @@ DEFAULT_SAMPLE_PATH = os.path.expanduser("~/.qc-mcp/reference_di.wav")
 
 def _sd():
     try:
-        import sounddevice as sd
+        # Packaged Macs stage a private binding with the corrected PortAudio.
+        if sys.platform == "darwin" and os.path.isdir(os.path.join(os.path.dirname(__file__), "_coreaudio")):
+            from . import _coreaudio as sd
+        else:
+            import sounddevice as sd
         return sd
     except ImportError as e:
         raise AudioDepsMissing(

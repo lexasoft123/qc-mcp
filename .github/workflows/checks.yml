@@ -111,6 +111,13 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      - name: Package and test macOS CoreAudio
+        if: runner.os == 'macOS'
+        run: |
+          npm run fetch:uv
+          npx electron-builder --mac --arm64 --dir --publish never
+          node --import ./tests/hooks.mjs scripts/check-coreaudio.mjs
+
       - name: Cache Windows MIDI build metadata
         if: runner.os == 'Windows'
         uses: actions/cache@v6

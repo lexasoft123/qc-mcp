@@ -1026,18 +1026,36 @@ def cpu_load(detail: bool = True) -> dict:
     qc = _conn()
     import time
     want = P.NAME_TO_CMD["CPULoad"]
-    # CPULoad is streamed continuously, so the buffer holds stale ones — drop any
-    # already queued, then take the LATEST fresh message (reflects the current grid).
+    # While a CREATE is active the QC keeps streaming CPULoad, so the buffer can hold
+    # stale ones — drop any already queued, then take the LATEST fresh message.
     qc._pending = [t for t in qc._pending if t[0] != want]
-    msg = None
-    deadline = time.time() + 2.0
-    while time.time() < deadline:
-        qc._collect(0.25)
-        fresh = [obj for cmd, obj, raw, pb in qc._pending if cmd == want and obj is not None]
-        qc._pending = [t for t in qc._pending if t[0] != want]
-        if fresh:
-            msg = fresh[-1]
-            break
+
+    def latest():
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            qc._collect(0.25)
+            fresh = [obj for cmd, obj, raw, pb in qc._pending if cmd == want and obj is not None]
+            qc._pending = [t for t in qc._pending if t[0] != want]
+            if fresh:
+                return fresh[-1]
+        return None
+
+    def stream(action):
+        m = P.message_class("CPULoad")()
+        m.action = P.ACTION[action]
+        m.request_id = qc.next_request_id()
+        qc.send("CPULoad", m)
+
+    msg = latest()
+    if msg is None:
+        # The QC streams CPULoad only after a CREATE asks for it (CorOS 4.2.0,
+        # measured). Cortex Control sends one, so bridge sessions already get
+        # frames; a direct session never did. Ask, read, then stop what we started.
+        stream("CREATE")
+        try:
+            msg = latest()
+        finally:
+            stream("DELETE")
     if msg is None:
         return {"note": "no CPULoad update captured"}
     out = {"total_percent": round(msg.cpu_total_load, 1)}

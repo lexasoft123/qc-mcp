@@ -149,7 +149,7 @@ def _require_single_bridge_device():
 
 def _editor_running():
     # On Windows the bridge check already looks for the stock editor.
-    return _bridge_running() or (sys.platform != "win32" and _cortex_running())
+    return (sys.platform != "win32" and _bridge_running()) or _cortex_running()
 
 
 def _require_cortex_closed():

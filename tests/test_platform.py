@@ -494,7 +494,7 @@ def test_windows_process_check_failure_never_opens_usb():
 
 
 def test_windows_process_check_recognizes_both_editor_names_in_one_call():
-    with patch.object(sys, "platform", "win32"):
+    with patch.object(sys, "platform", "win32"), patch.object(S, "_bridge_running", return_value=False):
         for image in ("Quad Cortex Control.exe", "CortexControl.exe", "explorer.exe"):
             reply = subprocess.CompletedProcess("tasklist", 0, stdout=f'"{image}","123"')
             with patch.object(subprocess, "run", return_value=reply) as run:

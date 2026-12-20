@@ -2820,12 +2820,23 @@ def get_tempo() -> dict:
     qc = _conn()
     out = {}
     try:
-        tempo = qc.read_state("GlobalTempo")
-        values = [p.param_values[0].float_value for p in tempo.params
-                  if p.param_values]
+        _msg, values, src = _tempo_state(qc)
+        values = [v for v in values if v is not None]
         out["tempo_params"] = [round(v, 4) for v in values]
+        out["tempo_source"] = src
+        if values:
+            out["tempo_bpm"] = _norm_to_bpm(values[_TEMPO_IDX])
+        if len(values) > _TEMPO_TYPE_IDX:
+            out["tempo_mode"] = "Global" if values[_TEMPO_TYPE_IDX] >= 0.5 else "Preset"
     except QCError:
         out["tempo_params"] = None
+    block = _preset_tempo_block(qc)
+    if block is not None:
+        out["preset_tempo_block_raw"] = [[round(v, 4) for v in vs] for vs in block[:3]]
+        if block and block[0]:
+            out["preset_tempo_bpm"] = _as_bpm(block[0][0])
+            out["tempo_bpm"] = out["preset_tempo_bpm"]
+            out["tempo_source"] = "preset"
     settings = qc.read_state("GeneralSettings")
     if P.supports("midi_clock_readout"):
         out["external_midi_clock_bpm"] = round(
@@ -2836,6 +2847,119 @@ def get_tempo() -> dict:
     else:
         out["note"] = P.require("midi_clock_readout", "External MIDI clock readout")
     return out
+
+
+# TempoControl (model 25000) parameters as streamed by GlobalTempo, normalized 0..1.
+# TEMPO has steps=201 in ModelRepo; 40..240 BPM maps a stock 120 BPM to 0.4, which
+# matches what units report. TYPE is 0=Preset, 1=Global.
+_TEMPO_MIN_BPM, _TEMPO_MAX_BPM = 40, 240
+_TEMPO_IDX, _TEMPO_TYPE_IDX = 0, 1
+
+
+def _tempo_vals(msg):
+    return [p.param_values[0].float_value if p.param_values else None for p in msg.params]
+
+
+def _tempo_state(qc, hold_s=1.2):
+    """Live TempoControl values. A GlobalTempo READ reply was seen to stay at its
+    connect-time value while the unit's tempo changed (CorOS 4.2.0: tempo set to 140
+    on the unit and to 80/140 by this tool, READ kept reporting 120). The device also
+    streams GlobalTempo unsolicited (request_id 0) while a session is open; the newest
+    pushed message carries the live value, so prefer it and fall back to READ.
+    Returns (message, values, source)."""
+    try:
+        pushed = [m for m in qc.latest_broadcast("GlobalTempo", hold_s=hold_s)
+                  if getattr(m, "params", None)]
+    except Exception:
+        pushed = []
+    if pushed:
+        return pushed[-1], _tempo_vals(pushed[-1]), "stream"
+    msg = qc.read_state("GlobalTempo")
+    return msg, _tempo_vals(msg), "read"
+
+
+def _preset_tempo_block(qc):
+    """TempoControl (hash 25000) as stored in the loaded preset's tempoProgramData
+    (BinaryPreset field 19), read fresh with the preset. Returns per-param lists of
+    raw values (one per scene when scene-assigned), or None."""
+    try:
+        bp = qc.get_current_preset()
+    except Exception:
+        return None
+    if bp is None:
+        return None
+    for model in getattr(bp, "tempoProgramData", []):
+        if model.hash == 25000:
+            return [[v.float_value for v in p.param_values] for p in model.params]
+    return None
+
+
+def _as_bpm(v):
+    """Preset blocks may hold BPM or a 0..1 wire value; normalize either to BPM."""
+    if v is None:
+        return None
+    return round(v, 1) if v > 1.5 else _norm_to_bpm(v)
+
+
+def _norm_to_bpm(v):
+    return round(_TEMPO_MIN_BPM + v * (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM), 1)
+
+
+@mcp.tool()
+def set_tempo(bpm: int, confirm: bool = False) -> dict:
+    """WRITE (experimental): set the live tempo through a GlobalTempo UPDATE, the
+    TempoControl (model 25000) block Cortex Control edits. Without confirm, only
+    previews. Reads GlobalTempo back and reports the BPM it now holds. In the unit's
+    Preset tempo mode the value belongs to the loaded preset and persists only after
+    save_preset; in Global mode it is the shared tempo. Assumes a 40-240 BPM range."""
+    bpm = int(bpm)
+    if not _TEMPO_MIN_BPM <= bpm <= _TEMPO_MAX_BPM:
+        return {"error": f"bpm must be {_TEMPO_MIN_BPM}-{_TEMPO_MAX_BPM}"}
+    qc = _conn()
+    before_msg, before, before_src = _tempo_state(qc)
+    if not before or before[_TEMPO_IDX] is None:
+        return {"error": "GlobalTempo returned no TEMPO parameter; nothing sent"}
+    target = (bpm - _TEMPO_MIN_BPM) / (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM)
+    mode = None
+    if len(before) > _TEMPO_TYPE_IDX and before[_TEMPO_TYPE_IDX] is not None:
+        mode = "Global" if before[_TEMPO_TYPE_IDX] >= 0.5 else "Preset"
+    block0 = _preset_tempo_block(qc)
+    current = _as_bpm(block0[0][0]) if block0 and block0[0] else _norm_to_bpm(before[_TEMPO_IDX])
+    if block0 and block0[0]:
+        before_src = "preset"
+    preview = {"current_bpm": current, "target_bpm": bpm,
+               "target_wire": round(target, 4), "tempo_mode": mode, "source": before_src}
+    if not confirm:
+        return {"preview": preview, "note": "Pass confirm=True to send."}
+    import time
+    m = P.message_class("GlobalTempo")()
+    m.action = P.ACTION["UPDATE"]
+    m.request_id = qc.next_request_id()
+    src = before_msg.params[_TEMPO_IDX]
+    p = m.params.add()
+    p.CopyFrom(src)
+    if not src.index and _TEMPO_IDX:
+        p.index = _TEMPO_IDX
+    del p.param_values[:]
+    p.param_values.add().float_value = float(target)
+    qc.send("GlobalTempo", m)
+    time.sleep(0.4)
+    _after_msg, after, after_src = _tempo_state(qc)
+    block = _preset_tempo_block(qc)
+    preset_bpm = _as_bpm(block[0][0]) if block and block[0] else None
+    if after_src == "read" and preset_bpm is not None:
+        after = [None] * max(len(after or []), 1)
+        after[_TEMPO_IDX] = (preset_bpm - _TEMPO_MIN_BPM) / (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM)
+        after_src = "preset"
+    got = after[_TEMPO_IDX] if after else None
+    ok = got is not None and abs(got - target) < 0.6 / (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM)
+    return {**preview, "read_back_bpm": None if got is None else _norm_to_bpm(got),
+            "read_back_wire": None if got is None else round(got, 4),
+            "read_back_source": after_src, "verified": ok,
+            "next": "save_preset(overwrite=True) to store it in the preset" if ok else
+                    ("Not confirmed: the read-back still shows the old tempo. Check the "
+                     "unit's display." if after_src == "read" else
+                     "Not applied; the live tempo did not change.")}
 
 
 @mcp.tool()

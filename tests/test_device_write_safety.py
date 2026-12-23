@@ -461,6 +461,20 @@ class OtherSafetyTests(unittest.TestCase):
         self.assertEqual(block["name"], "TS 3 Kilt v2 - Blue")
         self.assertEqual(unloaded["name"], "Capture 2")
 
+    def test_cpu_load_names_a_capture_block_by_its_capture(self):
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=14000)
+        for _ in range(5):
+            model.params.add().param_values.add(float_value=0.5)
+        model.params.add().param_values.add(string_value="ab" * 32 + "PRICKLY PEAR V2")
+        load = P.message_class("CPULoad")(cpu_total_load=40)
+        load.chains.add().columns.add(cpu_load=0.225)
+        with patch.object(server, "_conn", return_value=qc), \
+                patch.object(qc, "_collect", side_effect=lambda _: qc.frame("CPULoad", load)), \
+                patch.object(qc, "get_current_preset", return_value=qc.bp):
+            block, = server.cpu_load(detail=True)["blocks"]
+        self.assertEqual(block["name"], "PRICKLY PEAR V2")
+
     def test_summary_labels_an_unresolved_taper_as_raw(self):
         qc = OfflineDevice()
         model = qc.bp.chains[0].models.add(hash=18007)

@@ -119,8 +119,20 @@ When MCP detects an existing grid stream, it sets `shared_meter_stream`
 to true and listens without changing any grid subscriptions. In the
 single-cell retest, only the original cell streamed before and after the
 measurement. Close other meter panels and measure again for fresh values
-across the grid. Avoid switching panels mid-measurement as the device
-does not identify the owner of a meter update.
+across the grid.
+
+Starting a second subscription to the same cell mid-sample did not give it
+an independent lifetime. The first DELETE stopped both on stock 4.2.0.
+The macOS interposer now tracks Cortex Control's own meter requests and
+skips conflicting MCP cleanup. This guard was tested with recorded report
+shapes in the native harness. It requires a rebuilt interposer and does
+not distinguish two MCP clients using the same daemon.
+
+Changing scene A to B or the first compressor's Mix from 100% to 75%
+during a sample used to return a peak spanning the change. Both edits
+now invalidate the reading when the QC reports the update. The edit
+reply stays queued for its consumer. Both tests restored the original
+preset byte for byte. Repeat the measurement once editing has stopped.
 
 ## Looper X over MIDI CC
 

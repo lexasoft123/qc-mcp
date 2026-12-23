@@ -455,6 +455,13 @@ MCP `get_io_settings`.
   the IOKit transport) + `QuadCortex(bridge=True)` (no handshake/heartbeat — the app
   provides them). Launch with `interceptor/run-bridge.sh`; enable in the server with
   `QC_BRIDGE=1`.
+- Use one reader for the macOS output FIFO. Additional clients should attach to
+  the daemon. A second raw reader can take individual reports from the first.
+  The bridge checks for an existing reader at open time. This check cannot
+  arbitrate simultaneous starts. If the FIFO fills, the interposer logs
+  `MIRROR dropped` and skips fragments until the next message start. The
+  Python receive buffer also resumes at a message boundary after overflow.
+  Neither measure retries an edit after a missed reply.
 - `tools/` — `extract_protos.py` (recover protobuf descriptors from the binary),
   `build_descriptors.py` (`build`/`list`/`diff` the per-generation descriptor sets
   the MCP ships), `dump_model_repo.py` (refresh the device catalog from a

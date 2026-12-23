@@ -102,13 +102,19 @@ def _drain(qc, streams, queued):
     for i, frame in enumerate(qc._pending):
         cmd, msg, _, _ = frame
         name = P.COMMANDS.get(cmd)
-        if (name in streams and msg is not None and not msg.request_id
-                and msg.action == P.ACTION["UPDATE"]
-                and (name != "Grid" or (msg.HasField("update_type") and msg.update_type == msg.METER_UPDATE))):
+        meter = (name == "Grid" and msg is not None and msg.HasField("update_type")
+                 and msg.update_type == msg.METER_UPDATE)
+        if ((name in ("CPULoad", "Diagnostics") or meter) and msg is not None
+                and not msg.request_id and msg.action == P.ACTION["UPDATE"]):
             if i >= queued:
                 streams[name].append(msg)
         else:
             keep.append(frame)
+            # Scene and parameter echoes can change the sound without changing any model IDs.
+            if (i >= queued and name in ("Scene", "Grid") and not meter and msg is not None
+                    and msg.action == P.ACTION["UPDATE"]
+                    and msg.HasField("selected_scene" if name == "Scene" else "preset")):
+                streams["changed"] = True
     qc._pending = keep
 
 
@@ -121,6 +127,8 @@ def _collect(qc, seconds, on_grid=None):
         if on_grid:
             _drain(qc, streams, queued)
             queued = len(qc._pending)
+            if streams.get("changed"):
+                return streams
             if streams["Grid"]:
                 on_grid(streams["Grid"])
                 streams["Grid"].clear()
@@ -186,8 +194,8 @@ def sample(qc, *, detail=True, meters=False, hold_s=1.3, emit=None):
                             if flags is not None and flags.action == P.ACTION["UPDATE"] else None)
         diag = fresh["Diagnostics"]
         out["cores"] = _diagnostics(diag[-1]) if diag else []
-        if models and _models(qc.get_current_preset()) != models:
-            raise QCError("The grid changed during DSP measurement. Measure again.")
+        if (preset is not None and _models(qc.get_current_preset()) != models) or fresh.get("changed"):
+            raise QCError("The scene or grid changed during DSP measurement. Measure again.")
         if loads:
             out.update(_blocks(loads[-1], preset))
         if meters:

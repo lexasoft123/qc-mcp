@@ -135,6 +135,25 @@ int main(void) {
     }
     assert(writes == IQ_CAP * 2);
 
+    // App opens (0,0) just before MCP cleanup. Its CREATE wins over the
+    // queued DELETE for that cell, but not over cleanup of another cell.
+    g_identity_device = device_a;
+    uint8_t meter[129] = {2, 16, 0xc0, 8, 2, 16, 42, 24, 0, 32, 0, 37};
+    writes = 0;
+    iq_push(meter);
+    meter[10] = 1; iq_push(meter);
+    meter[10] = 0; meter[4] = 0;
+    my_SetReport(device_a, kIOHIDReportTypeOutput, 2, meter, sizeof(meter));
+    assert(writes == 2 && g_app_meters == 1);
+    meter[4] = 2;
+    assert(meter_cleanup_conflicts(device_a, meter, sizeof(meter), 0));
+    assert(!meter_cleanup_conflicts(device_b, meter, sizeof(meter), 0));
+    assert(!meter_cleanup_conflicts(device_a, meter, 12, 0));
+    my_SetReport(device_a, kIOHIDReportTypeOutput, 2, meter, sizeof(meter));
+    iq_push(meter); iq_flush(device_a);
+    assert(writes == 4 && !g_app_meters);
+    g_identity_device = NULL;
+
     // Optional capture/mirroring must run AFTER the host callback, using a copy
     // made before it can mutate its IOHID buffer. Preserve the callback's errno.
     int mirror[2]; assert(pipe(mirror) == 0);
@@ -153,6 +172,24 @@ int main(void) {
     rewind(g_log); char line[1024]; assert(fgets(line, sizeof(line), g_log));
     assert(strstr(line, "0101c04d") != NULL);  // captured pre-callback bytes
     fclose(g_log); g_log = NULL; g_verbose = 0;
+    // Force backpressure mid-message, then drain the pipe. A LAST alone
+    // must not finish the damaged message after the reader catches up.
+    assert(fcntl(mirror[1], F_SETFL, O_NONBLOCK) == 0);
+    received[2] = 0x40;
+    forward_report(received, sizeof(received));
+    uint8_t filler[131] = {0};
+    while (write(mirror[1], filler, sizeof(filler)) == sizeof(filler)) {}
+    assert(errno == EAGAIN);
+    received[2] = 0;
+    forward_report(received, sizeof(received));
+    assert(g_out_dropped == 1 && g_out_resync);
+    while (read(mirror[0], mirrored, sizeof(mirrored)) > 0) {}
+    received[2] = 0x80;
+    forward_report(received, sizeof(received));
+    assert(read(mirror[0], mirrored, sizeof(mirrored)) == -1 && errno == EAGAIN);
+    received[2] = 0xc0;
+    forward_report(received, sizeof(received));
+    assert(read(mirror[0], mirrored, sizeof(mirrored)) == 131 && !g_out_resync);
     close(mirror[0]); close(mirror[1]); g_out_fd = -1;
     // Version metadata cache never persists comms_version session bytes.
     char directory[] = "/tmp/qc-identity-test-XXXXXX";

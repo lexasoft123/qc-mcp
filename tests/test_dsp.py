@@ -288,6 +288,20 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual([m.action for (name, m), _ in self.qc.send.call_args_list if name == cmd],
                              [P.ACTION["CREATE"], P.ACTION["DELETE"]])
 
+    def test_live_edit_invalidates_reading_and_keeps_reply(self):
+        scene = P.message_class("Scene")(action=P.ACTION["UPDATE"], selected_scene=1)
+        edit = P.message_class("Grid")(action=P.ACTION["UPDATE"], request_id=54)
+        edit.preset.chains.add(row=0).models.add(column=0).params.add(index=5)
+        for name, message in (("Scene", scene), ("Grid", edit)):
+            with self.subTest(name=name):
+                frame = (P.NAME_TO_CMD[name], message, b"", b"")
+                self.qc._pending = []
+                self.qc._collect = lambda _: self.qc._pending.append(frame)
+                with patch("qc_mcp.telemetry.time.monotonic", side_effect=[0, 2, 2, 2, 4]):
+                    with self.assertRaisesRegex(telemetry.QCError, "scene or grid changed"):
+                        telemetry.sample(self.qc, meters=True, emit=self.fail)
+                self.assertEqual(self.qc._pending, [frame])
+
     def test_release_meters_before_grid_verification(self):
         def grid():
             if self.qc.send.called:

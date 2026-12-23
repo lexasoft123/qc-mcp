@@ -23,6 +23,7 @@ restarts across multiple sessions):
   (e.g. Cortex Control was relaunched).
 """
 from __future__ import annotations
+import errno
 import os
 import stat
 import threading
@@ -38,10 +39,8 @@ except ImportError as exc:      # no POSIX FIFOs: see backend.BRIDGE_PLATFORMS
 INJECT_PATH = os.environ.get("QC_INJECT", "/tmp/qc_inject")
 OUT_PATH = os.environ.get("QC_OUT", "/tmp/qc_in")
 
-_RX_CAP = 20000          # keep the last N device->host reports if the consumer stalls
-
-
 from .backend import BridgeError, list_devices
+from .hidbuffer import HIDReportBuffer
 
 
 class FifoBridge:
@@ -52,8 +51,7 @@ class FifoBridge:
         self.out_path = out_path
         self._inject_fd = -1
         self._out_fd = -1
-        self._rx = []                      # list of (report_id, data)
-        self._rx_lock = threading.Lock()
+        self._rx = HIDReportBuffer()
         self._fd_lock = threading.Lock()   # guards (re)opening fds
         self._stop = None
         self._thread = None
@@ -144,6 +142,17 @@ class FifoBridge:
             raise BridgeError(
                 "bridge FIFOs not found — launch the instrumented Cortex Control "
                 "first (interceptor/run-bridge.sh).")
+        # A second reader steals reports. Probe as a writer without consuming any bytes.
+        if self._out_fd < 0:
+            try:
+                probe = os.open(self.out_path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            except OSError as exc:
+                if exc.errno != errno.ENXIO:
+                    raise BridgeError(f"cannot check bridge reader: {exc}") from exc
+            else:
+                os.close(probe)
+                raise BridgeError("Cortex Control bridge already has a reader. Attach to the "
+                                  "running qc-mcp daemon or disconnect the other bridge client.")
         # inject (writer): retry until the interposer is reading (ENXIO = no reader yet).
         deadline = time.time() + connect_timeout
         while time.time() < deadline and not self._open_inject():
@@ -211,10 +220,7 @@ class FifoBridge:
                 report = buf[2:2 + ln]
                 buf = buf[2 + ln:]
                 report_id = report[0] if report else 0
-                with self._rx_lock:
-                    self._rx.append((report_id, report))
-                    if len(self._rx) > _RX_CAP:
-                        del self._rx[:len(self._rx) - _RX_CAP]
+                self._rx.append(report_id, report)
 
     def set_report(self, report_id, data, include_id=False):
         buf = bytes(data)
@@ -254,12 +260,7 @@ class FifoBridge:
 
     def read_reports(self, timeout=0.1):
         self._ensure_alive()              # revive a dead reader before waiting
-        if timeout:
-            time.sleep(timeout)
-        with self._rx_lock:
-            out = self._rx[:]
-            self._rx.clear()
-        return out
+        return self._rx.read_reports(timeout)
 
     def reopen(self):
         """Force a fresh reader connection (both fds + reader thread). Cheap health

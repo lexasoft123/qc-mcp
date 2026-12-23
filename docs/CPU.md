@@ -8,7 +8,11 @@ load‑balances between them. Usable headroom is roughly **90%**; past that the 
 starts auto‑disabling blocks (see below).
 
 ## How the device reports CPU (what the MCP reads)
-`CPULoadMessage` (streamed continuously, `ProductionAutomation.proto`):
+`CPULoadMessage` (`ProductionAutomation.proto`), streamed about once every 0.8 s
+once a client asks with a `CPULoad` CREATE, and stopped by a DELETE (measured on
+CorOS 4.2.0). Cortex Control sends the CREATE, so a bridge session already gets it.
+A direct session gets nothing until `cpu_load` sends one; it then stops the stream
+again so it does not pile up in the transport's buffer:
 - `cpu_total_load` — the headline percentage shown in Cortex Control's top‑right meter.
 - `chains[]` → one per grid **row** (0‑3), each `columns[]` → one per **column** (0‑7):
   - `cpu_load` — that block's cost as a **relative weight** (not a percent; the

@@ -344,7 +344,8 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `list_settings_presets` / `load_settings_preset` | read / **write** | Global EQ and I/O Settings presets (CorOS 4.1+) |
 | `set_global_eq` | **write** | write Global EQ parameters back — the exact undo for a preset load |
 | `set_io_port` | **write** | hardware input/output level, impedance, type, ground lift, mute |
-| `get_tempo` | read | preset tempo + external MIDI-clock BPM and out-of-range flag |
+| `get_tempo` | read | live tempo, source and external MIDI-clock BPM and out-of-range flag |
+| `set_tempo` | write | preview a tempo change (40–240 BPM), then use `confirm=True` to apply and check it. Global mode affects all presets. |
 | `connect` / `disconnect` | session | open or release a connection to a unit |
 | `device_info` / `cpu_load` | read | confirm the unit and check processor load |
 | `directory_summary` / `search_directory` | read | count or find presets, captures and IRs on the selected unit |

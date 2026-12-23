@@ -170,6 +170,40 @@ def test_empty_stream_returns_a_hint_not_a_crash():
     assert "ports" not in out, "must not report zeros as if they were measurements"
 
 
+def _streaming_qc(load):
+    from fakedevice import FakeQuadCortex
+    from qc_mcp.transport import QuadCortex
+
+    fake = FakeQuadCortex(firmware="4.2.0")
+    qc = QuadCortex(io=fake)
+
+    def answer(m):
+        if m.action == P.ACTION["CREATE"]:
+            for n in range(6):
+                fake.push("CPULoad", cpu_total_load=load, read=n)
+        elif m.action == P.ACTION["DELETE"]:
+            fake._schedule.clear()
+    fake.on("CPULoad", answer)
+    server._conn = lambda: qc
+    return fake
+
+
+def test_cpu_load_asks_for_the_stream_a_direct_session_never_started():
+    fake = _streaming_qc(41.5)
+    out = server.cpu_load(detail=False)
+    assert out == {"total_percent": 41.5}, out
+    actions = [m.action for m in fake.messages("CPULoad")]
+    assert actions == [P.ACTION["CREATE"], P.ACTION["DELETE"]], actions
+
+
+def test_cpu_load_leaves_a_stream_someone_else_started_alone():
+    fake = _streaming_qc(0)
+    fake.push("CPULoad", cpu_total_load=63.0)
+    out = server.cpu_load(detail=False)
+    assert out == {"total_percent": 63.0}, out
+    assert fake.messages("CPULoad") == [], "must not CREATE or DELETE the app's stream"
+
+
 def test_every_declared_field_exists_on_the_real_proto():
     """Guards against typos in _METER_* against the bundled descriptor."""
     msg = P.message_class(P.NAME_TO_CMD["IOMeter"])()

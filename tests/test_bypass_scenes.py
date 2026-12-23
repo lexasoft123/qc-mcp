@@ -57,6 +57,11 @@ class _Recorder:
             m.hash = 1011
             for i in range(n):
                 m.params.add().index = i
+        flags = bp.bypass.add()
+        for col in range(len(ch.models)):
+            cb = flags.colBypass.add()
+            for _ in range(8):
+                cb.sceneBypass.add()
         return bp
 
 
@@ -66,8 +71,19 @@ def _qc(by_column=None, start_scene=0):
     rec = _Recorder(by_column or {0: 7}, start_scene)
     qc._request_id = 0
     qc.next_request_id = lambda: 1
-    qc.send = lambda cmd, msg=None, **kw: rec.sent.append((cmd, msg))
-    qc.get_current_preset = lambda *a, **k: rec._preset()
+    bp = rec._preset()
+
+    def send(cmd, msg):
+        rec.sent.append((cmd, msg))
+        if msg.preset.bypass:
+            cb = msg.preset.bypass[0].colBypass[0]
+            bp.bypass[0].colBypass[cb.column].sceneBypass[rec.active].bypass = cb.sceneBypass[0].bypass
+        elif msg.preset.chains:
+            model = msg.preset.chains[0].models[0]
+            bp.bypass[0].colBypass[model.column].sceneMode = model.params[0].scene_mode
+
+    qc.send = send
+    qc.get_current_preset = lambda *a, **k: bp
     qc.set_scene = rec.set_scene
     qc.get_setlist_position = lambda: {"folder_key": "f", "position": 0}
     qc.read_state = rec.read_scene
@@ -216,14 +232,55 @@ def test_shared_bypass_unassigns_then_writes_one_value():
 
 
 def test_single_scene_bypass_is_one_plain_message():
-    """The common case must stay a single message — no read, no scene walk."""
-    qc, rec = _qc({2: 7})
-    qc.set_block_bypass(1, 2, bypassed=True)
+    """The common case must stay a single write without a scene walk."""
+    qc, rec = _qc({2: 7}, start_scene=5)
+    qc.set_block_bypass(0, 2, bypassed=True)
     grids = _grids(rec)
     assert len(grids) == 1 and not rec.scenes
     cb = grids[0].preset.bypass[0].colBypass[0]
-    assert grids[0].preset.bypass[0].row == 1 and cb.column == 2
+    assert grids[0].preset.bypass[0].row == 0 and cb.column == 2
     assert [x.bypass for x in cb.sceneBypass] == [True]
+
+
+def test_missing_or_pedal_controlled_block_refuses_bypass():
+    from qc_mcp.server import _preset_summary
+    qc, rec = _qc({1: 7})
+    bp = rec._preset()
+    model = bp.chains[0].models[1]
+    model.params[0].expression = 1
+    model.bypass_expression.add(expression=0)
+    assert "scene_bypass" in _preset_summary(bp)["chains"][0]["blocks"][0]
+    model.bypass_expression[0].expression = 2
+    block = _preset_summary(bp)["chains"][0]["blocks"][0]
+    assert block["bypass"] == "expression" and block["bypass_pedal"] == 2
+    assert "scene_bypass" not in block and "bypass_scene_mode" not in block
+    qc.get_current_preset = lambda: bp
+    for col, reason in [(0, "no block"), (1, "expression pedal 2")]:
+        for kwargs in [{}, {"scenes": [False] * 8}, {"shared": True}]:
+            try:
+                qc.set_block_bypass(0, col, **kwargs)
+            except QCError as exc:
+                assert reason in str(exc)
+            else:
+                raise AssertionError("expected refusal before bypass")
+    assert not rec.sent and not rec.scenes
+
+
+def test_device_retaining_bypass_fails_readback():
+    qc, rec = _qc({0: 7}, start_scene=4)
+    bp = rec._preset()
+    cb = bp.bypass[0].colBypass[0]
+    cb.sceneMode = True
+    cb.sceneBypass[4].bypass = True
+    qc.get_current_preset = lambda: bp
+    for kwargs in [{"bypassed": False}, {"scenes": [False] * 8}, {"shared": True}]:
+        try:
+            qc.set_block_bypass(0, 0, **kwargs)
+        except QCError as exc:
+            assert "did not confirm bypass" in str(exc)
+        else:
+            raise AssertionError("the device kept its old state")
+    assert rec.active == 4
 
 
 def test_explicit_bypass_param_skips_the_device_read():

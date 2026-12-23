@@ -156,15 +156,16 @@ class TestOpenVerifiesRecall(unittest.TestCase):
         st = leveling.Bench(qc).open("f", 7)
         self.assertEqual(st["name"], "Wanted")
         self.assertEqual(st["position"], 7)
-        self.assertEqual([c for c, _ in sent], ["SetlistPosition", "RecallPreset", "SetlistPosition"])
+        self.assertEqual([c for c, _ in sent], [
+            "SetlistPosition", "SetlistPosition", "RecallPreset", "SetlistPosition"])
 
     def test_wrong_folder_or_slot_is_rejected_before_grid_read(self):
         from qc_mcp.transport import QCError
         for folder, slot in (("other", 7), ("f", 8)):
             qc, sent = self._device(folder, slot)
-            with self.assertRaisesRegex(QCError, "did not confirm recall"):
+            with self.assertRaisesRegex(QCError, "Recall unconfirmed"):
                 leveling.Bench(qc).open("f", 7)
-            self.assertEqual(len(sent), 1)
+            self.assertEqual([c for c, _ in sent], ["SetlistPosition"] * 3)
 
 
 class TestDeviceDirectory(unittest.TestCase):

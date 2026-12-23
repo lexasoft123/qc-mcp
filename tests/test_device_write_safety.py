@@ -114,6 +114,36 @@ class OfflineDevice(QuadCortex):
 
 
 class SaveTests(unittest.TestCase):
+    def test_delayed_directory_retries_the_read_only(self):
+        qc = OfflineDevice()
+        stale = qc._read_save_folder(FOLDER)
+        fresh = [{"name": "A", "key": f"{FOLDER}/A.pb", "date_ms": 1}]
+        with patch.object(qc, "_read_save_folder", side_effect=[stale, stale, fresh]), \
+                patch("qc_mcp.transport.time.sleep"):
+            self.assertEqual(qc.save_verified("A")["name"], "A")
+        self.assertEqual(len(qc.creates()), 1)
+
+    def test_unconfirmed_save_distinct_from_rejected_save(self):
+        qc = OfflineDevice()
+        qc.commit = False
+        with patch.object(server, "_conn", return_value=qc), patch("qc_mcp.transport.time.sleep"):
+            self.assertEqual(server.save_preset_as("A")["status"], "unconfirmed")
+            self.assertNotIn("status", server.save_preset_as("A", position=256))
+        self.assertEqual(len(qc.creates()), 1)
+
+    def test_missing_recall_ack_requires_fresh_matching_pointer_and_grid(self):
+        qc = OfflineDevice()
+        target = qc.get_setlist_position()
+        other = dict(target, position=1)
+        for pointers in ([other, target, target], [target], [other, other], [other, target, other]):
+            with self.subTest(pointers=pointers), patch.object(server, "_conn", return_value=qc), \
+                    patch.object(qc, "get_setlist_position", side_effect=pointers):
+                result = server.recall_preset(0, FOLDER, capture_seconds=0)
+                if pointers == [other, target, target]:
+                    self.assertEqual(result["recalled_position"], 0)
+                else:
+                    self.assertEqual(result["status"], "unconfirmed")
+
     def test_empty_slot_then_only_explicit_overwrite_including_same_name(self):
         qc = OfflineDevice()
         result = qc.save_verified("A")
@@ -411,6 +441,34 @@ class OtherSafetyTests(unittest.TestCase):
                     server.add_block(0, 0, 1198)
             self.assertFalse(qc.sent)
 
+    def test_add_checks_actual_cell_before_parameters(self):
+        qc = OfflineDevice()
+        with patch.object(server, "_conn", return_value=qc), patch.object(qc, "clear_grid") as clear:
+            with self.assertRaisesRegex(QCError, "4×8"):
+                server.build_preset({"chains": [{"blocks": [{"hash": 12001, "col": -1}]}]})
+            clear.assert_not_called()
+        qc.bp.chains[0].models.add(hash=12001)
+        cell = qc.bp.chains[1].models.add()
+        with patch.object(server, "_conn", return_value=qc), patch.object(
+                qc, "add_block", return_value={"hash": 12001, "row": 0, "column": 0}) as add, \
+                patch.object(qc, "set_param") as write:
+            with self.assertRaisesRegex(server.ToolError, "no block at row 1, column 0"):
+                server.set_block_bypass(1, 0)
+            with self.assertRaisesRegex(server.ToolError, "row 1, column 0.*DSP"):
+                server.add_block(1, 0, 12001, {"16": 75})
+            cell.hash = 16005
+            with self.assertRaisesRegex(QCError, "unexpected block"):
+                server.build_preset({"chains": [{"row": 1, "blocks": [
+                    {"hash": 12001, "col": 0, "params": {"16": 75}}]}]}, clear=False)
+            with patch.object(qc, "get_current_preset", return_value=None):
+                with self.assertRaisesRegex(QCError, "could not verify"):
+                    server.add_block(1, 0, 12001, {"16": 75})
+            write.assert_not_called()
+            add.return_value = None
+            cell.hash = 12001
+            self.assertIn("Added", server.add_block(1, 0, 12001, {"16": 75}))
+            write.assert_called_once()
+
     def test_unresolved_taper_fails_before_add_or_clear(self):
         block = {"hash": 18007, "col": 0, "params": {"13": 250}}
         with patch.object(server, "_conn") as conn:
@@ -460,6 +518,20 @@ class OtherSafetyTests(unittest.TestCase):
         block, unloaded = server._preset_summary(qc.bp)["chains"][0]["blocks"]
         self.assertEqual(block["name"], "TS 3 Kilt v2 - Blue")
         self.assertEqual(unloaded["name"], "Capture 2")
+
+    def test_cpu_load_names_a_capture_block_by_its_capture(self):
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=14000)
+        for _ in range(5):
+            model.params.add().param_values.add(float_value=0.5)
+        model.params.add().param_values.add(string_value="ab" * 32 + "PRICKLY PEAR V2")
+        load = P.message_class("CPULoad")(cpu_total_load=40)
+        load.chains.add().columns.add(cpu_load=0.225)
+        with patch.object(server, "_conn", return_value=qc), \
+                patch.object(qc, "_collect", side_effect=lambda _: qc.frame("CPULoad", load)), \
+                patch.object(qc, "get_current_preset", return_value=qc.bp):
+            block, = server.cpu_load(detail=True)["blocks"]
+        self.assertEqual(block["name"], "PRICKLY PEAR V2")
 
     def test_summary_labels_an_unresolved_taper_as_raw(self):
         qc = OfflineDevice()

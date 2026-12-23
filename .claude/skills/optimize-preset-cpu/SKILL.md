@@ -12,11 +12,13 @@ skill is the working procedure.
 ## 1. Measure — get the truth from the device
 Call `cpu_load(detail=True)`. You get:
 - `total_percent` — the headline meter.
-- `by_core_weight.{core1,core2}` — summed block weight per DSP core (find the busier one).
+- `by_core_weight.{core1,core2}` — summed block weight per DSP core.
 - `blocks[]` — `{row,col,name,cpu,core}`, one per active block. **Rank by `cpu`.**
 
 `cpu_load` per block is a *relative weight*, not a percent — use it to compare blocks,
-and re‑read after each edit to measure the delta. If read‑back is flaky in bridge mode,
+but never convert weights or their sums into a DSP budget. Higher combined weight
+can cost less DSP. Measure `total_percent` before and after each edit in the target
+preset and verify placement before counting the change. If read‑back is flaky in bridge mode,
 reconnect first (`disconnect`→`connect`); the fixed FIFO bridge otherwise stays healthy.
 
 ## 2. Know the cost order
@@ -29,8 +31,8 @@ drives/comp/EQ (~0.08–0.16). Stereo (ST) ≈ 2× the mono (M) variant.
 2. **De‑duplicate across parallel lanes.** The classic trap: a "shared" front‑end copied
    onto every parallel amp row (e.g. `comp→Klon→TS` × 3 = 9 instances). Put the shared FX
    on a single row **before a split** so one instance feeds the branches, or drop the
-   copies. This alone often recovers 15–25%.
-3. **Cut amp count / reuse.** Amps dominate; 3→2 amps is the biggest single lever.
+   copies.
+3. **Cut amp count / reuse.** Measure the effect of sharing an amp.
 4. **Mono over stereo.** Swap ST cabs/reverb/delay for their M variants.
 5. **Balance the cores.** Keep the two heaviest blocks on opposite halves of the grid so
    neither core maxes; re‑check `by_core_weight`.
@@ -38,8 +40,7 @@ drives/comp/EQ (~0.08–0.16). Stereo (ST) ≈ 2× the mono (M) variant.
    if you depend on them.
 
 ## 4. Verify
-Re‑read `cpu_load` after edits; confirm `total_percent` dropped and `by_core_weight` is
-balanced. Confirm the intended blocks are still present with `get_current_preset`
+Re‑read `cpu_load` after edits; confirm `total_percent` dropped. Confirm the intended blocks are still present with `get_current_preset`
 (overload silently disables Global EQ / Input Gate).
 
 ## Gotchas

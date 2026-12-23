@@ -159,9 +159,10 @@ def _permission_error(path):
 class LinuxHIDTransport:
     """Drop-in for `iohid.IOHIDTransport` on Linux."""
 
-    #: hidraw write() either sends the whole report or fails with an errno; no
-    #: noise codes have been seen on this device.
-    BENIGN_WRITE_CODES = frozenset({0})
+    #: EPIPE (32) is benign on the full-size Quad Cortex (152a:880a) — the Linux
+    #: counterpart of IOKit's 0xe0005000 and Windows's ERROR_GEN_FAILURE (31).
+    #: The device STALLs the SET_REPORT status stage after accepting the payload.
+    BENIGN_WRITE_CODES = frozenset({0, errno.EPIPE})
 
     def __init__(self, vid=QC_VID, pid=None, report_size=128, seize=False, *,
                  device_id=None):

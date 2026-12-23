@@ -26,6 +26,30 @@ class Midi42Tests(unittest.TestCase):
         self.general = P.message_class("GeneralSettings")(action=P.ACTION["UPDATE"], **self.config)
         self.q.read_state = Mock(return_value=self.general)
 
+    def test_tempo_preview_update_and_stale_read(self):
+        def tempo(value):
+            msg = P.message_class("GlobalTempo")()
+            msg.params.add().param_values.add().float_value = value
+            msg.params.add(index=1).param_values.add().float_value = 1
+            return msg
+
+        self.q.latest_broadcast = Mock(side_effect=[
+            [tempo(.4)], [tempo(.4)], [tempo(.4)], [tempo(.5)], [tempo(.4)], []])
+        self.q.get_current_preset = Mock()
+        with patch.object(server, "_conn", return_value=self.q), patch("time.sleep"):
+            self.assertEqual(server.get_tempo()["tempo_bpm"], 120)
+            self.assertIn("error", server.set_tempo(241, confirm=True))
+            self.assertEqual(server.set_tempo(140)["preview"]["current_bpm"], 120)
+            self.q.send.assert_not_called()
+            self.assertTrue(server.set_tempo(140, confirm=True)["verified"])
+            command, sent = self.q.send.call_args.args
+            self.assertEqual(command, "GlobalTempo")
+            self.assertEqual(len(sent.params), 1)
+            self.assertEqual(sent.params[0].param_values[0].float_value, .5)
+            self.q.read_state.return_value = tempo(.5)
+            self.assertFalse(server.set_tempo(140, confirm=True)["verified"])
+            self.q.get_current_preset.assert_not_called()
+
     def test_settings_are_correlated_partial_and_verified(self):
         changes = dict(ignore_duplicate_pc=True)
         after = type(self.general)(action=P.ACTION["UPDATE"], **{**self.config, **changes})

@@ -31,6 +31,15 @@ class QCError(Exception):
     pass
 
 
+class UnconfirmedWrite(QCError):
+    """A sent write may have landed. Check the device before retrying."""
+
+
+def bypass_pedal(model):
+    """Only the bypass assignment controls engagement, not a knob's EXP sweep."""
+    return next((e.expression for e in model.bypass_expression if e.expression > 0), None)
+
+
 def _serialized(method):
     """Hold the device for one whole exchange (send, then collect the reply).
 
@@ -1355,8 +1364,6 @@ class QuadCortex:
 
         expected = self._check_scene_target(expected)
         home = self._active_scene()
-        if bypass and param_index is None:
-            param_index = self.bypass_param_index(row, column)
         active = home
         try:
             if assign and field == "output_control":
@@ -1476,7 +1483,7 @@ class QuadCortex:
         except IndexError:
             model = None
         if model is None or not model.hash:
-            raise QCError(f"no block at row{row} col{column} to bypass")
+            raise QCError(f"no block at row {row}, column {column} to bypass")
         return len(model.params)
 
     @_serialized
@@ -1499,25 +1506,59 @@ class QuadCortex:
         returns that scene's index; it refuses before writing when the active
         scene cannot be read.
 
-        `bypass_param` overrides the index this looks up per block; leave it
-        None so it is read from the device.
+        An explicit `bypass_param` is a low-level override that skips preset
+        reads. Leave it None for block validation and bypass readback.
         """
+        if shared and scenes is not None:
+            raise QCError("pass scenes or shared=True, not both")
+        if not (0 <= row < 4 and 0 <= column < 8):
+            raise QCError("bypass requires a cell in the 4×8 grid")
+        if scenes is not None and (not 1 <= len(scenes) <= 8
+                                   or not all(isinstance(s, bool) for s in scenes)):
+            raise QCError("pass one to eight boolean bypass states")
+        expected = self._check_scene_target()
+        idx = bypass_param
+        if idx is None:
+            before = self.get_current_preset()
+            if before is None:
+                raise QCError("cannot read the preset before bypass")
+            idx = self.bypass_param_index(row, column, before)
+            model = before.chains[row].models[column]
+            pedal = bypass_pedal(model)
+            if pedal:
+                raise QCError(f"bypass is controlled by expression pedal {pedal}; nothing was written")
+        home = None
         if shared:
-            if scenes is not None:
-                raise QCError("pass scenes or shared=True, not both")
-            expected = self._check_scene_target()
-            idx = self.bypass_param_index(row, column) if bypass_param is None else bypass_param
             self._check_scene_target(expected)
             self.unassign_param_from_scenes(row, column, idx)
             time.sleep(0.05)
+        if scenes is None:
+            active = self._active_scene() if not shared else None
             self._check_scene_target(expected)
             self._write_bypass(row, column, bool(bypassed))
-            return
-        if scenes is None:
-            self._write_bypass(row, column, bool(bypassed))
-            return
-        flags = [bool(s) for s in list(scenes)[:8]]
-        return self._write_scene_values(row, column, bypass_param, enumerate(flags), bypass=True)
+            wanted = dict.fromkeys(range(8), bypassed) if shared else {active: bypassed}
+        else:
+            home = self._write_scene_values(row, column, idx, enumerate(scenes),
+                                            bypass=True, expected=expected)
+            wanted = dict(enumerate(scenes))
+        if bypass_param is not None:
+            return home
+        after = self.get_current_preset()
+        self._check_scene_target(expected)
+        if after is None:
+            raise UnconfirmedWrite("could not read back bypass; inspect before saving")
+        try:
+            current = after.chains[row].models[column]
+            flags = after.bypass[row].colBypass[column]
+        except IndexError as exc:
+            raise UnconfirmedWrite("missing block or bypass readback; inspect before saving") from exc
+        actual = [v.bypass for v in flags.sceneBypass]
+        if (current.hash != model.hash or bypass_pedal(current)
+                or (shared and flags.sceneMode) or (scenes is not None and not flags.sceneMode)
+                or any(i >= len(actual) or actual[i] != value for i, value in wanted.items())):
+            raise UnconfirmedWrite(f"device did not confirm bypass at row{row} col{column}: "
+                                   f"scene mode={flags.sceneMode}, flags={actual}; inspect before saving")
+        return home
 
     def _write_bypass(self, row, column, bypassed):
         g = P.message_class("Grid")()
@@ -1660,11 +1701,20 @@ class QuadCortex:
         if expected_preset is not None and working != expected_preset:
             raise QCError("the working preset changed before saving")
         rid = self.write_preset_file(folder, index, name)
-        committed = self._save_confirmation(rid, folder, index, name)
-        after = self._read_save_folder(folder)[index]
-        if (after["name"] != name or after["key"] != committed.key
-                or committed.date_ms_since_epoch != after["date_ms"]):
-            raise QCError(f"save to slot {index} in {folder!r} could not be verified")
+        try:
+            committed = self._save_confirmation(rid, folder, index, name)
+            # A heavy save can acknowledge CREATE before the directory catches up.
+            for delay in (0, 1):
+                if delay:
+                    time.sleep(delay)
+                after = self._read_save_folder(folder)[index]
+                if (after["name"] == name and after["key"] == committed.key
+                        and committed.date_ms_since_epoch == after["date_ms"]):
+                    break
+            else:
+                raise QCError(f"save to slot {index} in {folder!r} could not be verified")
+        except QCError as exc:
+            raise UnconfirmedWrite(f"Save unconfirmed: {exc}. Check the slot before retrying.") from exc
         return {"name": name, "position": index, "folder_key": folder,
                 "replaced": before["name"] or None}
 
@@ -1719,6 +1769,7 @@ class QuadCortex:
                         downloads_key="", plugin_key="", timeout_s=6):
         """Confirm the requested identity on both sides of a fresh grid read."""
         position = int(position)
+        before = None
         if downloads_key:
             matches = lambda p: p.get("is_downloads") and p.get("downloads_key") == downloads_key
         elif plugin_key:
@@ -1728,22 +1779,27 @@ class QuadCortex:
         else:
             if not 0 <= position < 256:
                 raise QCError(f"invalid setlist slot {position}")
-            if not folder_key:
-                current = self.require_setlist_position()
-                folder_key = current["folder_key"]
-                is_factory = current["is_factory"]
+            if folder_key:
+                before = self.get_setlist_position()
+            else:
+                before = self.require_setlist_position()
+                folder_key = before["folder_key"]
+                is_factory = before["is_factory"]
             matches = lambda p: (p.get("folder_key") == folder_key
                                  and p.get("position") == position
                                  and p.get("is_factory") == is_factory
                                  and not p.get("is_downloads") and not p.get("is_plugin"))
         rid = self.recall(folder_key, position, is_factory, downloads_key, plugin_key)
         reply = self._read_pointer_reply(rid, timeout_s)
-        if reply is None or not matches(reply):
-            raise QCError(f"device did not confirm recall of {downloads_key or plugin_key or (folder_key, position)!r}")
+        # A pointer change can establish a missed recall, never a same-slot reload.
+        if not matches(reply or {}) and (not before or matches(before)
+                                         or not matches(self.get_setlist_position() or {})):
+            target = downloads_key or plugin_key or (folder_key, position)
+            raise UnconfirmedWrite(f"Recall unconfirmed: check the active preset before retrying {target!r}")
         bp = self.get_current_preset()
         current = self.get_setlist_position()
         if bp is None or not matches(current or {}):
-            raise QCError("could not verify the recalled preset with a fresh grid read")
+            raise UnconfirmedWrite("Recall unconfirmed: could not verify the recalled preset with a fresh grid read")
         if plugin_key and not bp.name and not any(m.hash for ch in bp.chains for m in ch.models):
             # A plugin key that is not a file in its folder is not refused: the device
             # answers with that key and loads an empty preset (CorOS 4.1.1).

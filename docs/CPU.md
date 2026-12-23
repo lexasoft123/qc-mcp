@@ -22,8 +22,19 @@ again so it does not pile up in the transport's buffer:
 `cpu_load(detail=True)` in the MCP parses this into `{total_percent, by_core_weight,
 blocks[]}`, labelling each block by name from the current preset.
 
-### Observed costs (relative weight units)
-| block class | approx cost | notes |
+### Budget with the meter
+
+Use weights only to rank candidates. Neither block weights nor their per-core sums
+are proportional to `total_percent`. On a full QC running CorOS 4.2.0, starting at
+6.1%, one Poly Octaver Ensemble (weight 0.611) reached 21.4%, while four blocks
+weighing 0.736 together reached only 15.9% ([#87](https://github.com/lexasoft123/qc-mcp/issues/87)).
+
+Measure `total_percent` before and after each change in the target preset. Check
+that the device actually placed the block before treating the difference as its
+cost. A measurement in an empty slot is only a comparison for that layout.
+
+### Observed weights
+| block class | approx weight | notes |
 |---|---|---|
 | Amp model | 0.5 – 0.6 | the dominant cost (e.g. Dumbbell ODS 0.60, Bassman 0.54) |
 | Neural Capture | ~amp‑class | similar order to an amp |
@@ -48,10 +59,9 @@ pairing as a rough default the balancer overrides; the number that limits you is
    reduce CPU consumption."* Only removing a block frees its cost.
 2. **Don't duplicate blocks across parallel lanes.** A shared front‑end that hits three
    parallel amp rows as three separate `comp→Klon→TS` copies is **9 pedal instances** —
-   measured ~1.15 of total load, most of it avoidable. Put shared FX *before* a split so
+   combined weight ~1.15, most of it avoidable. Put shared FX *before* a split so
    one instance feeds all branches, or drop the redundant copies.
-3. **Amps/captures dominate.** Fewer amps = the biggest win. Three amps is inherently
-   ~1.7 units before any FX. If CPU‑bound, drop to two, or reuse one amp model.
+3. **Amps/captures dominate.** Try removing a redundant amp and measure the change. If CPU‑bound, drop to two, or reuse one amp model.
 4. **Prefer mono (M) over stereo (ST).** Stereo blocks roughly double the cost. Use mono
    cabs and mono time/reverb unless you truly need stereo width.
 5. **Balance heavy blocks across the two cores.** Keep the two heaviest blocks (amps) on

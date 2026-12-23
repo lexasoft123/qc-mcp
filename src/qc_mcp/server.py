@@ -34,7 +34,7 @@ from . import protocol as P
 from . import catalog
 from . import backend, midi
 from .cloud_tools import register_cloud_tools
-from .transport import QuadCortex, QCError
+from .transport import QuadCortex, QCError, bypass_pedal, UnconfirmedWrite
 
 #: Why running alongside Cortex Control isn't on offer here. macOS shares the
 #: app's session through a DYLD interposer, Windows opens a second non-exclusive
@@ -517,7 +517,11 @@ def _preset_summary(bp):
                  "category": info.get("category"), "based_on": info.get("tm", ""),
                  **_summary_params(m, info)}
             flags = bypass.get((row, i))
-            if flags is not None:
+            pedal = bypass_pedal(m)
+            if pedal:
+                b["bypass"] = "expression"
+                b["bypass_pedal"] = pedal
+            elif flags is not None:
                 b["scene_bypass"] = [v.bypass for v in flags.sceneBypass]
                 b["bypass_scene_mode"] = flags.sceneMode
             blocks.append(b)
@@ -740,7 +744,9 @@ def get_current_preset() -> dict:
     positions, and tweaked parameters) directly from the device — the same full
     state Cortex Control loads on boot. A block's raw_params lists parameters
     returned as wire values when display conversion fails. scene_assigned_parameters
-    gives the actual assignment flags, including for lane sub-blocks. Read-only."""
+    gives the actual assignment flags, including for lane sub-blocks. Pedal-controlled
+    blocks report bypass="expression" and bypass_pedal instead of live scene flags.
+    Read-only."""
     qc = _conn()
     bp = qc.get_current_preset()
     if bp is None:
@@ -993,6 +999,8 @@ def recall_preset(position: int, setlist_key: str = "", is_factory: bool = False
     try:
         bp, _ = qc.recall_verified(setlist_key, position, is_factory,
                                    timeout_s=capture_seconds)
+    except UnconfirmedWrite as exc:
+        return {"status": "unconfirmed", "error": str(exc), "requested": position}
     except QCError as exc:
         return {"error": str(exc), "requested": position}
     return {"recalled_position": position, "preset": _preset_summary(bp)}
@@ -1018,7 +1026,8 @@ def cpu_load(detail: bool = True) -> dict:
     """Read the current DSP load. Returns {total_percent} plus, when detail=True, a
     per-block and per-core breakdown: the QC has two DSP cores and assigns each block
     to one (reporting a per-block cost + is_on_core2 flag), balancing to keep the
-    busier core under ~90%. Heaviest blocks are amps/captures (~0.5-0.6) and stereo
+    busier core under ~90%. Use weights only to rank blocks. Measure total_percent
+    before and after each edit to budget DSP. Heaviest blocks are amps/captures (~0.5-0.6) and stereo
     reverbs; cabs ~0.18; drives/comp ~0.08-0.16. To LOWER CPU you must DELETE blocks —
     bypassing/disabling does NOT free CPU. Duplicating a block across parallel lanes
     multiplies its cost. Global EQ + Input Gate live on the shared core and auto-
@@ -1801,6 +1810,26 @@ def _wire_parameters(model_hash, params):
     return wire
 
 
+def _check_block(row, column, device_hash):
+    if not (0 <= row < 4 and 0 <= column < 8 and int(device_hash) > 0):
+        raise QCError("expected a positive device hash and a cell in the 4×8 grid")
+    catalog.require_model(device_hash)
+
+
+def _add_verified(qc, row, column, device_hash):
+    qc.add_block(device_hash, row=row, column=column)
+    # Grid echoes can match the same model elsewhere. Check before writing parameters.
+    bp = qc.get_current_preset()
+    cell = f"row {row}, column {column}"
+    if bp is None or row >= len(bp.chains):
+        raise QCError(f"could not verify block at {cell}; inspect the grid before retrying")
+    models = bp.chains[row].models
+    if column >= len(models) or not models[column].hash:
+        raise QCError(f"device did not place the block at {cell} (possibly not enough DSP)")
+    if models[column].hash != int(device_hash):
+        raise QCError(f"unexpected block at {cell}: expected {device_hash}, found {models[column].hash}")
+
+
 @mcp.tool()
 def build_preset(spec: dict, clear: bool = True) -> dict:
     """Build a whole preset from a spec (the way to create multiamp-class presets
@@ -1829,9 +1858,9 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
                   for block in chain.get("blocks", [])]
         chains.append((chain, blocks))
     qc = _conn()
-    for _, blocks in chains:
+    for chain, blocks in chains:
         for block, _ in blocks:
-            catalog.require_model(block["hash"])
+            _check_block(chain.get("row", 0), block["col"], block["hash"])
     if clear:
         qc.clear_grid()
         import time
@@ -1846,7 +1875,8 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
             qc.set_split_points(row, sp.get("split_col", -1),
                                 sp.get("mix_col", -1)); time.sleep(0.06)
         for blk, params in blocks:
-            qc.add_block(blk["hash"], row=row, column=blk["col"]); time.sleep(0.06)
+            _add_verified(qc, row, blk["col"], blk["hash"])
+            time.sleep(0.06)
             for index, value in params:
                 qc.set_param(row, blk["col"], index, value)
                 time.sleep(0.03)
@@ -1857,12 +1887,12 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
 
 @mcp.tool()
 def add_block(row: int, column: int, device_hash: int, params: dict = None) -> str:
-    """WRITE: place a device block at grid (row 0-3, column 0-7). params = {param
+    """WRITE: place and verify a device block at grid (row 0-3, column 0-7). params = {param
     index: DISPLAY value}. Use find_devices for hashes."""
     wire = _wire_parameters(device_hash, params)
     qc = _conn()
-    catalog.require_model(device_hash)
-    qc.add_block(device_hash, row=row, column=column)
+    _check_block(row, column, device_hash)
+    _add_verified(qc, row, column, device_hash)
     import time
     for index, value in wire:
         time.sleep(0.05)
@@ -2113,6 +2143,8 @@ def save_preset_as(name: str, setlist_key: str = "", position: int = -1,
     try:
         saved = qc.save_verified(name, setlist_key,
                                  None if position == -1 else position, overwrite)
+    except UnconfirmedWrite as exc:
+        return {"status": "unconfirmed", "error": str(exc)}
     except QCError as exc:
         return {"error": str(exc)}
     return {"saved_as": saved["name"], "setlist": saved["folder_key"],
@@ -2268,7 +2300,8 @@ def set_block_bypass(row: int, column: int, bypassed: bool = True,
     It walks all 8 scenes (a few seconds) and returns to the scene that was active.
     Per-scene bypass makes the block's footswitch scene-local: a stomp then changes
     only the scene it is pressed in. shared=True undoes that: on/off is shared by
-    every scene again, set to `bypassed`."""
+    every scene again, set to `bypassed`. Refuses expression-controlled bypass
+    and verifies the requested states against the device before reporting success."""
     home = _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes,
                                     shared=shared)
     if shared:
@@ -2839,23 +2872,11 @@ def get_tempo() -> dict:
     qc = _conn()
     out = {}
     try:
-        _msg, values, src = _tempo_state(qc)
-        values = [v for v in values if v is not None]
-        out["tempo_params"] = [round(v, 4) for v in values]
-        out["tempo_source"] = src
-        if values:
-            out["tempo_bpm"] = _norm_to_bpm(values[_TEMPO_IDX])
-        if len(values) > _TEMPO_TYPE_IDX:
-            out["tempo_mode"] = "Global" if values[_TEMPO_TYPE_IDX] >= 0.5 else "Preset"
+        _, values, bpm, mode, source = _tempo_state(qc)
+        out["tempo_params"] = [round(v, 4) for v in values if v is not None]
+        out.update(tempo_bpm=bpm, tempo_mode=mode, tempo_source=source)
     except QCError:
         out["tempo_params"] = None
-    block = _preset_tempo_block(qc)
-    if block is not None:
-        out["preset_tempo_block_raw"] = [[round(v, 4) for v in vs] for vs in block[:3]]
-        if block and block[0]:
-            out["preset_tempo_bpm"] = _as_bpm(block[0][0])
-            out["tempo_bpm"] = out["preset_tempo_bpm"]
-            out["tempo_source"] = "preset"
     settings = qc.read_state("GeneralSettings")
     if P.supports("midi_clock_readout"):
         out["external_midi_clock_bpm"] = round(
@@ -2872,52 +2893,30 @@ def get_tempo() -> dict:
 # TEMPO has steps=201 in ModelRepo; 40..240 BPM maps a stock 120 BPM to 0.4, which
 # matches what units report. TYPE is 0=Preset, 1=Global.
 _TEMPO_MIN_BPM, _TEMPO_MAX_BPM = 40, 240
-_TEMPO_IDX, _TEMPO_TYPE_IDX = 0, 1
 
 
-def _tempo_vals(msg):
-    return [p.param_values[0].float_value if p.param_values else None for p in msg.params]
-
-
-def _tempo_state(qc, hold_s=1.2):
-    """Live TempoControl values. A GlobalTempo READ reply was seen to stay at its
-    connect-time value while the unit's tempo changed (CorOS 4.2.0: tempo set to 140
-    on the unit and to 80/140 by this tool, READ kept reporting 120). The device also
-    streams GlobalTempo unsolicited (request_id 0) while a session is open; the newest
-    pushed message carries the live value, so prefer it and fall back to READ.
-    Returns (message, values, source)."""
-    try:
-        pushed = [m for m in qc.latest_broadcast("GlobalTempo", hold_s=hold_s)
-                  if getattr(m, "params", None)]
-    except Exception:
-        pushed = []
-    if pushed:
-        return pushed[-1], _tempo_vals(pushed[-1]), "stream"
-    msg = qc.read_state("GlobalTempo")
-    return msg, _tempo_vals(msg), "read"
-
-
-def _preset_tempo_block(qc):
-    """TempoControl (hash 25000) as stored in the loaded preset's tempoProgramData
-    (BinaryPreset field 19), read fresh with the preset. Returns per-param lists of
-    raw values (one per scene when scene-assigned), or None."""
-    try:
+def _tempo_state(qc):
+    # CorOS 4.2 READ can stay at the connect-time tempo. Prefer fresh broadcasts.
+    pushed = [m for m in qc.latest_broadcast("GlobalTempo", hold_s=1.2)
+              if not m.request_id and m.params and not m.params[0].index
+              and m.params[0].param_values]
+    msg = pushed[-1] if pushed else qc.read_state("GlobalTempo")
+    source = "stream" if pushed else "read"
+    values = [p.param_values[0].float_value if p.param_values else None for p in msg.params]
+    bpm = mode = None
+    if values and values[0] is not None and not msg.params[0].index:
+        bpm = _norm_to_bpm(values[0])
+    if len(values) > 1 and values[1] is not None and msg.params[1].index in (0, 1):
+        mode = "Global" if values[1] >= 0.5 else "Preset"
+    if not pushed and mode == "Preset":
         bp = qc.get_current_preset()
-    except Exception:
-        return None
-    if bp is None:
-        return None
-    for model in getattr(bp, "tempoProgramData", []):
-        if model.hash == 25000:
-            return [[v.float_value for v in p.param_values] for p in model.params]
-    return None
-
-
-def _as_bpm(v):
-    """Preset blocks may hold BPM or a 0..1 wire value; normalize either to BPM."""
-    if v is None:
-        return None
-    return round(v, 1) if v > 1.5 else _norm_to_bpm(v)
+        for model in getattr(bp, "tempoProgramData", ()):
+            if model.hash == 25000 and model.params and len(model.params[0].param_values) == 1:
+                raw = model.params[0].param_values[0].float_value
+                bpm = round(raw, 1) if raw > 1.5 else _norm_to_bpm(raw)
+                source = "preset"
+                break
+    return msg, values, bpm, mode, source
 
 
 def _norm_to_bpm(v):
@@ -2935,17 +2934,10 @@ def set_tempo(bpm: int, confirm: bool = False) -> dict:
     if not _TEMPO_MIN_BPM <= bpm <= _TEMPO_MAX_BPM:
         return {"error": f"bpm must be {_TEMPO_MIN_BPM}-{_TEMPO_MAX_BPM}"}
     qc = _conn()
-    before_msg, before, before_src = _tempo_state(qc)
-    if not before or before[_TEMPO_IDX] is None:
-        return {"error": "GlobalTempo returned no TEMPO parameter; nothing sent"}
+    before_msg, _, current, mode, before_src = _tempo_state(qc)
+    if current is None or len(before_msg.params[0].param_values) != 1:
+        return {"error": "No single live TEMPO parameter available; nothing sent"}
     target = (bpm - _TEMPO_MIN_BPM) / (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM)
-    mode = None
-    if len(before) > _TEMPO_TYPE_IDX and before[_TEMPO_TYPE_IDX] is not None:
-        mode = "Global" if before[_TEMPO_TYPE_IDX] >= 0.5 else "Preset"
-    block0 = _preset_tempo_block(qc)
-    current = _as_bpm(block0[0][0]) if block0 and block0[0] else _norm_to_bpm(before[_TEMPO_IDX])
-    if block0 and block0[0]:
-        before_src = "preset"
     preview = {"current_bpm": current, "target_bpm": bpm,
                "target_wire": round(target, 4), "tempo_mode": mode, "source": before_src}
     if not confirm:
@@ -2954,31 +2946,22 @@ def set_tempo(bpm: int, confirm: bool = False) -> dict:
     m = P.message_class("GlobalTempo")()
     m.action = P.ACTION["UPDATE"]
     m.request_id = qc.next_request_id()
-    src = before_msg.params[_TEMPO_IDX]
     p = m.params.add()
-    p.CopyFrom(src)
-    if not src.index and _TEMPO_IDX:
-        p.index = _TEMPO_IDX
-    del p.param_values[:]
-    p.param_values.add().float_value = float(target)
+    p.CopyFrom(before_msg.params[0])
+    p.param_values[0].float_value = target
     qc.send("GlobalTempo", m)
     time.sleep(0.4)
-    _after_msg, after, after_src = _tempo_state(qc)
-    block = _preset_tempo_block(qc)
-    preset_bpm = _as_bpm(block[0][0]) if block and block[0] else None
-    if after_src == "read" and preset_bpm is not None:
-        after = [None] * max(len(after or []), 1)
-        after[_TEMPO_IDX] = (preset_bpm - _TEMPO_MIN_BPM) / (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM)
-        after_src = "preset"
-    got = after[_TEMPO_IDX] if after else None
-    ok = got is not None and abs(got - target) < 0.6 / (_TEMPO_MAX_BPM - _TEMPO_MIN_BPM)
-    return {**preview, "read_back_bpm": None if got is None else _norm_to_bpm(got),
-            "read_back_wire": None if got is None else round(got, 4),
-            "read_back_source": after_src, "verified": ok,
-            "next": "save_preset(overwrite=True) to store it in the preset" if ok else
-                    ("Not confirmed: the read-back still shows the old tempo. Check the "
-                     "unit's display." if after_src == "read" else
-                     "Not applied; the live tempo did not change.")}
+    try:
+        _, _, got, _, source = _tempo_state(qc)
+    except QCError:
+        got = source = None
+    ok = source in ("stream", "preset") and got == bpm
+    result = {**preview, "read_back_bpm": got, "read_back_source": source, "verified": ok}
+    if not ok:
+        result["next"] = "Sent but unconfirmed. Check the unit’s display."
+    elif mode == "Preset":
+        result["next"] = "Use save_preset to store the tempo in the preset."
+    return result
 
 
 @mcp.tool()

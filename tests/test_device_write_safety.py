@@ -452,7 +452,9 @@ class OtherSafetyTests(unittest.TestCase):
         with patch.object(server, "_conn", return_value=qc), patch.object(
                 qc, "add_block", return_value={"hash": 12001, "row": 0, "column": 0}) as add, \
                 patch.object(qc, "set_param") as write:
-            with self.assertRaisesRegex(QCError, "row 1, column 0.*DSP"):
+            with self.assertRaisesRegex(server.ToolError, "no block at row 1, column 0"):
+                server.set_block_bypass(1, 0)
+            with self.assertRaisesRegex(server.ToolError, "row 1, column 0.*DSP"):
                 server.add_block(1, 0, 12001, {"16": 75})
             cell.hash = 16005
             with self.assertRaisesRegex(QCError, "unexpected block"):

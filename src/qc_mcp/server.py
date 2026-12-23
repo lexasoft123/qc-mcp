@@ -27,8 +27,10 @@ from google.protobuf.json_format import MessageToDict
 
 try:                                    # mcp >= 2 renamed FastMCP -> MCPServer
     from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:                     # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server
+    from mcp.server.fastmcp.exceptions import ToolError
 
 from . import protocol as P
 from . import catalog
@@ -1810,9 +1812,13 @@ def _wire_parameters(model_hash, params):
     return wire
 
 
+class _GridError(QCError, ToolError):
+    """Preserve QCError for Python callers and expose expected grid errors to MCP."""
+
+
 def _check_block(row, column, device_hash):
     if not (0 <= row < 4 and 0 <= column < 8 and int(device_hash) > 0):
-        raise QCError("expected a positive device hash and a cell in the 4×8 grid")
+        raise _GridError("expected a positive device hash and a cell in the 4×8 grid")
     catalog.require_model(device_hash)
 
 
@@ -1822,12 +1828,12 @@ def _add_verified(qc, row, column, device_hash):
     bp = qc.get_current_preset()
     cell = f"row {row}, column {column}"
     if bp is None or row >= len(bp.chains):
-        raise QCError(f"could not verify block at {cell}; inspect the grid before retrying")
+        raise _GridError(f"could not verify block at {cell}; inspect the grid before retrying")
     models = bp.chains[row].models
     if column >= len(models) or not models[column].hash:
-        raise QCError(f"device did not place the block at {cell} (possibly not enough DSP)")
+        raise _GridError(f"device did not place the block at {cell} (possibly not enough DSP)")
     if models[column].hash != int(device_hash):
-        raise QCError(f"unexpected block at {cell}: expected {device_hash}, found {models[column].hash}")
+        raise _GridError(f"unexpected block at {cell}: expected {device_hash}, found {models[column].hash}")
 
 
 @mcp.tool()
@@ -2302,8 +2308,11 @@ def set_block_bypass(row: int, column: int, bypassed: bool = True,
     only the scene it is pressed in. shared=True undoes that: on/off is shared by
     every scene again, set to `bypassed`. Refuses expression-controlled bypass
     and verifies the requested states against the device before reporting success."""
-    home = _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes,
-                                    shared=shared)
+    try:
+        home = _conn().set_block_bypass(row, column, bypassed=bypassed, scenes=scenes,
+                                        shared=shared)
+    except QCError as exc:
+        raise _GridError(str(exc)) from exc
     if shared:
         state = "bypassed in every scene" if bypassed else "enabled in every scene"
     else:

@@ -364,6 +364,15 @@ class WindowsRecoveryTest(unittest.TestCase):
 
 
 class LinuxRecoveryTest(unittest.TestCase):
+    def test_epipe_write_is_benign(self):
+        import errno
+        from qc_mcp import linuxhid
+
+        hid = linuxhid.LinuxHIDTransport()
+        hid._fd = 1
+        with patch.object(linuxhid.os, "write", side_effect=OSError(errno.EPIPE, "Broken pipe")):
+            self.assertIn(hid.set_report(2, b"payload"), hid.BENIGN_WRITE_CODES)
+
     def test_close_retains_hidraw_fd_until_reader_finishes(self):
         from qc_mcp import linuxhid
 

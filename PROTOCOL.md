@@ -223,22 +223,12 @@ Cab Output Volume (param 18 on conventional cabsims) uses the regular block
 scene sequence. Both were verified on CorOS 4.1.1.
 
 ### Metering — `IOMeter`(5) and `GridModelMeter`(37)
-`IOMeterMessage` carries a float per physical point — `input_1/2`, `return_1/2`,
-`xlr_1/2` (+ `*_limiter`), `out_3/4`, `send_1/2`, `hp_l/r`, all 8 USB in/out
-pairs — plus `grid_xlr_1`…`grid_send_2` for the tap selected by
-`GridModelMeter{row, column}` (`column = -1` meters nothing).
 
-On connect Cortex Control sends `GridModelMeter` once per row with `column=-1`,
-then a bare `IOMeter{request_id}` (action CREATE) — that CREATE is the
-subscription. The device then broadcasts `IOMeter` at **~4 Hz**, `request_id=0`
-like the rest of the telemetry, so take the **latest** frame, never the first
-buffered. `DELETE` unsubscribes.
-
-**Values are linear amplitude, 0..1 — not dB.** Convert with
-`20·log₁₀(level)` before showing them on a dB scale (`leveling.py` /
-`Meter.tsx` floor at -40 dB, matching the app's own OUT LEVEL readout). The
-`*_limiter` fields read `1.0` at rest; their exact meaning is not pinned down,
-so nothing depends on them yet.
+IOMeter CREATE subscribes to output telemetry. The device broadcasts fresh
+values with request ID zero. A bar of 1.0 is full scale and 0.5 is −20 dBFS.
+GridModelMeter CREATE selects a grid cell. Its meter values return as sparse
+Grid UPDATEs. See [measurements and limiter semantics](docs/METERS.md)
+and [four-core diagnostics](docs/CPU.md) for stock CorOS 4.2.0 results.
 
 *Caveat:* one **bridge**-mode session produced zero inbound `IOMeter` frames over
 a 26k-message capture, on our subscription and on Cortex Control's own, with the
@@ -285,6 +275,16 @@ quirk or that session's device state is unresolved — so a client should treat
   carrying the destination and assigned file metadata, followed by a new complete
   folder read, verifies the commit even when reusing the name. A verified Downloads
   or plugin grid can be saved to an explicitly supplied local folder and slot.
+
+### DSP placement in BinaryPreset
+
+Fields 20 and 21 (`layout_code_1/2`) are repeated uint32 values. Decode a
+single word per row pair, low bit first, counting hidden splitter, path
+head and mixer items. Fields 29 and 30 (`recompile_code_1/2`) are separate
+words. On stock 4.2.0 a zero upper word triggered a new placement when the
+supplied mask would lose Global EQ. A one allowed the mask to remain.
+The lower word showed no effect in the same trials. Read command 42 for
+actual inhibition. See the [placement experiment](docs/CPU.md#controlled-recall-experiment).
 
 ### Direct USB preset transfer
 

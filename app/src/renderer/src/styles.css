@@ -1714,3 +1714,15 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
   .rp-seek { height: 36px; }
   .riff-preview { gap: 9px; }
 }
+
+.dsp-readings > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 36px; border-bottom: 1px solid var(--sz-line); font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dsp-readings h3 { margin: 18px 0 6px; }
+.dsp-readings meter { appearance: none; flex: 1; min-width: 64px; }
+.dsp-readings meter::-webkit-meter-bar { background: var(--sz-control-fill); border: none; }
+.dsp-readings meter::-webkit-meter-optimum-value { background: var(--sz-accent); }
+.dsp-readings b { white-space: nowrap; }
+.dsp-readings button { margin-top: 16px; }

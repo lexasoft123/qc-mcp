@@ -51,23 +51,27 @@ def test_peak_hold_takes_max_and_last():
     assert fake.calls == [("IOMeter", 0.5)], fake.calls
 
 
-def test_limiter_flag_latches_across_the_window():
+def test_estimated_reduction_peaks_across_the_window():
     _with_qc([
-        _meter(xlr_1=0.5, xlr_1_limiter=0.0),
-        _meter(xlr_1=0.99, xlr_1_limiter=1.0),   # engaged for one frame only
-        _meter(xlr_1=0.5, xlr_1_limiter=0.0),
+        _meter(xlr_1=0.5, xlr_1_limiter=1.0),
+        _meter(xlr_1=0.99, xlr_1_limiter=0.85),  # engaged for one frame only
+        _meter(xlr_1=0.5, xlr_1_limiter=1.0),
     ])
     out = server.output_meter()
+    assert out["limiter_reduction_db"]["xlr_1"] == 6.0
+    assert out["limiter_reduction_db"]["xlr_2"] is None
     assert out["limiters"]["xlr_1"] is True, out["limiters"]
     assert out["limiters"]["xlr_2"] is False, out["limiters"]
     assert out["any_limiting"] is True, out
 
 
-def test_headphones_have_one_shared_limiter_flag():
+def test_idle_limiter_values_do_not_signal_limiting():
     """The proto carries hp_limiter_active (bool) for both channels, not one each."""
-    _with_qc([_meter(hp_l=0.3, hp_r=0.3, hp_limiter_active=True)])
+    _with_qc([_meter(xlr_1_limiter=1, xlr_2_limiter=1, out_3_limiter=1, out_4_limiter=1,
+                     hp_limiter_active=True)])
     out = server.output_meter()
-    assert out["limiters"]["hp"] is True, out["limiters"]
+    assert out["limiters"]["hp"] is None and out["hp_limiter_active_raw"]
+    assert out["any_limiting"] is False
     assert "hp_l" not in out["limiters"], "headphones must not get per-channel flags"
     assert "hp_r" not in out["limiters"], "headphones must not get per-channel flags"
     assert "hp_l" in out["ports"] and "hp_r" in out["ports"], out["ports"]
@@ -180,7 +184,7 @@ def _streaming_qc(load):
     def answer(m):
         if m.action == P.ACTION["CREATE"]:
             for n in range(6):
-                fake.push("CPULoad", cpu_total_load=load, read=n)
+                fake.push("CPULoad", action=P.ACTION["UPDATE"], cpu_total_load=load, read=n)
         elif m.action == P.ACTION["DELETE"]:
             fake._schedule.clear()
     fake.on("CPULoad", answer)
@@ -198,7 +202,7 @@ def test_cpu_load_asks_for_the_stream_a_direct_session_never_started():
 
 def test_cpu_load_leaves_a_stream_someone_else_started_alone():
     fake = _streaming_qc(0)
-    fake.push("CPULoad", cpu_total_load=63.0)
+    fake.push("CPULoad", action=P.ACTION["UPDATE"], cpu_total_load=63.0)
     out = server.cpu_load(detail=False)
     assert out == {"total_percent": 63.0}, out
     assert fake.messages("CPULoad") == [], "must not CREATE or DELETE the app's stream"

@@ -54,16 +54,23 @@ def _require_assets(qc, source):
         for model in chain.models:
             if model.hash in (qc.CAPTURE_V1, qc.CAPTURE_V2):
                 category, pattern = "captures", r"[a-fA-F0-9]{64}"
-                indices = (qc.CAPTURE_FILE_NAME_PARAM,)
+                references = ((qc.CAPTURE_FILE_NAME_PARAM, False),)
             else:
                 info = catalog.lookup(model.hash)
-                if not info or info["category"] != "IRLoaders":
+                if not info:
                     continue
                 category, pattern = "irs", r"CIR_.+"
-                indices = (i for i, param in enumerate(info["params"]) if param["name"] == "IR PATH")
-            for param in (model.params[i] for i in indices if i < len(model.params)):
-                for value in param.param_values:
+                references = ((i, param["name"] == "ir selector")
+                              for i, param in enumerate(info["params"])
+                              if param["name"] in ("IR PATH", "ir selector"))
+            for i, selector in references:
+                if i >= len(model.params):
+                    continue
+                for value in model.params[i].param_values:
                     if not value.string_value:
+                        continue
+                    # A cabinet selector can also name a factory microphone.
+                    if selector and not value.string_value.startswith("CIR_"):
                         continue
                     key = re.match(pattern, value.string_value)
                     if key is None:

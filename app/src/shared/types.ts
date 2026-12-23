@@ -269,7 +269,14 @@ export interface InputLevel {
 /** One output's live reading, straight from the device's IOMeter stream. */
 export interface MeterOutput {
   level: number
-  limit?: number
+  reduction_db?: number | null
+}
+
+export interface DspReading {
+  shared_meter_stream?: boolean
+  cores: { core: number; percent: number; max_percent: number }[]
+  inhibited: { global_gate: boolean; global_eq: boolean } | null
+  meters: { row: number; col: number; name: string; peak_reduction_db: number | null; last_reduction_db: number | null }[]
 }
 
 /** One scene's line in the per-scene report. */
@@ -343,10 +350,9 @@ export interface ReportResult {
 }
 
 export type LevelEvent =
+  | { event: 'reduction'; meters: DspReading['meters'] }
   | {
       event: 'meter'; at: number; outputs: Record<string, MeterOutput>
-      /** One flag for both headphone channels, not one each. */
-      hp_limit?: boolean
     }
   | { event: 'stopped'; error: string | null }
   | { event: 'fatal'; error: string }
@@ -589,6 +595,7 @@ export interface Api {
     toggle(row: number, which: 'mute' | 'solo', on: boolean): Promise<boolean>
     scene(index: number): Promise<number>
     save(name?: string, target?: { folderKey: string; position: number }): Promise<{ name: string; position: number }>
+    dsp(): Promise<DspReading>
     meter(on: boolean): Promise<boolean>
     onEvent(cb: (e: LevelEvent) => void): () => void
 

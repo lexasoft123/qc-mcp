@@ -82,6 +82,16 @@ const leveling = {
   toggle: async () => true,
   scene: async (i: number) => i,
   save: async (name = '') => ({ name: name || loaded.name, position: loaded.position }),
+  dsp: async () => {
+    const meters = [{ row: 0, col: 2, name: 'Legendary 87 (M)', peak_reduction_db: 13.05, last_reduction_db: 8.3 }]
+    emit({ event: 'reduction', meters })
+    await wait(450)
+    return {
+      cores: [76.4, 58.1, 29.2, 78.1].map((percent, i) => ({ core: i + 1, percent, max_percent: percent + 1 })),
+      inhibited: { global_gate: false, global_eq: false },
+      meters
+    }
+  },
   meter: async () => true,
   audio: async () => ({ available: true, sample: sample.path ?? null, quadCortex: { index: 0, name: 'Quad Cortex', inputs: 8, outputs: 8 } }),
   sampleArm: async () => { sample = { ...sample, state: 'armed', input_dbfs: -41 }; return sample },

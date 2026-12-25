@@ -121,7 +121,6 @@ export function App(): React.JSX.Element {
 
   return (
     <div className="app">
-      {onWindows && <WindowButtons api={window.patchbay.window} />}
       <div className="app-content">
         <div className="titlebar">
           <span className="logo">Patch<span>bay</span></span>
@@ -181,6 +180,10 @@ export function App(): React.JSX.Element {
           </button>
         </div>
       </div>
+
+      {/* Electron applies overlapping drag regions in document order. Keep
+          no-drag after the title bar and outside the inert dialog background. */}
+      {onWindows && <WindowButtons api={window.patchbay.window} />}
 
       {showNotes && (
         <WhatsNew version={snap.version}

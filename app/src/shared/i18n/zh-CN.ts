@@ -285,7 +285,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   'cortex.notInstalled': '尚未安装 Quad Cortex Control。',
   'daemon.notInstalled': 'qc-mcp 没有安装在 {bin} —— 请先完成安装。',
   'daemon.exited': '守护进程立即退出了。',
-  'daemon.timeout': '启动 {bin} --daemon 30 秒后，{socket} 仍未打开。请查看"日志"，然后重试。',
+  'daemon.timeout': '启动 {bin} --daemon 后，{seconds} 秒内未能确认 {socket} 上的守护进程。请查看"日志"，然后重试。',
   'bench.notInstalled': 'qc-mcp 没有安装在 {bin}。',
   'bench.exited': '电平工作台已退出',
   'bench.stopped': '电平工作台已停止',

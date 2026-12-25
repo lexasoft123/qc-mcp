@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import type { DaemonInfo, Mode, Paths, SessionMode } from '../shared/types.js'
 import { read as readLock } from './lock.js'
 import { IS_MAC } from './paths.js'
-import { exists, lastErrorLine, sleep } from './util.js'
+import { exists, lastErrorLine, ps, sleep } from './util.js'
 import { t } from '../shared/i18n/index.js'
 
 /**
@@ -37,13 +37,34 @@ interface DaemonStatus {
   deviceId: string | null
 }
 
+/** On Windows the console script and venv Python can both be launchers.
+ *  Follow the live parent chain, stopping at a missing or recycled PID. */
+async function launchedBy(pid: number, childPid: number | undefined): Promise<boolean> {
+  if (pid === childPid) return true
+  if (process.platform !== 'win32' || !childPid) return false
+  const chain = await ps(`
+    $current = ${pid}
+    $latest = [DateTime]::MaxValue
+    $seen = @{}
+    while ($current -and !$seen[$current]) {
+      $seen[$current] = $true
+      $p = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -Property ParentProcessId,CreationDate
+      if (!$p.CreationDate -or $p.CreationDate -gt $latest) { break }
+      $current
+      if ($current -eq ${childPid}) { break }
+      $latest = $p.CreationDate
+      $current = $p.ParentProcessId
+    }`)
+  return chain.split(/\s+/).includes(String(childPid))
+}
+
 export class Daemon {
   private child: ChildProcess | null = null
   /** Running, but not ours: adopted rather than spawned. */
   private external = false
   private deviceId: string | null = null
   private requestedDevice: string | null = null
-  private externalPid: number | null = null
+  private daemonPid: number | null = null
   private startedAt: number | null = null
   private supported = true
   private error: string | null = null
@@ -72,7 +93,7 @@ export class Daemon {
   info(): DaemonInfo {
     return {
       state: this.state,
-      pid: this.child?.pid ?? null,
+      pid: this.daemonPid ?? this.child?.pid ?? null,
       startedAt: this.startedAt,
       socket: this.paths.socket,
       mode: this.mode,
@@ -163,7 +184,7 @@ export class Daemon {
     this.external = true
     this.error = null
     this.startedAt = this.startedAt ?? Date.now()
-    this.externalPid = status.pid
+    this.daemonPid = status.pid
     this.session = status.mode
     this.deviceId = status.deviceId
     onChange()
@@ -217,6 +238,7 @@ export class Daemon {
     child.on('close', () => {
       if (this.child !== child) return
       this.child = null
+      this.daemonPid = null
       this.startedAt = null
       this.session = null
       this.deviceId = null
@@ -235,11 +257,12 @@ export class Daemon {
     const startupMs = process.platform === 'win32' ? 50000 : 30000
     const deadline = Date.now() + startupMs
     while (Date.now() < deadline) {
-      if (this.child === null) return
+      if (this.child !== child) return
       const status = await this.status()
-      if (status && status.pid === child.pid && this.matches(status)) {
+      if (status && this.matches(status) && await launchedBy(status.pid, child.pid)) {
         if (this.child !== child) return
         this.state = 'running'
+        this.daemonPid = status.pid
         this.session = status.mode
         this.deviceId = status.deviceId
         this.startedAt = Date.now()
@@ -251,7 +274,8 @@ export class Daemon {
     // A timeout is not proof the entry point is missing — only an argument
     // error is (handled on 'exit'). Leave `supported` alone so one slow start
     // does not disable autoconnect for the rest of the session.
-    this.error = t('daemon.timeout', { socket: socketPath, bin: this.paths.bin })
+    if (this.child !== child) return
+    this.error = t('daemon.timeout', { socket: socketPath, bin: this.paths.bin, seconds: startupMs / 1000 })
     await this.stop()
     onChange()
   }
@@ -302,6 +326,8 @@ export class Daemon {
   private async end(): Promise<void> {
     const wasExternal = this.external
     const child = this.child
+    const pid = this.daemonPid
+    this.daemonPid = null
     this.state = 'stopped'
     this.startedAt = null
     this.session = null
@@ -321,8 +347,6 @@ export class Daemon {
       // 'qc-mcp --daemon'` used to stand in for this — every daemon on the
       // machine, and never the MCP server that had opened the device itself.
       const owner = readLock(this.paths.socket, this.requestedDevice)
-      const pid = this.externalPid
-      this.externalPid = null
       if (owner?.pid !== pid || owner.owner !== 'daemon') return
       await this.evict(owner)
       // it owns the socket, so it cleans up after itself; wait for the endpoint

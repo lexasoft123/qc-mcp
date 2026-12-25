@@ -51,6 +51,7 @@ class FifoBridge:
         self.out_path = out_path
         self._inject_fd = -1
         self._out_fd = -1
+        self._reader_lock = -1
         self._rx = HIDReportBuffer()
         self._fd_lock = threading.Lock()   # guards (re)opening fds
         self._stop = None
@@ -142,17 +143,36 @@ class FifoBridge:
             raise BridgeError(
                 "bridge FIFOs not found — launch the instrumented Cortex Control "
                 "first (interceptor/run-bridge.sh).")
-        # A second reader steals reports. Probe as a writer without consuming any bytes.
-        if self._out_fd < 0:
-            try:
-                probe = os.open(self.out_path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-            except OSError as exc:
-                if exc.errno != errno.ENXIO:
-                    raise BridgeError(f"cannot check bridge reader: {exc}") from exc
-            else:
-                os.close(probe)
-                raise BridgeError("Cortex Control bridge already has a reader. Attach to the "
-                                  "running qc-mcp daemon or disconnect the other bridge client.")
+        try:
+            if self._reader_lock < 0:
+                self._claim_reader()
+            return self._connect(connect_timeout)
+        except BaseException:
+            self.close()
+            raise
+
+    def _claim_reader(self):
+        # Keep a stable lock across FIFO reopens. The probe also catches older clients.
+        busy = ("Cortex Control bridge already has a reader. Attach to the "
+                "running qc-mcp daemon or disconnect the other bridge client.")
+        try:
+            self._reader_lock = os.open(os.fspath(self.out_path) + ".lock",
+                                        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+            fcntl.flock(self._reader_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BridgeError(busy) from exc
+        except OSError as exc:
+            raise BridgeError(f"cannot lock bridge reader: {exc}") from exc
+        try:
+            probe = os.open(self.out_path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        except OSError as exc:
+            if exc.errno != errno.ENXIO:
+                raise BridgeError(f"cannot check bridge reader: {exc}") from exc
+        else:
+            os.close(probe)
+            raise BridgeError(busy)
+
+    def _connect(self, connect_timeout):
         # inject (writer): retry until the interposer is reading (ENXIO = no reader yet).
         deadline = time.time() + connect_timeout
         while time.time() < deadline and not self._open_inject():
@@ -265,6 +285,8 @@ class FifoBridge:
     def reopen(self):
         """Force a fresh reader connection (both fds + reader thread). Cheap health
         recovery the transport can call without a full close/open."""
+        if self._reader_lock < 0:
+            raise BridgeError("bridge is closed")
         self._open_out()
         self._reopen_inject_briefly()
         self._ensure_alive()
@@ -276,10 +298,10 @@ class FifoBridge:
             self._thread.join(timeout=0.5)   # let the reader exit its select first
             self._thread = None
         with self._fd_lock:
-            for fd in (self._inject_fd, self._out_fd):
+            for fd in (self._inject_fd, self._out_fd, self._reader_lock):
                 if fd >= 0:
                     try:
                         os.close(fd)
                     except OSError:
                         pass
-            self._inject_fd = self._out_fd = -1
+            self._inject_fd = self._out_fd = self._reader_lock = -1

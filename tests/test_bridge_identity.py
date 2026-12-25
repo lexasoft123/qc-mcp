@@ -122,7 +122,23 @@ class IdentityTests(unittest.TestCase):
             receiver = os.open(inject, os.O_RDONLY | os.O_NONBLOCK)
             first, second = FifoBridge(inject, out), FifoBridge(inject, out)
             try:
-                first.open()
+                legacy = os.open(out, os.O_RDONLY | os.O_NONBLOCK)
+                try:
+                    with self.assertRaisesRegex(BridgeError, 'already has a reader'):
+                        first.open()
+                finally:
+                    os.close(legacy)
+
+                # Race a second open after the writer probe but before the reader exists.
+                open_inject = first._open_inject
+
+                def during_open():
+                    with self.assertRaisesRegex(BridgeError, 'already has a reader'):
+                        second.open()
+                    return open_inject()
+
+                with patch.object(first, '_open_inject', during_open):
+                    first.open()
                 with self.assertRaisesRegex(BridgeError, 'already has a reader'):
                     second.open()
                 first.close()

@@ -469,6 +469,33 @@ class OtherSafetyTests(unittest.TestCase):
             self.assertIn("Added", server.add_block(1, 0, 12001, {"16": 75}))
             write.assert_called_once()
 
+    def test_capture_and_ir_require_the_requested_file_in_the_target_cell(self):
+        qc = OfflineDevice()
+        key = "a" * 64
+        cases = [
+            (server.add_capture, {"capture_key": key, "version": "v2"},
+             qc.CAPTURE_V2, qc.CAPTURE_FILE_NAME_PARAM, "b" * 64, key + "Drive"),
+            (server.add_ir, {"ir_key": "CIR_cab", "stereo": True},
+             qc.IR_SINGLE_ST, qc.IR_PATH_PARAM, "CIR_cab_old", "CIR_cab"),
+        ]
+        cell = qc.bp.chains[1].models.add()
+        for tool, kwargs, model, index, stale, requested in cases:
+            with self.subTest(tool=tool.__name__), patch.object(server, "_conn", return_value=qc), \
+                    patch.object(qc, "add_block", return_value=None), patch("qc_mcp.transport.time.sleep"):
+                cell.Clear()
+                with self.assertRaisesRegex(server.ToolError, "did not place"):
+                    tool(1, 0, **kwargs)
+                cell.hash = model
+                with self.assertRaisesRegex(server.ToolError, "requested file"):
+                    tool(1, 0, **kwargs)
+                for _ in range(index):
+                    cell.params.add()
+                value = cell.params.add().param_values.add(string_value=stale)
+                with self.assertRaisesRegex(server.ToolError, "requested file"):
+                    tool(1, 0, **kwargs)
+                value.string_value = requested
+                self.assertIn("placed", tool(1, 0, **kwargs))
+
     def test_unresolved_taper_fails_before_add_or_clear(self):
         block = {"hash": 18007, "col": 0, "params": {"13": 250}}
         with patch.object(server, "_conn") as conn:

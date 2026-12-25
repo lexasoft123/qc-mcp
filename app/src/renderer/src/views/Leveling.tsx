@@ -130,7 +130,6 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const [sceneBusy, setSceneBusy] = useState(false)
   const [sceneAt, setSceneAt] = useState<number | null>(null)
   const [sceneSel, setSceneSel] = useState<number[]>([0, 1, 2, 3, 4, 5, 6, 7])
-  const [hpLimit, setHpLimit] = useState(false)
   /** Set by Stop; the run checks it between presets. A run used to be five
    *  presets of nothing you could do, and realising at the second that the
    *  riff was wrong meant waiting out three more. */
@@ -185,7 +184,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     let gone = false
     void window.patchbay.leveling.start()
     const off = window.patchbay.leveling.onEvent((e: LevelEvent) => {
-      if (e.event === 'meter') { setMeter(e.outputs); setHpLimit(Boolean(e.hp_limit)) }
+      if (e.event === 'meter') setMeter(e.outputs)
       else if (e.event === 'autolevel') setAutoStep(e.step)
       else if (e.event === 'measuring') {
         setMeasuring(e.name)
@@ -209,7 +208,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       else if (e.event === 'scene_measured') {
         setScenes((r) => ({ ...r, [e.row.scene]: e.row }))
       }
-      else if (e.error) setError(e.error)
+      else if ('error' in e && e.error) setError(e.error)
     })
     void window.patchbay.leveling.meter(true).catch(() => undefined)
     // Adopt the preset the device already has, but only if it is one of ours —
@@ -878,7 +877,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           ) : null}
         />
 
-        <Dock outputs={meter} hpLimit={hpLimit}
+        <Dock outputs={meter} disabled={busyAll || !!run || !!busy || playing || inLive}
               run={runText && (!sceneBusy || sceneAt !== null) ? { text: runText, onStop: stopRun } : null} />
       </div>
 

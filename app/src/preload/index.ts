@@ -93,6 +93,7 @@ const api: Api = {
     scene: (index: number) => ipcRenderer.invoke('leveling:scene', index) as Promise<number>,
     save: (name?: string, target?: { folderKey: string; position: number }) =>
       ipcRenderer.invoke('leveling:save', name, target) as Promise<{ name: string; position: number }>,
+    dsp: () => ipcRenderer.invoke('leveling:dsp'),
     meter: (on: boolean) => ipcRenderer.invoke('leveling:meter', on) as Promise<boolean>,
     audio: () => ipcRenderer.invoke('leveling:audio') as Promise<AudioState>,
     sampleArm: (o?: { thresholdDbfs?: number; maxSeconds?: number }) =>

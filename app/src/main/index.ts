@@ -457,6 +457,7 @@ function handlers(): void {
     bench().toggle(row, which, on))
   ipcMain.handle('leveling:scene', (_e, index: number) => bench().scene(index))
   ipcMain.handle('leveling:save', (_e, name, target) => bench().save(name, target))
+  ipcMain.handle('leveling:dsp', () => bench().call('dsp'))
   ipcMain.handle('leveling:meter', (_e, on: boolean) => bench().meter(on))
   ipcMain.handle('leveling:audio', () => bench().audio())
   ipcMain.handle('leveling:sampleArm', (_e, o) => bench().sampleArm(o ?? {}))

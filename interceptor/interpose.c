@@ -45,6 +45,7 @@ static uint8_t g_identity[IDENTITY_MAX];
 static size_t g_identity_length = 0;
 static unsigned long g_identity_generation = 0, g_identity_written = 0;
 static IOHIDDeviceRef g_identity_device = NULL;
+static uint64_t g_app_meters = 0;
 static const char *out_path(void);
 
 static int identity_path(char *path, size_t capacity) {
@@ -56,6 +57,7 @@ static void identity_clear(IOHIDDeviceRef device) {
     char path[PATH_MAX];
     pthread_mutex_lock(&g_identity_mu);
     if (!device || device == g_identity_device) {
+        g_app_meters = 0;
         g_identity_length = 0;
         g_identity_device = NULL;
         g_identity_generation++;
@@ -73,6 +75,44 @@ static int pb_varint(const uint8_t *bytes, size_t length, size_t *offset, uint64
         if (!(byte & 128)) return 1;
     }
     return 0;
+}
+
+// GridModelMeter (37) has no owner ID. An editor opened mid-sample must
+// keep its subscription when MCP releases the same cell. Never filter app I/O.
+static int meter_cleanup_conflicts(IOHIDDeviceRef device, const uint8_t *report,
+                                   size_t size, int from_app) {
+    if (size < 11 || report[0] != 2 || report[2] != 0xc0 ||
+        report[1] < 8 || report[1] > size - 3) return 0;
+    const uint8_t *body = report + 3;
+    size_t length = report[1] - 8, offset = 0;
+    if (body[length] != 37 || body[length + 1] != 0) return 0;
+    uint64_t fields[5] = {0};
+    while (offset < length) {
+        uint64_t tag;
+        if (!pb_varint(body, length, &offset, &tag) || (tag & 7) || tag < 8 || tag > 32 ||
+            !pb_varint(body, length, &offset, &fields[tag >> 3])) return 0;
+    }
+    uint64_t action = fields[1], row = fields[3], col = fields[4];
+    if (action != 0 && action != 2) return 0;
+    uint64_t target;
+    if (row == UINT64_MAX && col == UINT64_MAX) target = UINT64_C(1) << 36;
+    else if (row < 4 && col == UINT64_MAX) target = UINT64_C(1) << (32 + row);
+    else if (row < 4 && col < 8) target = UINT64_C(1) << (8 * row + col);
+    else return 0;
+
+    int conflict = 0;
+    pthread_mutex_lock(&g_identity_mu);
+    if (device == g_identity_device) {
+        if (from_app) {
+            if (action == 0) g_app_meters |= target;
+            else if (row == UINT64_MAX) g_app_meters = 0;
+            else g_app_meters &= ~target;
+        } else if (action == 2) {
+            conflict = (g_app_meters & target) != 0 || (row == UINT64_MAX && g_app_meters);
+        }
+    }
+    pthread_mutex_unlock(&g_identity_mu);
+    return conflict;
 }
 
 static void identity_record(IOHIDDeviceRef device, const uint8_t *bytes, size_t length) {
@@ -213,6 +253,7 @@ static void iq_flush(IOHIDDeviceRef device) {
         memcpy(frame, g_iq[g_iq_head], 129);
         g_iq_head = (g_iq_head + 1) % IQ_CAP;
         pthread_mutex_unlock(&g_iq_mu);
+        if (meter_cleanup_conflicts(device, frame, sizeof(frame), 0)) continue;
         IOReturn r = IOHIDDeviceSetReport(device, 1 /*Output*/, frame[0], frame, 129);
         if (g_log && g_verbose) {
             fprintf(g_log, "%.3f INJECT ret=0x%08x %02x%02x%02x\n",
@@ -225,6 +266,8 @@ static void iq_flush(IOHIDDeviceRef device) {
 // device->host mirror to the MCP.
 static int g_out_fd = -1;
 static pthread_mutex_t g_out_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long g_out_dropped;
+static int g_out_resync;
 
 static void *inject_thread(void *arg);
 static void *out_thread(void *arg);
@@ -306,11 +349,24 @@ static void *out_thread(void *arg) {
     mkfifo(path, 0666);
     for (;;) {
         identity_publish();
-        if (g_out_fd < 0) {
+        pthread_mutex_lock(&g_out_mu);
+        int disconnected = g_out_fd < 0;
+        unsigned long dropped = g_out_dropped;
+        g_out_dropped = 0;
+        pthread_mutex_unlock(&g_out_mu);
+        if (dropped && g_log) {
+            pthread_mutex_lock(&g_mu);
+            fprintf(g_log, "%.3f MIRROR dropped %lu reports, waiting for a message start\n",
+                    now_ms(), dropped);
+            fflush(g_log);
+            pthread_mutex_unlock(&g_mu);
+        }
+        if (disconnected) {
             int fd = open(path, O_WRONLY | O_NONBLOCK);  // ENXIO until MCP reads
             if (fd >= 0) {
                 pthread_mutex_lock(&g_out_mu);
                 g_out_fd = fd;
+                g_out_resync = 1;
                 pthread_mutex_unlock(&g_out_mu);
             }
         }
@@ -321,17 +377,24 @@ static void *out_thread(void *arg) {
 
 // forward one device->host report to the MCP as [uint16 LE len][report].
 static void forward_report(const uint8_t *report, long len) {
-    if (g_out_fd < 0 || len <= 0 || len > 1024) return;
+    if (len < 3 || len > 1024) return;
     uint8_t frame[2 + 1024];
     frame[0] = (uint8_t)(len & 0xff);
     frame[1] = (uint8_t)((len >> 8) & 0xff);
     memcpy(frame + 2, report, (size_t)len);
     pthread_mutex_lock(&g_out_mu);
-    if (g_out_fd >= 0) {
-        ssize_t n = write(g_out_fd, frame, (size_t)len + 2);  // atomic (<PIPE_BUF)
+    if (g_out_fd >= 0 && (!g_out_resync || (report[2] & 0x40))) {
+        // Never block the app. A lost fragment invalidates the rest of the message.
+        ssize_t n;
+        do {
+            n = write(g_out_fd, frame, (size_t)len + 2);
+        } while (n < 0 && errno == EINTR);
+        g_out_resync = n != len + 2;
         if (n < 0 && (errno == EPIPE || errno == EBADF)) {
             close(g_out_fd);
             g_out_fd = -1;   // reader went away; out_thread reopens
+        } else if (g_out_resync) {
+            g_out_dropped++;
         }
     }
     pthread_mutex_unlock(&g_out_mu);
@@ -375,8 +438,11 @@ static IOReturn my_SetReport(IOHIDDeviceRef device, IOHIDReportType type,
     }
     // Flush queued MCP injects only at a message boundary (flags byte has the LAST
     // bit 0x80 set — LAST or SINGLE), so we never interleave the app's chunks.
-    if (reportLength >= 3 && (report[2] & 0x80))
+    if (reportLength >= 3 && (report[2] & 0x80)) {
+        if (r == kIOReturnSuccess || (uint32_t)r == 0xe0005000)
+            meter_cleanup_conflicts(device, report, (size_t)reportLength, 1);
         iq_flush(device);
+    }
     return r;
 }
 

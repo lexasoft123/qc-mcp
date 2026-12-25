@@ -525,9 +525,11 @@ class OtherSafetyTests(unittest.TestCase):
         for _ in range(5):
             model.params.add().param_values.add(float_value=0.5)
         model.params.add().param_values.add(string_value="ab" * 32 + "PRICKLY PEAR V2")
-        load = P.message_class("CPULoad")(cpu_total_load=40)
+        load = P.message_class("CPULoad")(action=P.ACTION["UPDATE"], cpu_total_load=40)
         load.chains.add().columns.add(cpu_load=0.225)
         with patch.object(server, "_conn", return_value=qc), \
+                patch("qc_mcp.telemetry.time.monotonic", side_effect=[0, 0, 2, 2, 2, 4]), \
+                patch.object(qc, "read_message", return_value=None), \
                 patch.object(qc, "_collect", side_effect=lambda _: qc.frame("CPULoad", load)), \
                 patch.object(qc, "get_current_preset", return_value=qc.bp):
             block, = server.cpu_load(detail=True)["blocks"]

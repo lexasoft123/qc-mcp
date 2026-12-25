@@ -34,7 +34,7 @@ except ImportError:                     # mcp 1.x
 
 from . import protocol as P
 from . import catalog
-from . import backend, midi
+from . import backend, midi, resources, telemetry
 from .cloud_tools import register_cloud_tools
 from .transport import QuadCortex, QCError, bypass_pedal, UnconfirmedWrite
 
@@ -52,9 +52,9 @@ mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
    user's chosen device_id to connect(). Check device_info before editing.
 2. SLOT SAFETY: never build over a named preset. If the currently open slot is
    empty ("Unsaved") use IT (the user chose it); else list_empty_slots + recall.
-3. Build: find_devices for exact models and hashes -> build_preset -> verify
+3. Build: find_devices for exact models and hashes -> predict_preset_resources -> build_preset -> verify
    with get_current_preset (routing, splits, parameters, scenes). Check cpu_load
-   when telemetry is available (<~85%; removing blocks saves DSP). Use model
+   for individual core peaks and inhibited modules. Use model
    hashes to write and read cabinet HPF/LPF in Hz; their taper is model-specific.
    Voice the cuts for each cab and scene. For studio-style sounds, keep stereo
    time effects after mono cab blocks. If a reference amp or pedal is missing,
@@ -490,20 +490,6 @@ def _summary_params(model, info):
     return out
 
 
-def _capture_name(model):
-    """The capture loaded in a Neural Capture block: its file_name param after
-    the 64-hex key. The catalog's name for these blocks is a placeholder
-    ("Eltron 30" for every V1 block), so it cannot tell two captures apart."""
-    if model.hash not in (QuadCortex.CAPTURE_V1, QuadCortex.CAPTURE_V2):
-        return None
-    params = model.params
-    idx = QuadCortex.CAPTURE_FILE_NAME_PARAM
-    if len(params) <= idx or not params[idx].param_values:
-        return None
-    name = params[idx].param_values[0].string_value[64:].strip()
-    return name or None
-
-
 def _preset_summary(bp):
     bypass = {(row, col): value for row, r in enumerate(bp.bypass)
               for col, value in enumerate(r.colBypass)}
@@ -515,7 +501,7 @@ def _preset_summary(bp):
                 continue
             info = catalog.lookup(m.hash) or {}
             b = {"slot": i, "model_hash": m.hash,
-                 "name": _capture_name(m) or info.get("name", f"unknown#{m.hash}"),
+                 "name": telemetry.capture_name(m) or info.get("name", f"unknown#{m.hash}"),
                  "category": info.get("category"), "based_on": info.get("tm", ""),
                  **_summary_params(m, info)}
             flags = bypass.get((row, i))
@@ -548,7 +534,7 @@ def _preset_summary(bp):
               for a in bp.stomp_mode_assignments]
     return {"name": bp.name, "tempo": bp.tempo, "default_scene": bp.default_scene,
             "scene_labels": list(bp.scene_labels), "scene_colors": list(bp.scene_colors),
-            "stomp_assignments": stomps,
+            "stomp_assignments": stomps, "dsp_layout": resources.decode_layout(bp, chains),
             "num_chains": len(bp.chains), "chains": chains}
 
 
@@ -744,7 +730,9 @@ def device_info() -> dict:
 def get_current_preset() -> dict:
     """Read the currently loaded preset and its full signal chain (blocks, grid
     positions, and tweaked parameters) directly from the device — the same full
-    state Cortex Control loads on boot. A block's raw_params lists parameters
+    state Cortex Control loads on boot. dsp_layout decodes core assignments and
+    includes the raw layout and recompile words. Use cpu_load for inhibition.
+    A block's raw_params lists parameters
     returned as wire values when display conversion fails. scene_assigned_parameters
     gives the actual assignment flags, including for lane sub-blocks. Pedal-controlled
     blocks report bypass="expression" and bypass_pedal instead of live scene flags.
@@ -1024,82 +1012,35 @@ def set_master_volume(volume: float, engaged: bool = True) -> str:
 
 
 @mcp.tool()
+def predict_preset_resources(spec: dict) -> dict:
+    """Offline CorOS 4.2 estimate for a full build_preset spec or get_current_preset result.
+    Reports CPU, memory and DMA pressure, lower-row routing costs on Core 2,
+    sidechain and link limits, unknown models and risk to the gate or Global EQ.
+    Reuses matching dsp_layout masks when available. Does not connect or change
+    the device. Placement is an estimate.
+    Verify with cpu_load after a build, especially for splits and sidechains."""
+    return resources.predict(spec)
+
+
+@mcp.tool()
 def cpu_load(detail: bool = True) -> dict:
-    """Read the current DSP load. Returns {total_percent} plus, when detail=True, a
-    per-block and per-core breakdown: the QC has two DSP cores and assigns each block
-    to one (reporting a per-block cost + is_on_core2 flag), balancing to keep the
-    busier core under ~90%. Use weights only to rank blocks. Measure total_percent
-    before and after each edit to budget DSP. Heaviest blocks are amps/captures (~0.5-0.6) and stereo
-    reverbs; cabs ~0.18; drives/comp ~0.08-0.16. To LOWER CPU you must DELETE blocks —
-    bypassing/disabling does NOT free CPU. Duplicating a block across parallel lanes
-    multiplies its cost. Global EQ + Input Gate live on the shared core and auto-
-    disable on overload. Read-only. See docs/CPU.md and the optimize-preset-cpu skill."""
-    qc = _conn()
-    import time
-    want = P.NAME_TO_CMD["CPULoad"]
-    # While a CREATE is active the QC keeps streaming CPULoad, so the buffer can hold
-    # stale ones — drop any already queued, then take the LATEST fresh message.
-    qc._pending = [t for t in qc._pending if t[0] != want]
+    """READ DSP load. The headline is a four-core average on CorOS 4.2.
+    Detail includes per-core CPU, peak CPU, DMA, heap use and error flags,
+    plus inhibited Global EQ and input gate flags (null if unavailable).
+    Rows 0-1 use cores 1-2, rows 2-3 use 3-4. Block costs are resource weights,
+    not percentages. Compare total_percent before and after each edit.
+    Delete redundant blocks to reduce DSP use. Bypass retains them."""
+    return telemetry.sample(_conn(), detail=detail)
 
-    def latest():
-        deadline = time.time() + 2.0
-        while time.time() < deadline:
-            qc._collect(0.25)
-            fresh = [obj for cmd, obj, raw, pb in qc._pending if cmd == want and obj is not None]
-            qc._pending = [t for t in qc._pending if t[0] != want]
-            if fresh:
-                return fresh[-1]
-        return None
 
-    def stream(action):
-        m = P.message_class("CPULoad")()
-        m.action = P.ACTION[action]
-        m.request_id = qc.next_request_id()
-        qc.send("CPULoad", m)
-
-    msg = latest()
-    if msg is None:
-        # The QC streams CPULoad only after a CREATE asks for it (CorOS 4.2.0,
-        # measured). Cortex Control sends one, so bridge sessions already get
-        # frames; a direct session never did. Ask, read, then stop what we started.
-        stream("CREATE")
-        try:
-            msg = latest()
-        finally:
-            stream("DELETE")
-    if msg is None:
-        return {"note": "no CPULoad update captured"}
-    out = {"total_percent": round(msg.cpu_total_load, 1)}
-    if not detail:
-        return out
-    names = {}
-    try:                                        # label blocks by name (best-effort)
-        bp = qc.get_current_preset(timeout_ms=3000)
-        if bp:
-            for ridx, ch in enumerate(bp.chains):
-                for cidx, m in enumerate(ch.models):   # array index == physical column
-                    if m.hash:
-                        names[(ridx, cidx)] = (_capture_name(m)
-                                               or catalog.name_of(m.hash).split(" [")[0])
-    except Exception:
-        pass
-    blocks = []
-    by_core = {"core1": 0.0, "core2": 0.0}
-    for ridx, ch in enumerate(msg.chains):
-        for cidx, col in enumerate(ch.columns):
-            load = round(getattr(col, "cpu_load", 0.0), 4)
-            if load <= 0:
-                continue
-            on2 = bool(getattr(col, "is_on_core2", False))
-            by_core["core2" if on2 else "core1"] += load
-            blocks.append({"row": ridx, "col": cidx, "cpu": load,
-                           "core": 2 if on2 else 1, "name": names.get((ridx, cidx), "")})
-    blocks.sort(key=lambda b: -b["cpu"])
-    out["by_core_weight"] = {k: round(v, 3) for k, v in by_core.items()}
-    out["blocks"] = blocks
-    out["hint"] = ("Delete (not bypass) blocks to cut CPU; dedupe blocks repeated "
-                   "across parallel lanes; prefer mono (M) over stereo (ST).")
-    return out
+@mcp.tool()
+def block_meter(hold_s: float = 1.5) -> dict:
+    """READ peak and last gain reduction in dB for metered blocks on the grid.
+    Play during the window (0.1 to 10 seconds). Missing samples, e.g. on bypassed
+    blocks, have null readings. With shared_meter_stream=true the existing stream
+    may omit cells or repeat cached values. Close the other meter and measure again
+    for a full reading. Includes four-core diagnostics. See docs/METERS.md."""
+    return telemetry.sample(_conn(), meters=True, hold_s=hold_s)
 
 
 # IOMeter port fields, grouped as the hardware presents them. Each entry is
@@ -1149,9 +1090,9 @@ def output_meter(hold_s: float = 1.0, detail: bool = False) -> dict:
     Levels come back as the raw value the device sends and as dB of full scale: the raw
     value is already a dB scale, 1 + dB/40 (0 = -40 dB or below, 1.0 = full scale).
     `over_full_scale` lists the ports whose peak went past 1.0 (jack and grid fields do;
-    USB fields stop at 1.0). The limiter fields are passed through, but they read 1.0 in
-    every frame, silence included (CorOS 4.1.1): their meaning is not known, so they are
-    no clipping flag. See docs/METERS.md."""
+    USB fields stop at 1.0). Limiter reduction is estimated separately from the four
+    analog output bars (1.0 at rest). The raw headphone flag is true even at rest
+    and cannot establish limiting. See docs/METERS.md."""
     qc = _conn()
     msgs = qc.latest_broadcast("IOMeter", hold_s=hold_s)
     if not msgs:
@@ -1183,14 +1124,15 @@ def output_meter(hold_s: float = 1.0, detail: bool = False) -> dict:
                 "peak_db": _meter_db(pk), "last_db": _meter_db(vals[-1])}
 
     ports = {label: fold(lvl) for label, lvl, _lim in _METER_PORTS}
-    limiters = {}
-    for label, _lvl, lim in _METER_PORTS:
+    reduction = {}
+    for label, _, lim in _METER_PORTS:
         if lim:
-            limiters[label] = any(bool(getattr(m, lim, 0.0)) for m in msgs)
-    limiters["hp"] = any(bool(getattr(m, "hp_limiter_active", False)) for m in msgs)
-
+            values = (telemetry.limiter_reduction(m, lim) for m in msgs)
+            reduction[label] = max((v for v in values if v is not None), default=None)
+    limiters = {k: v is not None and v > 0 for k, v in reduction.items()}
     out = {"samples": len(msgs), "hold_s": hold_s, "ports": ports,
-           "limiters": limiters, "any_limiting": any(limiters.values()),
+           "limiters": {**limiters, "hp": None}, "any_limiting": any(limiters.values()),
+           "limiter_reduction_db": reduction, "hp_limiter_active_raw": msgs[-1].hp_limiter_active,
            "scale": {"raw": "dB scale: 1 + dB/40, 0 at -40 dB and below",
                      "db_floor": METER_FLOOR_DB, "db_ceiling": METER_CEIL_DB}}
     if detail:

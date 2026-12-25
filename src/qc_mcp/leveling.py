@@ -42,7 +42,7 @@ import sys
 import threading
 import time
 
-from . import catalog, directory
+from . import catalog, directory, telemetry
 from . import protocol as P
 
 #: LaneOutputControl parameter order.
@@ -300,14 +300,11 @@ class Bench:
                 continue
             entry = {"level": float(getattr(newest, f))}
             lim = LIMITER_FIELDS.get(f)
-            if lim and hasattr(newest, lim):
-                entry["limit"] = float(getattr(newest, lim))
+            if lim:
+                entry["reduction_db"] = telemetry.limiter_reduction(newest, lim)
             outs[f] = entry
         self._last_meter = time.time()
-        # The headphones carry ONE limiter flag for both channels, so it rides
-        # alongside the ports rather than being duplicated onto hp_l and hp_r.
-        emit({"event": "meter", "at": self._last_meter, "outputs": outs,
-              "hp_limit": bool(getattr(newest, "hp_limiter_active", False))})
+        emit({"event": "meter", "at": self._last_meter, "outputs": outs})
 
 
 # --------------------------------------------------- measured leveling ----
@@ -856,6 +853,7 @@ def serve(socket_path):
         "save": lambda m: {"saved": bench.save(m.get("name", ""),
                                                 folder_key=m["folder_key"], position=m["position"],
                                                 overwrite=bool(m.get("overwrite")))},
+        "dsp": lambda m: telemetry.sample(qc, meters=True, hold_s=1.5, emit=emit),
         "meter": lambda m: {"metering": _set_metering(bench, qc, m.get("on", True))},
     }
     ops.update(measure_ops(bench, emit))

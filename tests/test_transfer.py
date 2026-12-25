@@ -125,6 +125,23 @@ class TransferPreconditionTests(unittest.TestCase):
                 with self.assertRaisesRegex(QCError, error):
                     transfer._require_clean_destination(self.qc)
 
+    def test_cabinet_ir_selectors_check_all_scenes_but_allow_factory_mics(self):
+        for mid, selectors in ((12001, (1, 9)), (32001, (1, 9)), (3008, (15, 23))):
+            for index in selectors:
+                with self.subTest(model=mid, index=index):
+                    preset = P.message_class("RecallPreset")().preset
+                    block = preset.chains.add().models.add(hash=mid)
+                    for _ in range(index + 1):
+                        param = block.params.add()
+                    param.param_values.add(string_value="Dynamic 57")
+                    self.qc.list_directory.return_value = {"irs": []}
+                    transfer._require_assets(self.qc, preset)
+                    param.param_values.add(string_value="CIR_user")
+                    with self.assertRaisesRegex(QCError, "1 referenced irs"):
+                        transfer._require_assets(self.qc, preset)
+                    self.qc.list_directory.return_value = {"irs": [{"files": [{"key": "CIR_user"}]}]}
+                    transfer._require_assets(self.qc, preset)
+
     def test_all_ir_loaders_require_both_referenced_paths(self):
         self.qc.IR_SINGLE_M = QuadCortex.IR_SINGLE_M
         self.qc.IR_SINGLE_ST = QuadCortex.IR_SINGLE_ST

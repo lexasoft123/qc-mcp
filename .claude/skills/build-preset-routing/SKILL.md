@@ -5,7 +5,7 @@ description: Build Quad Cortex presets with correct grid routing, I/O, and multi
 
 # Build QC presets: routing, I/O, and parallel topologies
 
-The grid is **4 rows × 8 columns**, fed by two DSP cores (see `optimize-preset-cpu` /
+The grid is **4 rows × 8 columns**, served by four DSP cores in two pairs (see `optimize-preset-cpu` /
 `docs/CPU.md`). Building reliably needs three things right: the **routing model**, the
 **I/O conventions**, and the **read/verify loop**. Get any wrong and you ship silent or
 mis-wired presets — every failure below was hit for real.

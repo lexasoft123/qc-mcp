@@ -57,7 +57,7 @@ def _parse(xml_bytes):
             "id": mid, "name": mdl.get("name", parent["name"] if parent else None),
             "tm": mdl.get("tm", parent["tm"] if parent else ""),
             "category": cat.get("name"), "category_id": int(cat.get("id")),
-            "params": params,
+            "params": params, "clones": int(parent_id) if parent_id else None,
         }
         resolving.remove(mid)
         return out[mid]

@@ -321,7 +321,9 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `send_midi_cc` / `send_midi_pc` | write | USB Control Change and Program Change with optional bank selection |
 | `midi_clip` | preview / write | inspect or play a MIDI command clip supplied as base64 |
 | `main_menu` | navigate / write | inspect categories, pin and remove shortcuts, remember the last category |
-| `output_meter` | read | live peak meters and over-full-scale indicators (IOMeter telemetry) |
+| `output_meter` | read | live peak meters, over-full-scale indicators and estimated limiter reduction |
+| `block_meter` | read | [gain reduction](docs/METERS.md) by grid block over a sample window |
+| `predict_preset_resources` | offline | [estimate DSP budgets](docs/CPU.md) for a build spec or reuse the current preset’s decoded core assignments and estimate gate/EQ inhibition on 4.2 |
 | `audio_devices` | read | CoreAudio devices, flagging the Quad Cortex |
 | `sample_arm` / `sample_status` / `sample_stop` / `sample_discard` | **audio** | looper‑style reference‑riff recorder |
 | `measure_loudness` | **audio** | LUFS / true peak / RMS (+ optional Zwicker) of the live output |
@@ -347,7 +349,7 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `get_tempo` | read | live tempo, source and external MIDI-clock BPM and out-of-range flag |
 | `set_tempo` | write | preview a tempo change (40–240 BPM), then use `confirm=True` to apply and check it. Global mode affects all presets. |
 | `connect` / `disconnect` | session | open or release a connection to a unit |
-| `device_info` / `cpu_load` | read | confirm the unit and check processor load |
+| `device_info` / `cpu_load` | read | identify the unit, read four DSP cores and check gate / Global EQ inhibition |
 | `directory_summary` / `search_directory` | read | count or find presets, captures and IRs on the selected unit |
 | `list_favorites` / `current_preset_position` | read | inspect favorites or recents and the active setlist position |
 | `list_empty_slots` / `recall_preset` | read / **write** | find free slots or load a setlist position |

@@ -24,8 +24,9 @@ class HIDReceiveBufferTests(unittest.TestCase):
     def test_idle_queues_retain_only_the_newest_reports(self):
         backends = [winhid.WinHIDTransport, linuxhid.LinuxHIDTransport]
         if sys.platform == "darwin":
+            from qc_mcp.bridge import FifoBridge
             from qc_mcp.iohid import IOHIDTransport
-            backends.append(IOHIDTransport)
+            backends.extend((IOHIDTransport, FifoBridge))
 
         cap = hidbuffer._RX_CAP
         template = _reports(b"data")[0]

@@ -1,0 +1,57 @@
+{
+  "name": "Four Corners 32",
+  "chains": [
+    {
+      "row": 2, "in_port": 12, "out_port": 14,
+      "blocks": [
+        {"col": 0, "hash": 5018},
+        {"col": 1, "hash": 18021},
+        {"col": 2, "hash": 1008},
+        {"col": 3, "hash": 12023},
+        {"col": 4, "hash": 16013},
+        {"col": 5, "hash": 4000},
+        {"col": 6, "hash": 6006},
+        {"col": 7, "hash": 8013}
+      ]
+    },
+    {
+      "row": 3, "in_port": 12, "out_port": 14,
+      "blocks": [
+        {"col": 0, "hash": 16001},
+        {"col": 1, "hash": 5005},
+        {"col": 2, "hash": 18},
+        {"col": 3, "hash": 1011},
+        {"col": 4, "hash": 12001},
+        {"col": 5, "hash": 7006},
+        {"col": 6, "hash": 6007},
+        {"col": 7, "hash": 8012}
+      ]
+    },
+    {
+      "row": 0, "in_port": 12, "out_port": 14,
+      "blocks": [
+        {"col": 0, "hash": 5001},
+        {"col": 1, "hash": 9013},
+        {"col": 2, "hash": 18},
+        {"col": 3, "hash": 1167},
+        {"col": 4, "hash": 12037},
+        {"col": 5, "hash": 4001},
+        {"col": 6, "hash": 6006},
+        {"col": 7, "hash": 8008}
+      ]
+    },
+    {
+      "row": 1, "in_port": 12, "out_port": 14,
+      "blocks": [
+        {"col": 0, "hash": 5007},
+        {"col": 1, "hash": 18004},
+        {"col": 2, "hash": 1},
+        {"col": 3, "hash": 1009},
+        {"col": 4, "hash": 12024},
+        {"col": 5, "hash": 4003},
+        {"col": 6, "hash": 7027},
+        {"col": 7, "hash": 8003}
+      ]
+    }
+  ]
+}

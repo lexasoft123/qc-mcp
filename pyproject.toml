@@ -59,4 +59,4 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-qc_mcp = ["recordings/*.wav", "descriptors/*.pb", "qc_descriptors.pb", "ModelRepo*.xml"]
+qc_mcp = ["recordings/*.wav", "descriptors/*.pb", "qc_descriptors.pb", "ModelRepo*.xml", "ModuleStats-4.2.pb"]

@@ -1,25 +1,21 @@
 ---
 name: optimize-preset-cpu
-description: Read the Quad Cortex's per-block/per-core DSP load and reduce a preset's CPU so it fits under the ~90% ceiling. Use when a preset is CPU-heavy (Cortex Control shows a high CPU meter, or blocks/Global EQ get auto-disabled), or when building multi-amp/parallel presets that risk overloading a core. Explains how the QC reports CPU, which blocks cost most, and the edits that actually lower it.
+description: Read the Quad Cortex's per-block/per-core DSP load and reduce a preset's CPU to avoid overloading a core. Use when a preset is CPU-heavy (Cortex Control shows a high CPU meter, or blocks/Global EQ get auto-disabled), or when building multi-amp/parallel presets that risk overloading a core. Explains how the QC reports CPU, which blocks cost most, and the edits that actually lower it.
 ---
 
 # Optimize a Quad Cortex preset's CPU usage
 
-The QC runs two DSP cores and load‑balances grid blocks across them; usable headroom is
-~90%, after which it auto‑disables blocks. See `docs/CPU.md` for the full model. This
-skill is the working procedure.
+Use `predict_preset_resources(spec)` before building a whole preset. Its
+4.2 profile estimates fit per row pair. See `docs/CPU.md` for the measured limits.
 
-## 1. Measure — get the truth from the device
-Call `cpu_load(detail=True)`. You get:
-- `total_percent` — the headline meter.
-- `by_core_weight.{core1,core2}` — summed block weight per DSP core.
-- `blocks[]` — `{row,col,name,cpu,core}`, one per active block. **Rank by `cpu`.**
+## 1. Read the device
 
-`cpu_load` per block is a *relative weight*, not a percent — use it to compare blocks,
-but never convert weights or their sums into a DSP budget. Higher combined weight
-can cost less DSP. Measure `total_percent` before and after each edit in the target
-preset and verify placement before counting the change. If read‑back is flaky in bridge mode,
-reconnect first (`disconnect`→`connect`); the fixed FIFO bridge otherwise stays healthy.
+Call `cpu_load(detail=True)`. Check `cores` for individual load and peak CPU,
+and `inhibited` for the input gate and Global EQ. The headline `total_percent`
+is a four-core average. Rank `blocks` by `cpu`, a relative resource weight.
+The four `by_core_weight` totals do not measure runtime utilization.
+Measure `total_percent` before and after each edit in the target preset
+and verify placement before counting the change.
 
 ## 2. Know the cost order
 Amps and Neural Captures (~0.5–0.6) ≫ stereo reverb (~0.38) > cabs (~0.18) >
@@ -35,17 +31,12 @@ drives/comp/EQ (~0.08–0.16). Stereo (ST) ≈ 2× the mono (M) variant.
 3. **Cut amp count / reuse.** Measure the effect of sharing an amp.
 4. **Mono over stereo.** Swap ST cabs/reverb/delay for their M variants.
 5. **Balance the cores.** Keep the two heaviest blocks on opposite halves of the grid so
-   neither core maxes; re‑check `by_core_weight`.
+   neither pair overloads. Recheck `cores` and `inhibited`.
 6. **Protect Global EQ.** It (and Input Gate) are dropped first on overload — leave margin
    if you depend on them.
 
 ## 4. Verify
-Re‑read `cpu_load` after edits; confirm `total_percent` dropped. Confirm the intended blocks are still present with `get_current_preset`
-(overload silently disables Global EQ / Input Gate).
 
-## Gotchas
-- Per‑block weights do **not** sum to `total_percent`; `total_percent` reflects the busier
-  core. Optimize the busy core, not the sum.
-- The row→core mapping is a rough default; the QC re‑balances per block, so read
-  `is_on_core2` rather than assuming "rows 1‑2 = core 1".
-- A preset can pass at home and lose its Global EQ elsewhere — always leave headroom.
+Check `cpu_load` after edits and confirm the intended grid with `get_current_preset`.
+Rows 1–2 use cores 1–2 and rows 3–4 use cores 3–4. A lower-row sidechain
+can also consume I/O resources on Core 2. A low average can hide an overloaded pair.

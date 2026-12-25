@@ -113,6 +113,42 @@ class IdentityTests(unittest.TestCase):
                 io.cached_version(timeout=0)
 
     @unittest.skipUnless(sys.platform == 'darwin', 'POSIX bridge is macOS-only')
+    def test_second_reader_cannot_steal_device_replies(self):
+        from qc_mcp.bridge import FifoBridge
+        with tempfile.TemporaryDirectory() as directory, patch('qc_mcp.bridge.list_devices', return_value=[]):
+            inject, out = (os.path.join(directory, name) for name in ('inject', 'out'))
+            os.mkfifo(inject)
+            os.mkfifo(out)
+            receiver = os.open(inject, os.O_RDONLY | os.O_NONBLOCK)
+            first, second = FifoBridge(inject, out), FifoBridge(inject, out)
+            try:
+                legacy = os.open(out, os.O_RDONLY | os.O_NONBLOCK)
+                try:
+                    with self.assertRaisesRegex(BridgeError, 'already has a reader'):
+                        first.open()
+                finally:
+                    os.close(legacy)
+
+                # Race a second open after the writer probe but before the reader exists.
+                open_inject = first._open_inject
+
+                def during_open():
+                    with self.assertRaisesRegex(BridgeError, 'already has a reader'):
+                        second.open()
+                    return open_inject()
+
+                with patch.object(first, '_open_inject', during_open):
+                    first.open()
+                with self.assertRaisesRegex(BridgeError, 'already has a reader'):
+                    second.open()
+                first.close()
+                second.open()
+            finally:
+                first.close()
+                second.close()
+                os.close(receiver)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'POSIX bridge is macOS-only')
     def test_wire_version_is_rejected_and_grid_still_forwards(self):
         from qc_mcp.bridge import FifoBridge
         io = FifoBridge()

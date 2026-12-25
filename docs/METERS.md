@@ -6,8 +6,7 @@ The QC streams its I/O meters as `IOMeterMessage` (command **5**) while sound mo
 Same shape as [CPU.md](CPU.md): a `request_id=0` broadcast, so it cannot be read with
 `transport.request()` (that correlates on request id). Use
 `QuadCortex.latest_broadcast("IOMeter", hold_s=...)`, which drops what is already queued
-and then samples a window — the same drain-then-latest pattern `cpu_load` uses, factored
-out so both share it.
+and then samples a window.
 
 ## Message
 
@@ -24,9 +23,8 @@ out so both share it.
 | USB | `usb_output_1l..4r`, `usb_input_1l..4r` |
 | Grid taps | `grid_xlr_1/2`, `grid_out_3/4`, `grid_send_1/2` |
 
-**The headphones have ONE limiter flag for both channels**, not one per channel — the
-tool reports it as `limiters.hp` and deliberately gives `hp_l` / `hp_r` no flag of
-their own.
+The shared headphone flag is available as `hp_limiter_active_raw`. It stays
+true even at rest. `limiters.hp` is null and does not affect `any_limiting`.
 
 The `grid_*` fields are the level the preset feeds each output *before* the output
 stage; the plain `xlr_*` / `out_*` fields are after it. Comparing the two is the quickest
@@ -65,11 +63,15 @@ window is a peak hold: a longer `hold_s` catches transients a single sample woul
   output (about +1.8 dB), 12 dB more read 1.386 — while the USB fields stop at exactly
   1.0 (0.992 at −0.2 dBFS). `output_meter` lists the ports past 1.0 as
   `over_full_scale`. No other message comes when an output clips.
-- **The limiter fields carry no known meaning.** `xlr_1_limiter` … `out_4_limiter`
-  read 1.0 and `hp_limiter_active` true in every frame, silence included (2026-11-19
-  and 2026-11-22, CorOS 4.1.1): they are no clipping flag. `output_meter` still passes
-  them through (`limiters`, `any_limiting`), and the bench's dock lights "limiting" from
-  them.
+- **Analog limiter bars.** At idle all four fields read 1.0 on a Mini
+  running 4.1.1 and a full-size QC running 4.2.0. On 4.2.0 all 27 frames of
+  a USB-only test also had the headphone flag set despite silent analog outputs.
+  Following [Tetrad's reduction model](https://github.com/JudahZF/Tetrad/blob/5cb087ac2e54d50b9cf1489c838d95a5d5dd4b47/crates/tetrad-app/src/device/meters.rs#L451-L480),
+  we estimate positive reduction as `40 * (1 - bar)` dB for present values
+  from 0 to 1. `limiter_reduction_db` reports the maximum or null if absent.
+  Patchbay uses the same conversion. The nonzero curve remains uncalibrated
+  because the hardware checks avoided driving analog outputs into limiting.
+  Use `over_full_scale` separately.
 - **Which field is which output** (2026-11-22): Output 1/2 feeds `grid_xlr_1/2`, Output
   3/4 `grid_out_3/4`, Send 1/2 `grid_send_1/2` (within 0.01 of `send_1/2`). Multiple
   Outputs feeds `grid_xlr_1/2`, the four jacks' own fields (no `grid_out_3/4`) and USB
@@ -81,14 +83,56 @@ window is a peak hold: a longer `hold_s` catches transients a single sample woul
 - **Frames come only while sound moves**, about 11 a second, none in silence. After a
   short peak (0.05 s or 0.2 s, 12 dB past full scale) the value stays over 1.0 for
   about 0.5 s (6–7 frames).
-- **`IOMeter` is not in the handshake subscribe list** (`transport.py:96-98`), yet it is
-  treated as streaming noise in the capture log tooling, so it appears to arrive
-  unsolicited at least while Cortex Control is running. If a direct-mode session returns
-  nothing, an explicit READ may be needed first; the tool's empty-result hint says so.
-- **`GridModelMeterMessage` (command 37) carries no level field** — only `row` and
-  `column` (`proto/ProductionAutomation.proto:842-847`). It looks like a selector that
-  tells the device which grid cell to meter, with the value arriving elsewhere. Not
-  implemented; needs a capture of the app selecting a block.
+- If no frames arrive, `output_meter` sends an IOMeter CREATE and retries.
+
+## Gain reduction by block
+
+Run `block_meter(hold_s=1.5)` or open **Leveling → DSP** and play during
+the measurement. Patchbay shows incoming reduction values during the window
+and holds the peaks when it ends. The catalog identifies blocks with a `grMeter` parameter.
+Each result includes its zero-based row and column, sample count and peak
+and last reduction in positive dB. A null reading means no sample arrived.
+
+On stock CorOS 4.2.0, a `GridModelMeter` (37) CREATE for a cell yielded
+sparse `Grid` (1) UPDATE frames at about 10 Hz. Match the explicit
+`METER_UPDATE` type, row, column and parameter index. Convert with the
+specific model's range. The Legendary 87 (M) uses parameter 6, −50 to 0 dB.
+At a raw 0.739 its reduction is 13.05 dB. A USB 5/6 test through two
+instances gave 22 samples each, peaking at 13.05 and 13.97 dB. These
+readings measure a block's own dynamics, not signal level or LUFS.
+
+### Measuring alongside Cortex Control
+
+On the macOS bridge, requests wait for Cortex Control's next outgoing message.
+Start the measurement window after the correlated compiler status read, then
+send subscription cleanup before verifying the grid. In a stock 4.2.0 test
+with the editor open, timing from the initial send missed all four cores
+and yielded five samples per meter. Three runs with the adjusted timing
+returned four cores, 13–14 samples per meter in 1.5 s, and no meter or
+diagnostic traffic in the following 2.4 s. The editor's CPU stream continued.
+
+CorOS can retain meter values. After adding four cells to an existing
+single-cell stream and removing them individually, all five were still
+in the next 24 frames. Restarting a single meter also brought back old
+cells. A global DELETE cleared them but would stop other listeners.
+When MCP detects an existing grid stream, it sets `shared_meter_stream`
+to true and listens without changing any grid subscriptions. In the
+single-cell retest, only the original cell streamed before and after the
+measurement. Close other meter panels and measure again for fresh values
+across the grid.
+
+Starting a second subscription to the same cell mid-sample did not give it
+an independent lifetime. The first DELETE stopped both on stock 4.2.0.
+The macOS interposer now tracks Cortex Control's own meter requests and
+skips conflicting MCP cleanup. This guard was tested with recorded report
+shapes in the native harness. It requires a rebuilt interposer and does
+not distinguish two MCP clients using the same daemon.
+
+Changing scene A to B or the first compressor's Mix from 100% to 75%
+during a sample used to return a peak spanning the change. Both edits
+now invalidate the reading when the QC reports the update. The edit
+reply stays queued for its consumer. Both tests restored the original
+preset byte for byte. Repeat the measurement once editing has stopped.
 
 ## Looper X over MIDI CC
 

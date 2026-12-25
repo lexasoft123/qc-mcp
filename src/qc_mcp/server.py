@@ -1766,6 +1766,10 @@ def _check_block(row, column, device_hash):
 
 def _add_verified(qc, row, column, device_hash):
     qc.add_block(device_hash, row=row, column=column)
+    _verify_block(qc, row, column, device_hash)
+
+
+def _verify_block(qc, row, column, device_hash, file_key=None):
     # Grid echoes can match the same model elsewhere. Check before writing parameters.
     bp = qc.get_current_preset()
     cell = f"row {row}, column {column}"
@@ -1776,6 +1780,15 @@ def _add_verified(qc, row, column, device_hash):
         raise _GridError(f"device did not place the block at {cell} (possibly not enough DSP)")
     if models[column].hash != int(device_hash):
         raise _GridError(f"unexpected block at {cell}: expected {device_hash}, found {models[column].hash}")
+    if file_key is not None:
+        capture = device_hash in (qc.CAPTURE_V1, qc.CAPTURE_V2)
+        index = qc.CAPTURE_FILE_NAME_PARAM if capture else qc.IR_PATH_PARAM
+        params = models[column].params
+        values = params[index].param_values if index < len(params) else ()
+        stored = values[0].string_value if values else ""
+        # Only captures append a display name to their 64-character key.
+        if (stored[:64] if capture else stored) != file_key:
+            raise _GridError(f"the block at {cell} did not load the requested file")
 
 
 @mcp.tool()
@@ -1870,7 +1883,11 @@ def add_capture(row: int, column: int, capture_key: str = "", capture_name: str 
     if not version:
         hit = hit or directory.find_capture(_catalog(), capture_key)
         version = directory.capture_version(hit) if hit else "v1"
-    _conn().set_capture(row, column, capture_key, capture_name, version=version)
+    qc = _conn()
+    block = qc.CAPTURE_V2 if str(version).lower() in ("v2", "2") else qc.CAPTURE_V1
+    _check_block(row, column, block)
+    qc.set_capture(row, column, capture_key, capture_name, version=version)
+    _verify_block(qc, row, column, block, capture_key)
     return {"placed": "Neural Capture", "version": version, "row": row, "column": column,
             "capture": capture_name or capture_key[:12]}
 
@@ -1890,7 +1907,11 @@ def add_ir(row: int, column: int, ir_key: str = "", ir_name: str = "",
         ir_key = hits[0]["key"]; ir_name = hits[0]["name"]
     if not ir_key:
         return {"error": "provide ir_key (from search_directory category='irs') or query"}
-    _conn().set_ir(row, column, ir_key, ir_name, stereo=stereo)
+    qc = _conn()
+    block = qc.IR_SINGLE_ST if stereo else qc.IR_SINGLE_M
+    _check_block(row, column, block)
+    qc.set_ir(row, column, ir_key, ir_name, stereo=stereo)
+    _verify_block(qc, row, column, block, ir_key)
     return {"placed": "IR loader", "stereo": stereo, "row": row, "column": column,
             "ir": ir_name or ir_key}
 

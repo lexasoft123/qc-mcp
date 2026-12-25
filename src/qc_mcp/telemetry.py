@@ -62,18 +62,19 @@ def _diagnostics(msg):
     return cores
 
 
-def capture_name(model):
-    """The capture loaded in a Neural Capture block: its file_name param after
-    the 64-hex key. The catalog's name for these blocks is a placeholder
-    ("Eltron 30" for every V1 block), so it cannot tell two captures apart."""
+def _capture_file(model):
     if model.hash not in (QuadCortex.CAPTURE_V1, QuadCortex.CAPTURE_V2):
         return None
     params = model.params
     idx = QuadCortex.CAPTURE_FILE_NAME_PARAM
     if len(params) <= idx or not params[idx].param_values:
         return None
-    name = params[idx].param_values[0].string_value[64:].strip()
-    return name or None
+    return params[idx].param_values[0].string_value
+
+
+def capture_name(model):
+    """The catalog name is a placeholder. The file stores the name after the 64-hex key."""
+    return (_capture_file(model) or "")[64:].strip() or None
 
 
 def _blocks(msg, preset):
@@ -96,29 +97,39 @@ def _blocks(msg, preset):
             "blocks": sorted(blocks, key=lambda b: -b["cpu"])}
 
 
+def _is_meter(name, msg):
+    return (name == "Grid" and msg is not None and msg.HasField("update_type")
+            and msg.update_type == msg.METER_UPDATE)
+
+
+def _edits(qc):
+    # Synchronous reads also enqueue scene and parameter echoes. Leave these for their consumer.
+    edits = []
+    for cmd, msg, _, _ in qc._pending:
+        name = P.COMMANDS.get(cmd)
+        if (name in ("Scene", "Grid") and msg is not None and not _is_meter(name, msg)
+                and msg.action == P.ACTION["UPDATE"]
+                and msg.HasField("selected_scene" if name == "Scene" else "preset")):
+            edits.append(msg)
+    return edits
+
+
 def _drain(qc, streams, queued):
     """Only take unsolicited DSP frames. Grid also carries ordinary edit replies."""
     keep = []
     for i, frame in enumerate(qc._pending):
         cmd, msg, _, _ = frame
         name = P.COMMANDS.get(cmd)
-        meter = (name == "Grid" and msg is not None and msg.HasField("update_type")
-                 and msg.update_type == msg.METER_UPDATE)
-        if ((name in ("CPULoad", "Diagnostics") or meter) and msg is not None
+        if ((name in ("CPULoad", "Diagnostics") or _is_meter(name, msg)) and msg is not None
                 and not msg.request_id and msg.action == P.ACTION["UPDATE"]):
             if i >= queued:
                 streams[name].append(msg)
         else:
             keep.append(frame)
-            # Scene and parameter echoes can change the sound without changing any model IDs.
-            if (i >= queued and name in ("Scene", "Grid") and not meter and msg is not None
-                    and msg.action == P.ACTION["UPDATE"]
-                    and msg.HasField("selected_scene" if name == "Scene" else "preset")):
-                streams["changed"] = True
     qc._pending = keep
 
 
-def _collect(qc, seconds, on_grid=None):
+def _collect(qc, seconds, on_grid=None, *, edits=None):
     streams = {"CPULoad": [], "Diagnostics": [], "Grid": []}
     queued = len(qc._pending)
     deadline = time.monotonic() + seconds
@@ -127,8 +138,8 @@ def _collect(qc, seconds, on_grid=None):
         if on_grid:
             _drain(qc, streams, queued)
             queued = len(qc._pending)
-            if streams.get("changed"):
-                return streams
+            if _edits(qc) != edits:
+                break
             if streams["Grid"]:
                 on_grid(streams["Grid"])
                 streams["Grid"].clear()
@@ -136,10 +147,10 @@ def _collect(qc, seconds, on_grid=None):
     return streams
 
 
-def _models(preset):
+def _grid(preset):
     if preset is None:
-        return {}
-    return {(r, c): m.hash for r, ch in enumerate(preset.chains)
+        return None
+    return {(r, c): (m.hash, _capture_file(m)) for r, ch in enumerate(preset.chains)
             for c, m in enumerate(ch.models) if m.hash}
 
 
@@ -155,14 +166,18 @@ def sample(qc, *, detail=True, meters=False, hold_s=1.3, emit=None):
             send("CREATE")
             cleanup.callback(send, "DELETE")
 
+        edits = _edits(qc) if detail else None
         preset = qc.get_current_preset() if detail else None
         if meters and preset is None:
             raise QCError("Could not read the grid for block meters")
-        models = _models(preset)
+        grid = _grid(preset)
+        models = {cell: mid for cell, (mid, _) in (grid or {}).items()}
         targets = _targets(models) if meters else {}
         # Listen for existing subscriptions before adding any on a shared session.
         shared = qc.bridge or qc.shared or qc.attached
         previous = _collect(qc, 1.1 if shared else 0.05)
+        if detail and _edits(qc) != edits:
+            raise QCError("The scene or grid changed during DSP measurement. Measure again.")
         if not detail and previous["CPULoad"]:
             return {"total_percent": round(previous["CPULoad"][-1].cpu_total_load, 1)}
         if not previous["CPULoad"]:
@@ -180,7 +195,7 @@ def sample(qc, *, detail=True, meters=False, hold_s=1.3, emit=None):
 
         # The bridge flushes CREATEs at the next app message. Wait for our reply before timing.
         flags = qc.read_message("CompilerInhibitedModules", strict=True, timeout_ms=2500) if detail else None
-        fresh = _collect(qc, hold_s, live if emit and targets else None)
+        fresh = _collect(qc, hold_s, live if emit and targets else None, edits=edits)
         # Flush queued DELETEs with the grid verification below before releasing the lock.
         cleanup.close()
         loads = fresh["CPULoad"]
@@ -194,7 +209,7 @@ def sample(qc, *, detail=True, meters=False, hold_s=1.3, emit=None):
                             if flags is not None and flags.action == P.ACTION["UPDATE"] else None)
         diag = fresh["Diagnostics"]
         out["cores"] = _diagnostics(diag[-1]) if diag else []
-        if (preset is not None and _models(qc.get_current_preset()) != models) or fresh.get("changed"):
+        if (preset is not None and _grid(qc.get_current_preset()) != grid) or _edits(qc) != edits:
             raise QCError("The scene or grid changed during DSP measurement. Measure again.")
         if loads:
             out.update(_blocks(loads[-1], preset))

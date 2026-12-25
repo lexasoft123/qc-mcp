@@ -302,6 +302,41 @@ class TelemetryTests(unittest.TestCase):
                         telemetry.sample(self.qc, meters=True, emit=self.fail)
                 self.assertEqual(self.qc._pending, [frame])
 
+    def test_edits_outside_hold_window_invalidate_reading_but_old_replies_do_not(self):
+        scene = P.message_class("Scene")(action=P.ACTION["UPDATE"], selected_scene=1)
+        frame = (P.NAME_TO_CMD["Scene"], scene, b"", b"")
+        for phase in ("before", "initial", "listen", "compiler", "verify"):
+            with self.subTest(phase=phase):
+                self.qc._pending = [frame]
+                def step(name, result=None):
+                    if phase == name:
+                        self.qc._pending.append(frame)
+                    return result
+                reads = iter(("initial", "verify"))
+                self.qc.get_current_preset.side_effect = lambda: step(next(reads), self.preset)
+                self.qc.read_message.side_effect = lambda *a, **k: step("compiler")
+                self.qc._collect = lambda _: step("listen")
+                with patch("qc_mcp.telemetry.time.monotonic", side_effect=[0, 0, 2, 2, 4]):
+                    if phase == "before":
+                        telemetry.sample(self.qc, meters=True)
+                    else:
+                        with self.assertRaisesRegex(telemetry.QCError, "scene or grid changed"):
+                            telemetry.sample(self.qc, meters=True)
+                self.assertEqual(self.qc._pending, [frame] if phase == "before" else [frame, frame])
+
+    def test_capture_key_changes_without_an_edit_echo_or_model_change(self):
+        def capture(key):
+            preset = P.message_class("RecallPreset")().preset
+            model = preset.chains.add().models.add(hash=QuadCortex.CAPTURE_V1)
+            for _ in range(QuadCortex.CAPTURE_FILE_NAME_PARAM):
+                model.params.add()
+            model.params.add().param_values.add(string_value=key * 64 + "Same name")
+            return preset
+        self.qc.get_current_preset.side_effect = [capture("a"), capture("b")]
+        with patch("qc_mcp.telemetry.time.monotonic", side_effect=[0, 2, 2, 4]):
+            with self.assertRaisesRegex(telemetry.QCError, "grid changed"):
+                telemetry.sample(self.qc)
+
     def test_release_meters_before_grid_verification(self):
         def grid():
             if self.qc.send.called:

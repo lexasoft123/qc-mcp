@@ -7,7 +7,7 @@ const { join } = require('node:path')
 const vm = require('node:vm')
 const { build } = require('vite')
 
-async function load(name, mocks) {
+async function load(name, mocks, globals = {}) {
   const file = join(__dirname, '../src/main', name + '.ts')
   const { output } = await build({
     configFile: false, logLevel: 'silent',
@@ -22,7 +22,7 @@ async function load(name, mocks) {
   const code = output[0].code
   const module = { exports: {} }
   vm.runInNewContext(code, {
-    module, exports: module.exports, process, setTimeout, clearTimeout,
+    module, exports: module.exports, process, setTimeout, clearTimeout, ...globals,
     require: (id) => Object.hasOwn(mocks, id) ? mocks[id] : require(id)
   }, { filename: file })
   return module.exports
@@ -238,7 +238,59 @@ async function main() {
   assert.equal(supervisor.info().state, 'running')
   assert.equal(supervisor.info().deviceId, 'mini')
   assert.equal(supervisor.info().external, true)
+  assert.equal(supervisor.info().pid, 42)
   console.log('PASS daemon adoption verifies the selected USB unit')
+
+  // The first probe sees no endpoint. Only after spawn does a daemon answer.
+  // Advance a fake clock so a rejected endpoint exercises the real timeout.
+  async function startDaemon({ platform = 'win32', pid = 42, deviceId = 'mini', mode = 'direct', ancestry = '' } = {}) {
+    let now = 0
+    let probes = 0
+    let spawned = false
+    const child = Object.assign(new EventEmitter(), { pid: 42, exitCode: null, signalCode: null })
+    child.kill = () => { child.emit('exit') }
+    const { Daemon } = await load('daemon', {
+      './paths.js': { IS_MAC: platform === 'darwin' },
+      './lock.js': { read: () => null },
+      '../shared/i18n/index.js': { t: (key, vars) => key + ' ' + vars.seconds },
+      './util.js': {
+        exists: () => true,
+        ps: async () => { probes++; return ancestry },
+        sleep: async ms => { now += ms }
+      },
+      'node:child_process': { spawn() { spawned = true; return child } }
+    }, { process: { platform }, Date: { now: () => now } })
+    const daemon = new Daemon({ ...paths, socket: '/test/daemon.sock' })
+    daemon.setDevice('mini')
+    daemon.status = async () => spawned && pid ? { pid, deviceId, mode } : null
+    await daemon.start(() => {})
+    return { info: daemon.info(), probes, now }
+  }
+  const direct = await startDaemon()
+  assert.equal(direct.info.state, 'running')
+  assert.equal(direct.probes, 0)
+  const nested = await startDaemon({ pid: 84, ancestry: '84\r\n63\r\n42' })
+  assert.equal(nested.info.state, 'running')
+  assert.equal(nested.info.pid, 84)
+  assert.equal(nested.info.external, false)
+  assert.equal(nested.probes, 1)
+  for (const opts of [
+    { pid: 84, ancestry: '84\r\n63\r\n142' },
+    { pid: 84 }, // failed process lookup
+    { pid: 84, ancestry: '84\r\n63\r\n42', deviceId: 'full' },
+    { mode: 'shared' },
+    { pid: null }
+  ]) {
+    const result = await startDaemon(opts)
+    assert.equal(result.info.state, 'stopped')
+    assert.equal(result.info.error, 'daemon.timeout 50')
+    assert.equal(result.now, 50000)
+  }
+  const mac = await startDaemon({ platform: 'darwin', pid: 84, ancestry: '84\n42' })
+  assert.equal(mac.probes, 0)
+  assert.equal(mac.info.error, 'daemon.timeout 30')
+  assert.equal(mac.now, 30000)
+  console.log('PASS daemon startup verifies launcher ancestry and keeps platform deadlines')
 
   const replies = [
     { authenticated: true, session_persisted: true, error: 'Cloud temporarily unavailable' },

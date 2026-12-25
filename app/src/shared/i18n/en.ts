@@ -286,7 +286,7 @@ export const en = {
   'cortex.notInstalled': 'Quad Cortex Control is not installed.',
   'daemon.notInstalled': 'qc-mcp is not installed at {bin} — run setup first.',
   'daemon.exited': 'The daemon exited immediately.',
-  'daemon.timeout': '{socket} never opened, 30s after starting {bin} --daemon. Check Logs, then try again.',
+  'daemon.timeout': 'Could not confirm the daemon at {socket} within {seconds}s of starting {bin} --daemon. Check Logs, then try again.',
   'bench.notInstalled': 'qc-mcp is not installed at {bin}.',
   'bench.exited': 'the leveling bench exited',
   'bench.stopped': 'the leveling bench was stopped',

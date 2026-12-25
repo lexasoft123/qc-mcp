@@ -1290,7 +1290,7 @@ def sample_discard() -> dict:
 
 
 @mcp.tool()
-def measure_loudness(seconds: float = 6.0, channels: list = None,
+def measure_loudness(seconds: float = 6.0, channels: list | None = None,
                      perceived: bool = False) -> dict:
     """MEASURE what the device is putting out: integrated LUFS (BS.1770), short-term
     LUFS, true peak (dBTP), RMS and sample peak. `perceived=True` adds ISO 532-1
@@ -1330,7 +1330,7 @@ def measure_loudness(seconds: float = 6.0, channels: list = None,
 
 @mcp.tool()
 def measure_preset(perceived: bool = False, di_path: str = "",
-                   in_channels: list = None, out_channels: list = None) -> dict:
+                   in_channels: list | None = None, out_channels: list | None = None) -> dict:
     """PLAY the reference riff into the current preset and measure what comes back.
 
     Sends the sample to host USB outputs 5/6, which land on The Grid's USB Input 5/6 —
@@ -1373,7 +1373,7 @@ def _batch_setlist(qc, setlist_key):
 
 
 @mcp.tool()
-def compare_presets(reference_position: int = -1, positions: list = None,
+def compare_presets(reference_position: int = -1, positions: list | None = None,
                     setlist_key: str = "", di_path: str = "", row: int = 0,
                     perceived: bool = False) -> dict:
     """COMPARE presets against a reference — is the difference LEVEL or TONE?
@@ -1446,7 +1446,7 @@ def compare_presets(reference_position: int = -1, positions: list = None,
 
 
 @mcp.tool()
-def suggest_levels(positions: list = None, target_lufs: float = -18.0,
+def suggest_levels(positions: list | None = None, target_lufs: float = -18.0,
                    metric: str = "lufs", setlist_key: str = "",
                    di_path: str = "", row: int = 0) -> dict:
     """REPORT-ONLY: measure presets and report the correction each needs, in dB.
@@ -1530,7 +1530,7 @@ def level_preset(target_lufs: float = -18.0, metric: str = "lufs",
 
 
 @mcp.tool()
-def level_scenes(target_lufs: float = -18.0, scenes: list = None,
+def level_scenes(target_lufs: float = -18.0, scenes: list | None = None,
                  metric: str = "lufs", tolerance: float = 0.5, row: int = 0,
                  di_path: str = "", save: bool = False, dry_run: bool = False,
                  trim: str = "gain", peak_ceiling_dbtp: float | None = None) -> dict:
@@ -1892,7 +1892,7 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
 
 
 @mcp.tool()
-def add_block(row: int, column: int, device_hash: int, params: dict = None) -> str:
+def add_block(row: int, column: int, device_hash: int, params: dict | None = None) -> str:
     """WRITE: place and verify a device block at grid (row 0-3, column 0-7). params = {param
     index: DISPLAY value}. Use find_devices for hashes."""
     wire = _wire_parameters(device_hash, params)
@@ -1979,7 +1979,7 @@ def set_splitter_balance(row: int, balance: float) -> dict:
 
 
 @mcp.tool()
-def set_lane_routing(row: int, in_portid: int = None, out_portid: int = None) -> str:
+def set_lane_routing(row: int, in_portid: int | None = None, out_portid: int | None = None) -> str:
     """WRITE: set a grid lane's input/output routing (portids). in=1 main input, out=19
     main output; 0 = idle. Mirrors clear_grid's clean routing."""
     _conn().set_routing(row, in_portid=in_portid, out_portid=out_portid)
@@ -1987,8 +1987,8 @@ def set_lane_routing(row: int, in_portid: int = None, out_portid: int = None) ->
 
 
 @mcp.tool()
-def set_lane_output(row: int, pan: float = None, volume: float = None,
-                    mute: bool = None, solo: bool = None) -> str:
+def set_lane_output(row: int, pan: float | None = None, volume: float | None = None,
+                    mute: bool | None = None, solo: bool | None = None) -> str:
     """WRITE: set a grid lane's output (Lane Output Control): pan (0.0=hard L, 0.5=
     center, 1.0=hard R), volume (0.0-1.0), mute, solo. For a STEREO multi-amp blend,
     pan the parallel BRANCH amp lanes (e.g. one ~0.3 left, one ~0.7 right) and leave
@@ -2031,9 +2031,9 @@ def set_lane_output_scenes(row: int, values_db: list[float | None]) -> dict:
 
 
 @mcp.tool()
-def set_mixer(row: int, level_a: float = None, pan_a: float = None,
-              level_b: float = None, pan_b: float = None, phase: bool = None,
-              mixer_level: float = None, column: int = 0) -> str:
+def set_mixer(row: int, level_a: float | None = None, pan_a: float | None = None,
+              level_b: float | None = None, pan_b: float | None = None, phase: bool | None = None,
+              mixer_level: float | None = None, column: int = 0) -> str:
     """WRITE: set the MIXER at a lane's merge point (the magenta 'M' node created by
     a split whose mix_col >= 0). pan_a/pan_b: 0.0=hard L, 0.5=center, 1.0=hard R —
     this is how you get STEREO WIDTH from a merged multi-amp rig (pan A left, B right).
@@ -2065,8 +2065,8 @@ def set_mixer(row: int, level_a: float = None, pan_a: float = None,
 
 
 @mcp.tool()
-def set_preset_meta(name: str = None, tempo: int = None, default_scene: int = None,
-                    scene_labels: list = None, scene_colors: list = None) -> str:
+def set_preset_meta(name: str | None = None, tempo: int | None = None, default_scene: int | None = None,
+                    scene_labels: list | None = None, scene_colors: list | None = None) -> str:
     """WRITE: set preset metadata on the LIVE preset. scene_labels / scene_colors (up
     to 8 entries for scenes A-H; None entries skipped, "" clears) use the VERIFIED
     SceneLabel/SceneColor ops. `name` cannot be set live — preset names live on the
@@ -2206,7 +2206,7 @@ def _scene_note(scene):
 
 @mcp.tool()
 def set_semitones(row: int, column: int, semitones: float = 0.0, mode: str = "",
-                  scenes: list = None) -> str:
+                  scenes: list | None = None) -> str:
     """WRITE: set a pitch pedal block by semitones — a transpose or a whammy's shift,
     e.g. "transpose down a whole step with the Gojira WOW" is set_semitones(r, c, -2).
     Today the Gojira WOW (hash 18009): its PEDAL is 0-100 % and the shift it gives
@@ -2297,7 +2297,7 @@ def assign_expression(row: int, column: int, param_index: int, expression: int,
 
 @mcp.tool()
 def set_block_bypass(row: int, column: int, bypassed: bool = True,
-                     scenes: list = None, shared: bool = False) -> str:
+                     scenes: list | None = None, shared: bool = False) -> str:
     """WRITE: bypass (bypassed=True) or re-enable a block at grid (row, column).
     scenes: omit to apply to the current scene, or pass up to 8 booleans for explicit
     per-scene (A-H) bypass states. Per-scene bypass reads the block's bypass param
@@ -2736,7 +2736,7 @@ def load_settings_preset(target: str, preset: str, confirm: bool = False) -> dic
 
 
 @mcp.tool()
-def set_global_eq(parameters: list, bypassed: bool = None) -> dict:
+def set_global_eq(parameters: list, bypassed: bool | None = None) -> dict:
     """WRITE: set the Global EQ parameters — the undo for load_settings_preset.
 
     Global EQ is a **global** 5-band output EQ applied to every preset, not preset
@@ -2827,9 +2827,9 @@ def _io_snapshot(qc):
 
 
 @mcp.tool()
-def set_io_port(kind: str, port: int, level: float = None, impedance: float = None,
-                input_type: float = None, ground_lift: float = None,
-                mute: bool = None) -> dict:
+def set_io_port(kind: str, port: int, level: float | None = None, impedance: float | None = None,
+                input_type: float | None = None, ground_lift: float | None = None,
+                mute: bool | None = None) -> dict:
     """WRITE: set hardware I/O port fields (`kind` 'in' or 'out'), normalized 0-1.
 
     Only the arguments you pass are sent — and that matters: the device

@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import sys
 
+from pydantic import TypeAdapter, ValidationError
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from qc_mcp import protocol as P    # noqa: E402
@@ -138,6 +140,20 @@ def test_cloud_login_restores_saved_session_without_requesting_password():
     with patch.object(cloud_tools, "_client", Client()), patch.dict(os.environ, {}, clear=True):
         result = S.mcp._tool_manager.get_tool("cloud_login").fn()
         assert result == {"authenticated": True, "session_persisted": True}
+
+
+def test_optional_arguments_accept_null():
+    """A schema that offers null as the default must also validate it."""
+    rejected = []
+    for tool in S.mcp._tool_manager.list_tools():
+        for name, spec in tool.parameters.get("properties", {}).items():
+            if "default" in spec and spec["default"] is None:
+                field = tool.fn_metadata.arg_model.model_fields[name]
+                try:
+                    TypeAdapter(field.annotation).validate_python(None)
+                except ValidationError:
+                    rejected.append(f"{tool.name}.{name}")
+    assert not rejected, f"default is null, but null is refused: {rejected}"
 
 
 if __name__ == "__main__":

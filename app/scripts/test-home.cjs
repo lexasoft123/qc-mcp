@@ -63,6 +63,17 @@ async function check(page, app) {
   await page.goto(pathToFileURL(join(root, 'out/renderer/index.html')).href)
   const focused = selector => page.waitForFunction(s => document.activeElement.matches(s), selector)
   await focused('.notes-card .modal-actions button:last-child')
+  if (process.platform === 'win32') {
+    // Playwright clicks bypass native hit testing. Check the order of the
+    // overlapping regions Electron receives, with the dialog still open.
+    assert.ok(await page.evaluate(() => {
+      const bar = document.querySelector('.titlebar')
+      const controls = document.querySelector('.win-controls')
+      return controls && controls.querySelectorAll('button').length === 3 && !controls.closest('[inert]') &&
+        getComputedStyle(bar).webkitAppRegion === 'drag' && getComputedStyle(controls).webkitAppRegion === 'no-drag' &&
+        (bar.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING)
+    }), 'Windows controls must exclude their area after the title bar declares its drag region')
+  }
   await page.keyboard.press('Tab')
   await focused('.notes-card header button')
   await page.keyboard.press('Shift+Tab')

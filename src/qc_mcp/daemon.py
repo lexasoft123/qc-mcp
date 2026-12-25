@@ -10,8 +10,9 @@ copies would each run their own handshake and heartbeat.
 So the daemon holds exactly one `QuadCortex` — with its handshake, its heartbeat
 and its session — and speaks a tiny transport-level protocol to any number of
 attached clients. The split is deliberately as low as it can go: the daemon moves
-*HID reports*, and every layer above (framing, gzip, protobuf, the catalog, the
-preset model) still runs inside each client, unchanged and untouched by this file.
+*HID reports*. It uses the first/last flags to write each message atomically
+against other clients and the heartbeat. Only the final report's reply confirms
+the whole write. Encoding and decoding still run inside each client.
 
 Wire protocol — newline-delimited JSON, both directions.
 
@@ -40,6 +41,7 @@ import sys
 import threading
 import time
 
+from . import protocol as P
 from .backend import BridgeError
 
 _ENC = "utf-8"
@@ -155,11 +157,7 @@ class Daemon:
         self._srv = None
         self._clients = {}            # id -> (_Lines, list queue, threading.Lock)
         self._next_client = 0
-        # Two locks on purpose: a slow HID write must not stop the pump from
-        # draining device->host reports, or the underlying buffer backs up and
-        # multi-chunk replies are lost.
         self._lock = threading.Lock()       # the client registry
-        self._write_lock = threading.Lock() # one writer at a time on the device
         self._stop = threading.Event()
         self._reports = 0
         self._started = time.time()
@@ -196,6 +194,7 @@ class Daemon:
 
     def _serve_client(self, sock) -> None:
         link = _Lines(sock)
+        pending = []  # Unfinished writes die with this connection.
         with self._lock:
             cid = self._next_client
             self._next_client += 1
@@ -210,7 +209,7 @@ class Daemon:
                     if self._drained(sock):
                         break
                     continue
-                self._handle(link, cid, queue, msg)
+                self._handle(link, cid, queue, pending, msg)
         except (OSError, ValueError):
             pass
         finally:
@@ -233,7 +232,36 @@ class Daemon:
         except OSError:
             return True
 
-    def _handle(self, link, cid, queue, msg) -> None:
+    def _write(self, pending, msg) -> None:
+        report_id = msg.get("report_id", 0)
+        data = bytes.fromhex(msg["data"])
+        include_id = msg.get("include_id", False)
+        flags = P.FLAG_SINGLE
+        if report_id == P.REPORT_HOST_TO_QC and include_id:
+            if not 2 <= len(data) <= P.REPORT_SIZE or data[0] > len(data) - 2:
+                raise BridgeError("invalid HID report length")
+            flags = data[1]
+        if flags & P.FLAG_FIRST:
+            pending.clear()
+        elif not pending:
+            raise BridgeError("HID continuation without a first report")
+        if len(pending) >= QUEUE_CAP:
+            raise BridgeError("too many reports in a single HID message")
+        pending.append((report_id, data, include_id))
+        if not flags & P.FLAG_LAST:
+            return
+
+        benign = getattr(self.qc.io, "BENIGN_WRITE_CODES", {0})
+        # QuadCortex.send() takes this same lock for KeepAlive.
+        with self.qc._send_lock:
+            for i, (rid, payload, include) in enumerate(pending, 1):
+                rc = self.qc.io.set_report(rid, payload, include_id=include)
+                if rc is not None and rc not in benign:
+                    raise BridgeError(f"HID write failed (status {rc:#x}, report {i} of "
+                                      f"{len(pending)}). Inspect the device before retrying.")
+        pending.clear()
+
+    def _handle(self, link, cid, queue, pending, msg) -> None:
         op = msg.get("op")
         rid = msg.get("id")
         try:
@@ -249,12 +277,7 @@ class Daemon:
                     "identity": (getattr(self.qc, "_version_info", b"") or b"").hex(),
                 })
             elif op == "write":
-                data = bytes.fromhex(msg["data"])
-                # one writer at a time: the device is a single endpoint and the
-                # server may be answering several clients at once
-                with self._write_lock:
-                    self.qc.io.set_report(msg.get("report_id", 0), data,
-                                          include_id=msg.get("include_id", False))
+                self._write(pending, msg)
                 link.send({"id": rid, "ok": True})
             elif op == "read":
                 with self._clients[cid][2]:
@@ -271,6 +294,8 @@ class Daemon:
         except OSError:
             raise
         except Exception as exc:                       # never kill the daemon
+            if op == "write":
+                pending.clear()
             try:
                 link.send({"id": rid, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
             except OSError:
@@ -415,7 +440,6 @@ class SocketTransport:
         # Older daemons advertise firmware in hello. This safely preserves
         # schema negotiation without issuing a potentially destructive READ.
         if self.firmware:
-            from . import protocol as P
             return P.message_class("Version")(zenos_git_hash=self.firmware).SerializeToString()
         raise BridgeError("daemon identity unavailable; reconnect after the device is ready")
 

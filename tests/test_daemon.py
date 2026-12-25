@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from qc_mcp.daemon import Daemon, SocketTransport, endpoint_alive  # noqa: E402
 from qc_mcp.backend import BridgeError  # noqa: E402
+from qc_mcp import protocol as P  # noqa: E402
+from qc_mcp.transport import QuadCortex  # noqa: E402
 
 
 class FakeIO:
@@ -50,6 +52,7 @@ class FakeQC:
     def __init__(self, device_id="serial:one"):
         self.device_id = device_id
         self.io = FakeIO()
+        self._send_lock = threading.Lock()
 
     def close(self):
         self.io.close()
@@ -100,6 +103,49 @@ class DaemonTest(unittest.TestCase):
             self.assertEqual(self.qc.io.written, [(0, b"\x01\x02\x03", True)])
         finally:
             io.close()
+
+    def test_clients_flush_whole_messages_under_the_heartbeat_lock(self):
+        a = SocketTransport(self.path).open()
+        b = SocketTransport(self.path).open()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        write = self.qc.io.set_report
+
+        def checked_write(*args, **kwargs):
+            self.assertTrue(self.qc._send_lock.locked())
+            write(*args, **kwargs)
+
+        self.qc.io.set_report = checked_write
+        first, middle, last = P.message_to_reports(b"a" * 300)
+        a.set_report(first[0], first[1:], True)
+        QuadCortex(io=b).send("Grid", proto_bytes=b"b" * 150)
+        a.set_report(middle[0], middle[1:], True)
+        a.set_report(last[0], last[1:], True)
+        rx = P.Reassembler()
+        messages = [m for _, data, _ in self.qc.io.written for m in rx.feed(data)]
+        self.assertEqual(messages, [P.encode_message("Grid", b"b" * 150), b"a" * 300])
+
+    def test_failed_write_stops_the_message_and_reaches_the_client(self):
+        io = SocketTransport(self.path).open()
+        self.addCleanup(io.close)
+        client = QuadCortex(io=io)
+        self.qc.io.BENIGN_WRITE_CODES = {0, 31}
+        results = iter([31, 0x48F, 0])
+        self.qc.io.set_report = lambda *args, **kwargs: next(results)
+        with self.assertRaisesRegex(BridgeError, "status 0x48f, report 2 of 3"):
+            client.send("Grid", proto_bytes=b"a" * 300)
+        client.send("Grid")
+
+    def test_incomplete_message_is_discarded_on_disconnect(self):
+        first, last = P.message_to_reports(b"a" * 150)
+        a = SocketTransport(self.path).open()
+        a.set_report(first[0], first[1:], True)
+        a.close()
+        b = SocketTransport(self.path).open()
+        self.addCleanup(b.close)
+        with self.assertRaisesRegex(BridgeError, "without a first report"):
+            b.set_report(last[0], last[1:], True)
+        self.assertFalse(self.qc.io.written)
 
     def test_every_client_sees_every_report(self):
         a = SocketTransport(self.path).open()

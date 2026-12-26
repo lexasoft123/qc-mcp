@@ -146,7 +146,7 @@ def record(seconds, channels=DEFAULT_MEASURE_CHANNELS, name_hint=QC_NAME_HINT, *
 
 def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
                     in_channels=DEFAULT_MEASURE_CHANNELS, tail_s=1.0,
-                    name_hint=QC_NAME_HINT, *, device_id=None):
+                    name_hint=QC_NAME_HINT, *, device_id=None, reject_dropouts=False):
     """Play `stimulus` into The Grid while capturing the processed result.
 
     `tail_s` of extra recording catches reverb/delay tails that outlast the stimulus.
@@ -170,7 +170,9 @@ def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
     rec = sd.playrec(a, samplerate=rate, device=(dev["index"], dev["index"]),
                      input_mapping=list(in_channels),
                      output_mapping=list(out_channels), dtype="float32")
-    sd.wait()
+    status = sd.wait()
+    if reject_dropouts and status:
+        raise RuntimeError("USB audio dropped samples. Retry the measurement.")
     return rec, rate
 
 

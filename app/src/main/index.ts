@@ -30,6 +30,7 @@ function stopMonitor(): void {
   monitor = null
 }
 let changingDevice = false
+let phasing = false
 
 function stopBench(): void {
   leveling?.stop()
@@ -126,6 +127,7 @@ function create(): void {
   // renderer call, fatal once the updater started pushing on a timer.
   win.webContents.on('render-process-gone', stopMonitor)
   win.webContents.on('did-start-loading', stopMonitor)
+  win.on('close', (event) => { if (phasing) event.preventDefault() })
   win.on('closed', () => { stopMonitor(); win = null })
   // The renderer squares the window's corners off when this is true. Aero Snap
   // never fires 'maximize', but a snapped window is just as flush against the
@@ -306,7 +308,7 @@ function handlers(): void {
   // daemon, launch the app, write a preference — and pressing them in an order
   // nobody had thought about left the app describing a session it did not have.
   const pursue = async (goal: Goal, mode?: Mode): Promise<Snapshot> => {
-    if (changingDevice) return state.current() ?? state.refresh()
+    if (changingDevice || phasing) return state.current() ?? state.refresh()
     if (goal === 'disconnect' || goal === 'take-over') stopBench()
     if (goal === 'disconnect') stayDisconnected = true
     if (goal === 'connect' || goal === 'take-over') {
@@ -390,6 +392,7 @@ function handlers(): void {
   ipcMain.handle('cortex:launch', () => pursue('show-app'))
   ipcMain.handle('cortex:focus', () => pursue('show-app'))
   ipcMain.handle('cortex:quit', async () => {
+    if (phasing) throw new Error(t('device.switchBusy'))
     // Quitting the app under a bridge session kills the session's transport and
     // leaves a daemon holding a dead FIFO. Take the session down first.
     const snap = state.current() ?? (await state.refresh())
@@ -447,7 +450,20 @@ function handlers(): void {
 
   // ── the leveling bench ────────────────────────────────────────────────
   ipcMain.handle('leveling:start', () => { bench().start() })
-  ipcMain.handle('leveling:stop', () => { stopBench() })
+  ipcMain.handle('leveling:stop', () => { if (!phasing) stopBench() })
+  const phase = async (op: string, args: Record<string, string>) => {
+    const service = bench()
+    if (phasing || service.busy || session.busy()) throw new Error(t('device.switchBusy'))
+    phasing = true
+    try {
+      return (await service.call(op, args, 600000)).take
+    } finally {
+      phasing = false
+    }
+  }
+  ipcMain.handle('leveling:phaseScan', (_, riff: string) => phase('phase_scan', { riff }))
+  ipcMain.handle('leveling:phaseApply', (_, token: string) => phase('phase_apply', { token }))
+  ipcMain.handle('leveling:phaseUndo', (_, token: string) => phase('phase_undo', { token }))
   ipcMain.handle('leveling:state', () => bench().state())
   ipcMain.handle('leveling:folders', (_e, refresh?: boolean) => bench().folders(refresh))
   ipcMain.handle('leveling:open', (_e, key: string, pos: number, factory: boolean, cloud: string) =>
@@ -524,7 +540,8 @@ let saidGaveUp = false
 async function tick(): Promise<void> {
   if (changingDevice) return
   const snap = await state.push()
-  if (changingDevice) return
+  // Let the bench unwind its temporary USB routes before retiring the session.
+  if (changingDevice || phasing) return
 
   /*
    * Unplugging (or re-enumerating) the device invalidates the handle the daemon
@@ -622,7 +639,8 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (phasing) { event.preventDefault(); return }
   stopMonitor()
   if (ticker) clearInterval(ticker)
   updater.stop()

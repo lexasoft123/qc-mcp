@@ -142,6 +142,28 @@ def test_cloud_login_restores_saved_session_without_requesting_password():
         assert result == {"authenticated": True, "session_persisted": True}
 
 
+def test_tool_errors_reach_clients_without_exposing_internal_details():
+    from unittest.mock import patch
+
+    def failure(name, **args):
+        try:
+            asyncio.run(S.mcp.call_tool(name, args))
+        except S.ToolError as exc:
+            return str(exc)
+        raise AssertionError(f"{name} unexpectedly succeeded")
+
+    with patch.object(S, "_conn") as connect:
+        connect.return_value.save_verified.side_effect = S.QCError("slot is occupied; use overwrite=True")
+        assert "use overwrite=True" in failure("save_preset")
+        connect.side_effect = S.backend.BridgeError("no qc-mcp daemon at test.sock")
+        assert "no qc-mcp daemon" in failure("get_current_preset")
+        connect.side_effect = OSError("private path")
+        assert "private path" not in failure("get_current_preset")
+        assert "unresolved skew" in failure("set_parameter", row=0, column=0, param_index=13,
+                                            display_value=1.0, device_hash=18007)
+    assert "Row must be 0..3" in failure("predict_preset_resources", spec={"chains": [{"row": 9}]})
+
+
 def test_optional_arguments_accept_null():
     """A schema that offers null as the default must also validate it."""
     rejected = []

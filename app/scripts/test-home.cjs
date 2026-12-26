@@ -296,6 +296,88 @@ async function check(page, app) {
   await apply.filter({ hasText: 'Apply 0' }).waitFor()
   assert.ok(await apply.isDisabled())
   console.log('PASS focused controls, MIDI and trim resize, partial and failed measurements')
+  await page.evaluate(audio => {
+    const take = {
+      layoutChanged: true, measurementOnly: false, stereoLevels: [-21,-21,-21], testSlots: [{row: 1, column: 5}], token: 'before', preset: 'Parallel', scene: 1, audio,
+      amps: [0, 1].map(row => ({ row, name: 'Amp ' + row, cab: 'Cab', db: -20 })),
+      bands: [80, 150, 350, 800, 2500, 6000], interaction: [-1, -2, 0, 1, 0],
+      phaseSpectrum: Array(85).fill(-1), predictedSpectrum: Array(85).fill(1),
+      stereoSpectrum: Array(85).fill(-30),
+      predicted: [1, 2, 0, -1, 0], proposed: [{ row: 1, column: 5 }], gain: 2,
+      pairs: [{ a: 0, b: 1, correlation: -0.5, degrees: [170, 95, null, 30, -15] }]
+    }
+    Object.assign(window.patchbay.leveling, {
+      phaseScan: () => new Promise(resolve => {
+        window.finishScan = () => {
+          window.patchbay.leveling.phaseScan = async () => take
+          resolve(take)
+        }
+      }),
+      phaseApply: async token => {
+        if (token !== 'before') throw Error('Wrong measurement')
+        return { ...take, token: 'after', kept: true, channelGain: [1.4,1.6],
+          trials: [{ inverted: [1], gain: -3.2, channels: [-3.1, -3.3] }, { inverted: [], gain: 1.5, channels: [1.4, 1.6] }],
+          stereoSpectrum: Array(85).fill(-27), normalRows: [1], measuredGain: 1.5 }
+      },
+      phaseUndo: async token => {
+        if (token !== 'after') throw Error('Wrong adjustment')
+        return { layoutChanged: false }
+      }
+    })
+  }, require('node:fs').readFileSync(join(__dirname, '../src/renderer/src/generated-riffs/lead.wav')).toString('base64'))
+  await button('Phasing').click()
+  await button('Measure phase').click()
+  await page.locator('.titlebar[inert]').waitFor()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+1' : 'Control+1')
+  assert.ok(await page.locator('.ph-process').isVisible())
+  await page.evaluate(() => window.finishScan())
+  await page.getByText('Post-cab phase').waitFor()
+  await page.getByText(/Temporary taps removed/).waitFor()
+  await page.getByText(/USB 7\/8 · Before the mixer/).waitFor()
+  await button('Test & apply').click()
+  await page.getByText('Normal L + R', { exact: false }).waitFor()
+  await page.getByText('Stereo change').waitFor()
+  await page.getByText('Stereo tests vs original').click()
+  await page.getByText('-3.20 dB').waitFor()
+  await page.getByText('L -3.10 dB · R -3.30 dB').waitFor()
+  await page.getByText(/USB 5\/6 · Final stereo output/).waitFor()
+  const cursor = page.locator('.ph-field input')
+  await cursor.press('Home')
+  assert.match(await cursor.getAttribute('aria-valuetext'), /62.5 Hz.*Δ \+3.0 dB/)
+  await cursor.press('End')
+  assert.match(await cursor.getAttribute('aria-valuetext'), /8000 Hz/)
+  await button('Bands').click()
+  await cursor.press('Home')
+  assert.match(await cursor.getAttribute('aria-valuetext'), /80–150 Hz/)
+  await button('Phase effect').click()
+  await button('Play Before').click()
+  await button('Play After').click()
+  await button('Pause After').waitFor()
+  await button('Home').click()
+  await button('Phasing').click()
+  await button('Undo changes').click()
+  await button('Measure phase').waitFor()
+  await page.evaluate(() => {
+    const scan = window.patchbay.leveling.phaseScan
+    const apply = window.patchbay.leveling.phaseApply
+    window.patchbay.leveling.phaseScan = async () => ({ ...await scan(), proposed: [] })
+    window.patchbay.leveling.phaseApply = async token => ({ ...await apply(token), kept: false,
+      channelGain: [-3.1,-3.3], measuredGain: -3.2, token: '' })
+  })
+  await button('Measure phase').click()
+  await button('Test & apply').click()
+  await page.getByText('Original retained').waitFor()
+  await button('Play Trial').waitFor()
+  assert.equal(await button('Undo changes').count(), 0)
+  await button('Finish comparison').click()
+  await page.evaluate(() => {
+    const scan = window.patchbay.leveling.phaseScan
+    window.patchbay.leveling.phaseScan = async () => ({ ...await scan(), proposed: [], measurementOnly: true })
+  })
+  await button('Measure phase').click()
+  await page.getByText(/Measurement only/).waitFor()
+  assert.equal(await button('Test & apply').count(), 0)
+  console.log('PASS Phasing scan, verified polarity, stereo A/B and undo after navigation')
   assert.deepEqual(errors, [])
   console.log('PASS changelog and preferences focus, Mini MIDI Thru guard, adopted session and compact layout')
 }

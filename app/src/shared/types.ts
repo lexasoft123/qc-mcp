@@ -349,7 +349,36 @@ export interface ReportResult {
   cancelled?: boolean
 }
 
+export interface PhaseTake {
+  layoutChanged: boolean
+  measurementOnly: boolean
+  token: string
+  preset: string
+  scene: number
+  amps: { row: number; name: string; cab: string; db: number }[]
+  pairs: { a: number; b: number; correlation: number; degrees: (number | null)[] }[]
+  bands: number[]
+  proposed: { row: number; column: number }[]
+  testSlots: { row: number; column: number }[]
+  stereoLevels: [number, number, number]
+  kept?: boolean
+  trials?: { inverted: number[]; gain: number; channels: [number, number] }[]
+  channelGain?: [number, number]
+  normalRows?: number[]
+  measuredGain?: number
+  gain: number
+  audio: string
+  /** Twelfth-octave centers from 62.5 Hz to 8 kHz. Null means insufficient energy. */
+  phaseSpectrum: (number | null)[]
+  predictedSpectrum: (number | null)[]
+  stereoSpectrum: number[]
+  interaction: number[]
+  predicted: number[]
+}
+
 export type LevelEvent =
+  | { event: 'phase'; step: 'routing' | 'recording' | 'isolating' | 'checking' | 'restoring' | 'applying' | 'comparing'
+      name?: string; index?: number; total?: number }
   | { event: 'reduction'; meters: DspReading['meters'] }
   | {
       event: 'meter'; at: number; outputs: Record<string, MeterOutput>
@@ -586,6 +615,9 @@ export interface Api {
 
   /** The preset-leveling bench. Every call rides the daemon's live session. */
   leveling: {
+    phaseScan(riff: string): Promise<PhaseTake>
+    phaseApply(token: string): Promise<PhaseTake>
+    phaseUndo(token: string): Promise<{ layoutChanged: boolean }>
     start(): Promise<void>
     stop(): Promise<void>
     state(): Promise<PresetState>

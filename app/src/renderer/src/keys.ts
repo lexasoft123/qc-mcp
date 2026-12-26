@@ -36,7 +36,7 @@ export const MOD = IS_MAC ? '⌘' : 'Ctrl'
 
 export const SHORTCUTS: Shortcut[] = [
   // ── getting around ────────────────────────────────────────────────────
-  { keys: ['1', '2', '3', '4', '5', '6'], mod: true, cap: `${MOD}1–${MOD}6`,
+  { keys: ['1', '2', '3', '4', '5', '6', '7'], mod: true, cap: `${MOD}1–${MOD}7`,
     does: 'keys.views', short: 'keys.views.short', scope: 'app', group: 'keys.group.around' },
   { keys: ['?', '/'], cap: '?', does: 'keys.thisList', short: 'keys.thisList', scope: 'app', group: 'keys.group.around' },
   { keys: [','], mod: true, cap: `${MOD},`, does: 'prefs.open', short: 'prefs.open', scope: 'app', group: 'keys.group.around' },

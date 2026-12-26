@@ -19,6 +19,7 @@ FIFOs, we seize the HID device ourselves, which requires Cortex Control to be qu
 (exclusive access). QC_BRIDGE=0 forces direct mode.
 """
 from __future__ import annotations
+from functools import wraps
 import math
 import os
 import sys
@@ -34,7 +35,7 @@ except ImportError:                     # mcp 1.x
 
 from . import protocol as P
 from . import catalog
-from . import backend, midi, resources, telemetry
+from . import InputError, backend, lockfile, midi, resources, telemetry
 from .cloud_tools import register_cloud_tools
 from .transport import QuadCortex, QCError, bypass_pedal, UnconfirmedWrite
 
@@ -44,7 +45,25 @@ from .transport import QuadCortex, QCError, bypass_pedal, UnconfirmedWrite
 _NO_BRIDGE = (f"running alongside Cortex Control isn't supported on "
               f"{backend.platform_name()}. Use mode='direct' with the app closed.")
 
-mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
+
+class _ToolServer(_Server):
+    def add_tool(self, fn, *args, **kwargs):
+        # MCP 2 hides non-ToolError messages. Wrap only the registered callable.
+        @wraps(fn)
+        def run(*a, **kw):
+            try:
+                return fn(*a, **kw)
+            except ToolError:
+                raise
+            except (QCError, backend.BridgeError, lockfile.Held, InputError) as exc:
+                raise ToolError(str(exc)) from exc
+            except OSError as exc:
+                raise ToolError("I/O failed. Check the device before retrying an edit.") from exc
+
+        return super().add_tool(run, *args, **kwargs)
+
+
+mcp = _ToolServer("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
 (guitar amp modeler) over its internal USB protocol. Core workflow for building:
 
 1. connect() — asks bridge vs direct when ambiguous; bridge self-launches the app.
@@ -147,13 +166,19 @@ def _conn():
             _require_single_bridge_device()
         if _qc is not None and _qc.direct_needs_check:
             return _recover_direct(_qc)
+        if _attach_socket and (_qc is None or _qc.io.peer_closed()):
+            from .daemon import attach
+            # Retain the old session's save guard even if reattachment fails.
+            retired = _qc
+            if retired is not None:
+                retired.close()
+            _catalog_cache = _catalog_source = None
+            _qc = attach(_attach_socket, device_id=target)
+            if getattr(retired, "_reamp_incomplete", False):
+                _qc._reamp_incomplete = True
+            _selected_device_id = _qc.device_id or _selected_device_id
+            return _qc
         if _qc is None:
-            if _attach_socket:
-                from .daemon import attach
-                _qc = attach(_attach_socket, device_id=target)
-                _selected_device_id = _qc.device_id or _selected_device_id
-                _catalog_cache = _catalog_source = None
-                return _qc
             if target:
                 _require_cortex_closed()
                 return _open_connection(False, False, device_id=target)
@@ -194,7 +219,6 @@ def _open_connection(bridge, share, *, retired=None, device_id=None):
     # Called with _lock held. Publish a new handle only after negotiation, or
     # retain a failed direct handle solely to finish releasing it on the next call.
     global _qc, _catalog_cache, _catalog_source
-    from . import lockfile
 
     qc = None
     try:
@@ -220,8 +244,6 @@ def _open_connection(bridge, share, *, retired=None, device_id=None):
 
 
 def _recover_direct(qc):
-    from . import lockfile
-
     global _qc
     # Check first: a single slow exchange can time out on an otherwise live unit.
     if qc.check_direct():
@@ -246,7 +268,6 @@ def _claim(bridge, share):
     to make it visible, and it must never be the reason a tool call fails —
     a lock that cannot be written is a lock that is merely absent.
     """
-    from . import lockfile
     try:
         lockfile.acquire("mcp", "bridge" if bridge else "shared" if share else "direct",
                          takeover=True, firmware=getattr(_qc, "firmware", None),
@@ -268,7 +289,6 @@ def _drop_connection(*, stale=False):
         else:
             _qc.close()
         _qc = None
-        from . import lockfile
         try:
             if not _attach_socket:
                 lockfile.release(device_id=_target_device_id())
@@ -595,9 +615,10 @@ def _connect(mode, quit_app, device_id):
         if device_id is not None and device_id != existing.device_id:
             return {"error": "Disconnect before selecting a different Quad Cortex."}
         qc = _recover_direct(existing) if existing.managed_direct else _conn()
+        mode = "attached" if qc.attached else "bridge" if qc.bridge else "direct"
         if qc is not existing:
-            return _connected_status(qc, "direct", reconnected=True)
-        out = {"status": f"already connected ({'bridge' if qc.bridge else 'direct'} mode)"}
+            return _connected_status(qc, mode, reconnected=True)
+        out = {"status": f"already connected ({mode} mode)"}
         if qc.device_id:
             out["device_id"] = qc.device_id
         return out
@@ -1003,10 +1024,13 @@ def set_master_volume(volume: float, engaged: bool = True) -> str:
     This is the physical big knob, not a preset value — it is global, survives
     preset changes, and is not saved into a preset. `engaged=False` releases the
     knob without changing the level."""
+    volume = float(volume)
+    if not 0.0 <= volume <= 1.0:
+        raise ToolError("Master volume must be between 0.0 and 1.0 (use 0.5 for 50%).")
     qc = _conn()
     m = P.message_class("MasterVolume")(action=P.ACTION["UPDATE"],
                                         request_id=qc.next_request_id(),
-                                        volume=float(volume), engaged=engaged)
+                                        volume=volume, engaged=engaged)
     qc.send("MasterVolume", m)
     return f"Master volume set to {volume}."
 

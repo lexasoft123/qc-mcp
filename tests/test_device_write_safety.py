@@ -244,6 +244,18 @@ class SaveTests(unittest.TestCase):
 
 
 class OtherSafetyTests(unittest.TestCase):
+    def test_master_volume_rejects_invalid_levels_before_connecting(self):
+        qc = OfflineDevice()
+        with patch.object(server, "_conn", return_value=qc) as connect:
+            for value in (50, -1, float("nan"), float("inf"), -float("inf")):
+                with self.subTest(value=value), self.assertRaisesRegex(server.ToolError, "0.0.*1.0"):
+                    server.set_master_volume(value)
+            connect.assert_not_called()
+            for value in (0.0, 0.5, 1.0):
+                server.set_master_volume(value)
+        self.assertEqual([(cmd, msg.volume) for cmd, msg in qc.sent],
+                         [("MasterVolume", v) for v in (0.0, 0.5, 1.0)])
+
     def test_move_sends_pre_move_layout_and_checks_scene_bypass(self):
         qc = OfflineDevice()
         for chain in qc.bp.chains:

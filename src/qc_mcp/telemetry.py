@@ -3,7 +3,7 @@ import math
 import time
 from contextlib import ExitStack
 
-from . import catalog, protocol as P
+from . import InputError, catalog, protocol as P
 from .transport import QCError, QuadCortex
 
 
@@ -157,7 +157,7 @@ def _grid(preset):
 def sample(qc, *, detail=True, meters=False, hold_s=1.3, emit=None):
     """Take a bounded snapshot without racing a request for the same frames."""
     if not math.isfinite(hold_s) or not 0.1 <= hold_s <= 10:
-        raise ValueError("hold_s must be between 0.1 and 10 seconds")
+        raise InputError("hold_s must be between 0.1 and 10 seconds")
     with qc._io_lock, ExitStack() as cleanup:
         def subscribe(command, **fields):
             def send(action):

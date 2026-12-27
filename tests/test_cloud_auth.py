@@ -223,6 +223,23 @@ def test_live_product_state_spelling_and_temporary_download_guard():
     client.queue_download.assert_called_once_with("new")
 
 
+def test_permanent_request_only_releases_matching_pending_claims():
+    import sqlite3
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+            cloud_session, "default_session_path", return_value=Path(tmp)/"session"):
+        for device, stamp in (("one", None), ("two", 123)):
+            db = sqlite3.connect(Path(tmp)/f"previews-{device}.sqlite")
+            try:
+                db.execute("CREATE TABLE previews (id TEXT PRIMARY KEY, stamp INTEGER)")
+                db.executemany("INSERT INTO previews VALUES (?, ?)", [("requested", stamp), ("other", None)])
+                db.commit()
+                cloud_auth._keep_pending_preview("requested")
+                remaining = {row[0] for row in db.execute("SELECT id FROM previews")}
+                assert remaining == ({"requested", "other"} if stamp else {"other"})
+            finally:
+                db.close()
+
+
 def test_sampler_browse_and_queue_only_compatible_presets():
     calls = []
 
@@ -240,9 +257,11 @@ def test_sampler_browse_and_queue_only_compatible_presets():
     for query in ("", "@player"):
         code, _, _ = invoke(["search", "--json", "--category=presets", "--query=" + query], factory=Presets)
         assert not code
-    for key in ("capture", "nano", "quad"):
-        code, _, _ = invoke(["queue-preset", "--json", "--product-id=" + key], factory=Presets)
-        assert (code == 0) == (key == "quad")
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+            cloud_auth.cloud_session, "default_session_path", return_value=Path(tmp)/"session"):
+        for key in ("capture", "nano", "quad"):
+            code, _, _ = invoke(["queue-preset", "--json", "--product-id=" + key], factory=Presets)
+            assert (code == 0) == (key == "quad")
     assert calls == [("presets", "", {"sort": "popular"}), ("presets", "", {"username": "player"}), "quad"]
 
 

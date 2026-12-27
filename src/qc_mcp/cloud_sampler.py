@@ -278,6 +278,8 @@ class Sampler:
         phase("requesting")
         client = cloud_auth._client(timeout=6)
         with self._journal() as db:
+            # A permanent request must never clear a claim just before we insert it.
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM previews WHERE id=?", (key,)).fetchone():
                 if cloud_auth.queue_preset(client, key, temporary=True, absent_on_qc=True, cancel=cancel):
                     db.execute("INSERT INTO previews VALUES (?, ?, NULL, NULL)", (key, time.time()))

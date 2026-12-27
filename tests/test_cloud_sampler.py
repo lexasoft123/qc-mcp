@@ -268,6 +268,32 @@ class CloudSamplerTests(unittest.TestCase):
             self.assertEqual(folder["files"], [existing])
             self.assertEqual(self.events[-1], {"event": "cloudCollected", "productId": key})
 
+    def test_permanent_request_supersedes_preview_cancelled_during_post(self):
+        qc = self.qc
+        qc._cached_version.return_value.device_serial_number = "qc-one"
+        key = "12345678-1000-0000-0000-000000000003"
+        folder = qc.list_directory.return_value["presets"][1]
+        folder.update(key="cloud-0-1", files=[])
+        cancel = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                cloud_sampler.cloud_session, "default_session_path", return_value=Path(tmp)/"session"), patch.object(
+                cloud_sampler.cloud_auth, "_client") as client, patch.object(cloud_sampler, "PREVIEW_GRACE", 0):
+            cloud = client.return_value
+            cloud.product.return_value = {"type": "preset", "downloadState": "not_downloaded"}
+            cloud.queue_download.side_effect = lambda _: cancel.set()
+            sampler = cloud_sampler.Sampler(qc, self.events.append)
+            sampler.manage(dict(action="prepare", product_id=key, confirm=True, _cancel=cancel))
+            qc.send.assert_not_called()
+            cloud.product.return_value["downloadState"] = "marked_as_download"
+            cloud.queue_download.side_effect = None
+            cloud_sampler.cloud_auth.queue_preset(cloud, key)
+            folder["files"].append(dict(key=key, cloud_id=key, name="Permanent", date_ms=11))
+            restarted = cloud_sampler.Sampler(qc, self.events.append)
+            self.assertNotIn("temporary", restarted.downloads({})["products"][0])
+            restarted.cleanup({"enabled": True})
+            restarted.collect_idle()
+            qc.request.assert_not_called()
+
     def test_idle_collection_grace_and_multiple_copies(self):
         qc = self.qc
         qc._cached_version.return_value.device_serial_number = "qc-one"

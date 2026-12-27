@@ -6,13 +6,15 @@ Account status and selected capture metadata can be returned to the caller.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import getpass
 import json
+import sqlite3
 import sys
 
 from .cloud import CloudClient, CloudError
 from .cloud_session import SavedLogin, SessionError
-from . import preset_grids
+from . import cloud_session, preset_grids
 
 
 def _client(*, timeout=20):
@@ -95,6 +97,17 @@ def _preset_details(client, product_id):
     }
 
 
+def _keep_pending_preview(product_id):
+    # Permanent requests are account-wide and can arrive while the QC is offline.
+    # Revoke only unbound claims for this ID. Never edit a known device revision.
+    try:
+        for path in cloud_session.default_session_path().parent.glob("previews-*.sqlite"):
+            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db, db:
+                db.execute("DELETE FROM previews WHERE id=? AND stamp IS NULL", (product_id,))
+    except (OSError, sqlite3.Error):
+        raise CloudError("Could not clear the pending preview. Try the download again.") from None
+
+
 def queue_preset(client, product_id, *, temporary=False, absent_on_qc=False, cancel=None):
     details = _preset_details(client, product_id)
     if details["compatibility"] and "quad" not in details["compatibility"]:
@@ -109,6 +122,8 @@ def queue_preset(client, product_id, *, temporary=False, absent_on_qc=False, can
         raise CloudError("Cannot verify this preset’s download status. Try Play again.")
     if cancel is not None and cancel.is_set():
         return False
+    if not temporary:
+        _keep_pending_preview(product_id)
     client.queue_download(product_id)
     return True
 

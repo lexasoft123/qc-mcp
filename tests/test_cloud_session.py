@@ -256,10 +256,11 @@ with store.locked():
             self.assertNotIn(b"password-never-saved", data)
             self.assertNotIn(b"expired-access-secret", data)
             self.assertNotIn(b"refresh-zero-secret", data)
-        status = client.status()
-        self.assertTrue(status["authenticated"])
-        self.assertTrue(status["session_persisted"])
-        self.assertNotIn("secret", repr(status))
+        # Linux reports "secret-service". Check the entire public response.
+        self.assertEqual(client.status(), {
+            "authenticated": True, "session_persisted": True,
+            "email": "test@example.com", "storage": store_at(self.directory).storage_name,
+        })
 
     def test_existing_client_notices_login_and_logout_from_another_client(self):
         waiting, waiting_http = client_at(self.directory)

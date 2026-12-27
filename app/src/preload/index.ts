@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Api, ApplyResult, AudioState, AutoResult, CheckId, CloudPresetDetails, CloudProductPage, CloudStatus, LevelEvent, LogLine, Measurement, Mode,
   Prefs, PresetFolder, PresetState, Progress, ReportResult, RiffList, SampleState, SceneRow,
-  Snapshot, UpdateState, InputLevel
+  Snapshot, UpdateState, InputLevel, ArmOptions
 } from '../shared/types.js'
 
 /** Subscribe to a main-process push; returns the unsubscribe. */
@@ -28,9 +28,24 @@ const api: Api = {
   midiApply: (session, expected, changes, confirm) =>
     ipcRenderer.invoke('midi:apply', session, expected, changes, confirm),
   cloudSearch: (category, query, page) => ipcRenderer.invoke('cloud:search', category, query, page) as Promise<CloudProductPage>,
+  cloudQueue: id => ipcRenderer.invoke('cloud:queue', id),
+  cloudCleanup: enabled => ipcRenderer.invoke('cloud:cleanup', enabled),
+  cloudDownloads: refresh => ipcRenderer.invoke('cloud:downloads', refresh),
+  cloudManage: (id, action, confirm) => ipcRenderer.invoke('cloud:manage', id, action, confirm),
+  cloudOpen: id => ipcRenderer.invoke('cloud:open', id),
+  cloudDIInfo: di => ipcRenderer.invoke('cloud:di-info', di),
+  cloudTake: () => ipcRenderer.invoke('cloud:take'),
+  recordedDIs: () => ipcRenderer.invoke('di:list'),
+  renameDI: (id, name) => ipcRenderer.invoke('di:rename', id, name),
+  deleteDI: (id, confirm) => ipcRenderer.invoke('di:delete', id, confirm),
+  cloudPlayed: request => ipcRenderer.send('cloud:played', request),
+  cloudReamp: (id, di) => ipcRenderer.invoke('cloud:reamp', id, di),
+  cloudCancel: () => ipcRenderer.invoke('cloud:cancel'),
   cloudPresetDetails: (productId) => ipcRenderer.invoke('cloud:preset-details', productId) as Promise<CloudPresetDetails>,
   cloudStatus: () => ipcRenderer.invoke('cloud:status') as Promise<CloudStatus>,
-  cloudLogin: (email, password) => ipcRenderer.invoke('cloud:login', email, password) as Promise<CloudStatus>,
+  cloudAutoFill: process.platform === 'darwin' ? () => ipcRenderer.invoke('cloud:autofill') : undefined,
+  cloudForgetPassword: () => ipcRenderer.invoke('cloud:forget'),
+  cloudLogin: (email, password, savePassword) => ipcRenderer.invoke('cloud:login', email, password, savePassword) as Promise<CloudStatus>,
   cloudLogout: () => ipcRenderer.invoke('cloud:logout') as Promise<CloudStatus>,
   snapshot: () => ipcRenderer.invoke('snapshot') as Promise<Snapshot>,
   onSnapshot: (cb) => on<Snapshot>('snapshot', cb),
@@ -99,7 +114,7 @@ const api: Api = {
     dsp: () => ipcRenderer.invoke('leveling:dsp'),
     meter: (on: boolean) => ipcRenderer.invoke('leveling:meter', on) as Promise<boolean>,
     audio: () => ipcRenderer.invoke('leveling:audio') as Promise<AudioState>,
-    sampleArm: (o?: { thresholdDbfs?: number; maxSeconds?: number }) =>
+    sampleArm: (o?: ArmOptions) =>
       ipcRenderer.invoke('leveling:sampleArm', o) as Promise<SampleState>,
     sampleStatus: () => ipcRenderer.invoke('leveling:sampleStatus') as Promise<SampleState>,
     sampleInfo: () => ipcRenderer.invoke('leveling:sampleInfo') as Promise<SampleState>,

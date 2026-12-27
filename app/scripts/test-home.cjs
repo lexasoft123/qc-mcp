@@ -5,12 +5,11 @@ const { mkdtempSync, rmSync } = require('node:fs')
 const assert = require('node:assert/strict')
 
 if (process.versions.electron) {
+  require('./test-background.cjs')
   const { app, BrowserWindow } = require('electron')
   app.whenReady().then(() => {
-    app.dock?.hide()
     new BrowserWindow({
-      show: false, frame: false, width: 655, height: 473,
-      webPreferences: { backgroundThrottling: false }
+      show: false, frame: false, width: 655, height: 473
     }).loadURL('about:blank')
   })
 } else {
@@ -42,6 +41,7 @@ async function check(page, app) {
     }
     window.patchbay = {
       window: { isMaximized: async () => false, onMaximized: () => () => {} },
+      cloudCleanup: async () => {},
       leveling: { stop: async () => {} },
       midiRead: async () => ({
         mini: true, firmware: '4.2.0',
@@ -108,6 +108,11 @@ async function check(page, app) {
   await page.getByRole('button', { name: 'Input channel · 16' }).click()
   await focused('.m-options [aria-pressed=true]')
   await resize(655, 473)
+  assert.ok(await page.evaluate(() => {
+    const tabs = document.querySelector('.titlebar > .mode-seg')
+    return tabs.children.length === 9 && tabs.scrollWidth <= tabs.clientWidth &&
+      [...tabs.children].every(tab => tab.scrollWidth <= tab.clientWidth)
+  }), 'All nine navigation labels should fit at minimum width')
   await page.waitForFunction(() => {
     const item = document.activeElement
     return item.closest('.m-options') && item.getBoundingClientRect().bottom <= item.closest('.view').getBoundingClientRect().bottom
@@ -262,6 +267,8 @@ async function check(page, app) {
       },
       inputLevel: async () => ({ db: 0, minDb: -12, maxDb: 60 }),
       state: async () => ({ folderKey: 'f', position: 2, lanes: [] }),
+      samplePlay: async () => {},
+      sampleStopPlay: async () => emit({ event: 'play' }),
       riffs: async () => ({ riffs: recordings, loaded }),
       audio: async () => ({ available: true, sample: loaded }),
       useRiff: async name => {
@@ -272,13 +279,54 @@ async function check(page, app) {
     })
     window.reconnect()
   })
-  await button('Leveling').click()
-  const source = page.getByRole('combobox', { name: 'Source' })
-  for (const [name, peak] of [['Chords · Strat', '-19.7'], ['Dynamics · Les Paul', '-5.1']]) {
-    await source.selectOption(name)
-    await page.locator('.xport-foot.ok').filter({ hasText: 'Original DI level · ' + peak }).waitFor()
-    assert.equal(await source.inputValue(), name)
+  await page.evaluate(() => {
+    window.patchbay.cloudDownloads = async () => []
+    window.patchbay.recordedDIs = async () => []
+    window.patchbay.cloudDIInfo = async () => ({ duration_s: 2, lufs: -24, peak_dbfs: -19.7, peaks: [0.1, 0.05, 0.09] })
+  })
+  await resize(980, 716)
+  const transport = async view => {
+    await button(view).click()
+    const presets = view === 'Presets'
+    await page.locator('.xport-btn.rec:enabled').waitFor()
+    const panel = page.locator(presets ? '.cs-reference' : '.lvl-reference')
+    for (const selector of ['.xport-facts', '.xport-gain', '.cs-picker', '.xport-btn.rec', '.xport-btn.play', '.xport-tape', '.wave', '.inmeter', '.playhead']) {
+      assert.equal(await panel.locator(selector).count(), 1, view + ' missing ' + selector)
+    }
+    assert.equal(await panel.locator('.xport-foot, .xport-error').count(), 0)
+    assert.equal(await panel.locator('.xport-gain [role=slider]').getAttribute('aria-valuenow'), '0')
+    assert.doesNotMatch(await panel.innerText(), /Original DI level|Recorded at 0 dB/i)
+    if (process.env.PATCHBAY_TEST_SHOTS) {
+      await panel.screenshot({ path: join(process.env.PATCHBAY_TEST_SHOTS, view + '.png'), animations: 'disabled' })
+    }
+    return panel.evaluate(el => {
+      const rec = el.querySelector('.rec'), knob = el.querySelector('.knob')
+      const a = rec.getBoundingClientRect(), b = knob.getBoundingClientRect()
+      const style = getComputedStyle(rec)
+      return {
+        label: knob.getAttribute('aria-label'),
+        dot: getComputedStyle(rec.querySelector('.g')).color, text: style.color,
+        border: style.borderColor, glow: style.boxShadow, background: style.backgroundColor,
+        geometry: [a.width, a.height, b.width, b.height]
+      }
+    })
   }
+  const presets = await transport('Presets')
+  const leveling = await transport('Leveling')
+  assert.notEqual(leveling.glow, 'none')
+  assert.deepEqual(presets, leveling, 'Match the idle Leveling transport in Presets')
+  await resize(655, 473)
+  const source = page.locator('.xport').getByRole('button', { name: 'Source' })
+  for (const [name, peak] of [['Chords · Strat', '-19.7'], ['Dynamics · Les Paul', '-5.1']]) {
+    await source.click()
+    await page.getByRole('option').filter({ hasText: name }).click()
+    await page.locator('.xport-facts').filter({ hasText: peak + ' dBFS' }).waitFor()
+    assert.ok((await source.innerText()).includes(name))
+  }
+  await page.keyboard.press('p')
+  await page.locator('.xport.is-playing').waitFor()
+  await page.keyboard.press('p')
+  await page.locator('.xport.is-recorded').waitFor()
   await page.waitForSelector('.drw')
   await page.locator('.device-trigger').press('Enter')
   await page.locator('.device-list button').press('Enter')
@@ -294,7 +342,7 @@ async function check(page, app) {
   await button('Pause Chug').waitFor()
   await page.keyboard.press('Escape')
   await page.waitForSelector('.riff-preview', { state: 'detached' })
-  assert.equal(await source.inputValue(), 'Dynamics · Les Paul')
+  assert.ok((await source.innerText()).includes('Dynamics · Les Paul'))
   console.log('PASS linked bench preview and dismissal')
   const tableHeight = async h => {
     await resize(655, h)

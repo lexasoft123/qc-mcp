@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { releases } from '@shared/releases'
 import type { CloudStatus } from '@shared/types'
 import { Button, modalCoversApp, SegmentedControl, StatusDot, WindowButtons } from '@singz/ui'
-import { isMac, railText, regCount, sessionWord } from './derive.js'
+import { isLinked, isMac, railText, regCount, sessionWord } from './derive.js'
 import { useSnapshot, useToast, useUpdate } from './store.js'
 import { t, tn } from './i18n.js'
 import { Gear, Keyboard } from './components/Icons.js'
@@ -19,20 +19,24 @@ import { Prefs } from './modals/Prefs.js'
 import { Shortcuts } from './modals/Shortcuts.js'
 import { WhatsNew } from './modals/WhatsNew.js'
 import { matches, shortcut, typing } from './keys.js'
+import { CloudSampler } from './views/CloudSampler.js'
+import { Captures } from './views/Captures.js'
 import { Cloud } from './modals/Cloud.js'
 import { DeviceSelector } from './components/DeviceSelector.js'
 
-type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs' | 'midi' | 'phasing'
+type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs' | 'midi' | 'sampler' | 'captures' | 'phasing'
 
 /** Built per render: the labels follow the language. */
 const views = (): { value: View; label: string }[] => [
   { value: 'home', label: t('view.home') },
-  { value: 'console', label: t('view.console') },
+  { value: 'sampler', label: t('cloud.presets') },
+  { value: 'captures', label: t('view.captures') },
   { value: 'leveling', label: t('view.leveling') },
-  { value: 'setup', label: t('view.setup') },
-  { value: 'logs', label: t('view.logs') },
+  { value: 'phasing', label: t('view.phasing') },
   { value: 'midi', label: 'MIDI' },
-  { value: 'phasing', label: t('view.phasing') }
+  { value: 'console', label: t('view.console') },
+  { value: 'setup', label: t('view.setup') },
+  { value: 'logs', label: t('view.logs') }
 ]
 
 export function App(): React.JSX.Element {
@@ -43,8 +47,13 @@ export function App(): React.JSX.Element {
   const [phaseBusy, setPhaseBusy] = useState(false)
   const [phaseOpened, setPhaseOpened] = useState(false)
   useEffect(() => { if (view === 'phasing') setPhaseOpened(true) }, [view])
+  const connected = snap && isLinked(snap)
+  const allowCleanup = view !== 'sampler' && view !== 'leveling' && view !== 'midi' && view !== 'phasing'
+  useEffect(() => {
+    if (connected) void window.patchbay.cloudCleanup(allowCleanup).catch(() => {})
+  }, [connected, allowCleanup, snap?.daemon.startedAt, snap?.daemon.deviceId])
   const [prefs, setPrefs] = useState(false)
-  const [cloud, setCloud] = useState(false)
+  const [cloud, setCloud] = useState<{ signingIn: boolean; afterLogin?: () => void } | null>(null)
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null)
   const cloudStatusRevision = useRef(0)
   const [keysOpen, setKeysOpen] = useState(false)
@@ -54,10 +63,19 @@ export function App(): React.JSX.Element {
     if (notes === 'closed') versionButton.current?.focus()
   }, [notes])
 
+  function updateCloudStatus(status: CloudStatus): void {
+    cloudStatusRevision.current += 1
+    setCloudStatus(status)
+    if (cloud?.signingIn && status.authenticated && !status.error) {
+      cloud.afterLogin?.()
+      setCloud(null)
+    }
+  }
+
   useEffect(() => {
     const revision = ++cloudStatusRevision.current
     void window.patchbay.cloudStatus().then((status) => {
-      if (revision === cloudStatusRevision.current) setCloudStatus(status)
+      if (revision === cloudStatusRevision.current) updateCloudStatus(status)
     }).catch(() => {
       if (revision === cloudStatusRevision.current) {
         setCloudStatus({ authenticated: false, session_persisted: false, error: t('cloud.checkFailed') })
@@ -107,6 +125,16 @@ export function App(): React.JSX.Element {
   const cloudLabel = !cloudStatus ? t('cloud.checking')
     : cloudStatus.error ? t('cloud.statusUnavailable')
       : cloudStatus.authenticated ? t('cloud.signedIn') : t('cloud.signedOut')
+  function signIn(afterLogin?: () => void): void {
+    setCloud({ signingIn: true, afterLogin })
+  }
+
+  function expired(message: string): void {
+    cloudStatusRevision.current += 1
+    setCloudStatus({ authenticated: false, session_persisted: false, passwordSaved: cloudStatus?.passwordSaved, error: message })
+    signIn()
+  }
+
   const onWindows = document.body.classList.contains('win')
 
   if (!snap) {
@@ -150,10 +178,10 @@ export function App(): React.JSX.Element {
                   onClick={() => setKeysOpen(true)}>
             <Keyboard />
           </Button>
-          <Button size="sm" title={cloudLabel} aria-label={t('cloud.buttonStatus', { status: cloudLabel })}
-                  onClick={() => setCloud(true)}>
+          <Button size="sm" title={t('cloud.buttonStatus', { status: cloudLabel })} aria-label={t('cloud.buttonStatus', { status: cloudLabel })}
+                  onClick={() => setCloud({ signingIn: cloudStatus?.authenticated === false })}>
             <StatusDot tone={!cloudStatus ? 'idle' : cloudStatus.authenticated && !cloudStatus.error ? 'ok' : 'warn'} className="cloud-status-dot" />
-            <span className="tb-cloud-label">{t('cloud.button')}</span>
+            <span className="tb-cloud-label">{t(cloudStatus && !cloudStatus.authenticated ? 'cloud.signIn' : 'cloud.accountShort')}</span>
           </Button>
           <Button size="sm" icon title={t('prefs.open')} aria-label={t('prefs.open')} onClick={() => setPrefs(true)}>
             <Gear />
@@ -170,6 +198,9 @@ export function App(): React.JSX.Element {
           </div>
         )}
         {view === 'setup' && <Setup snap={snap} />}
+        {view === 'sampler' && <CloudSampler snap={snap} status={cloudStatus} signIn={signIn} expired={expired}
+          key={[snap.prefs.deviceId, snap.daemon.deviceId, snap.daemon.startedAt, snap.daemon.state, snap.device.serial].join('/')} />}
+        {view === 'captures' && <Captures key={cloudStatus?.email} status={cloudStatus} signIn={() => signIn()} expired={expired} />}
         {view === 'logs' && <Logs snap={snap} />}
         {view === 'midi' && <Midi snap={snap} key={[snap.prefs.deviceId, snap.daemon.deviceId,
           snap.daemon.startedAt, snap.daemon.state, snap.device.serial].join('/')} />}
@@ -206,10 +237,7 @@ export function App(): React.JSX.Element {
       )}
       {prefs && <Prefs snap={snap} onClose={() => setPrefs(false)} />}
       {keysOpen && <Shortcuts onClose={() => setKeysOpen(false)} />}
-      {cloud && <Cloud status={cloudStatus} onStatus={(status) => {
-        cloudStatusRevision.current += 1
-        setCloudStatus(status)
-      }} onClose={() => setCloud(false)} />}
+      {cloud && <Cloud status={cloudStatus} onStatus={updateCloudStatus} onClose={() => setCloud(null)} />}
 
       {toast && (
         <div className={toast.bad ? 'toast bad' : 'toast'} key={toast.id}>

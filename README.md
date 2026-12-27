@@ -147,14 +147,14 @@ in [app/README.md](app/README.md#connecting-an-ai-client).
 ## Cortex Cloud
 
 [Search from the terminal](docs/CORTEX-CLOUD.md#terminal-search) or use
-**Cloud** in Patchbay to browse captures and inspect preset details.
+**Presets** and **Captures** in Patchbay to browse the library.
 
 Cloud tools work over HTTPS without connecting the Quad Cortex. On macOS and
-Windows, click **Cloud** in Patchbay or run `qc-mcp cloud login` for a hidden
-password prompt. The password is discarded, and the encrypted session is
-available to MCP clients **even with Patchbay closed**. Use `qc-mcp cloud status`
-and `qc-mcp cloud logout` to inspect or remove it. On Linux, use
-`cloud_login(persist=False)` with the server's private environment configuration.
+Windows, click **Sign in** in Patchbay or run `qc-mcp cloud login` for a hidden
+password prompt. Linux supports terminal login with Secret Service. The encrypted
+session is available to MCP clients **even with Patchbay closed**. Patchbay can
+optionally save a password for [automatic sign-in](docs/CORTEX-CLOUD.md#sign-in).
+Use `qc-mcp cloud status` and `qc-mcp cloud logout` to inspect or remove the session.
 
 Use `cloud_search_presets`, `cloud_search_captures`, and `cloud_search_users` for
 discovery; `cloud_get_profile` and `cloud_get_product` for details.

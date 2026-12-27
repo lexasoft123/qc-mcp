@@ -5,6 +5,8 @@ the dB round trip, the clamp, the port -> param mapping and the write shape (sen
 import os
 import sys
 import unittest
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from qc_mcp import catalog, leveling  # noqa: E402
@@ -44,6 +46,53 @@ class FakeQC:
 
 
 class TestInputTrim(unittest.TestCase):
+    def test_temporary_recording_gain(self):
+        qc = FakeQC((20 / 72, 0.3))
+        recorder = Mock(state="idle", IDLE="idle")
+        recorder.arm.return_value = {"state": "armed"}
+        recorder.discard.return_value = {"state": "idle"}
+        recorder.stop.return_value = {"audio": "wave"}
+        with patch("qc_mcp.audio_io.sampler", return_value=recorder):
+            ops = leveling.measure_ops(SimpleNamespace(qc=qc), lambda _: None)
+            arm = ops["sample_arm"]
+            req = {"preview": True, "gain_db": 0}
+            self.assertEqual(arm(req)["confirm_gain_db"], 8)
+            self.assertEqual(arm(dict(req, confirmed_db=7))["confirm_gain_db"], 8)
+            for value in (float("nan"), 61, -13, "0"):
+                self.assertIn("error", arm(dict(req, gain_db=value)))
+            self.assertFalse(qc.writes)
+            recorder.arm.assert_not_called()
+            req["confirmed_db"] = 8
+            for stop in ("sample_discard", "cloud_take"):
+                self.assertEqual(arm(req)["state"], "armed")
+                self.assertEqual(leveling.read_input_level(qc)["db"], 0)
+                self.assertNotIn("error", ops[stop]({}))
+                self.assertEqual(leveling.read_input_level(qc)["db"], 8)
+                self.assertEqual(qc.levels[2], 0.3)
+            recorder.arm.side_effect = RuntimeError("audio unavailable")
+            self.assertIn("audio unavailable", arm(req)["error"])
+            self.assertEqual(leveling.read_input_level(qc)["db"], 8)
+            recorder.arm.side_effect = None
+            arm(req)
+            qc.levels[1] = 15 / 72
+            ops["sample_discard"]({})
+            self.assertEqual(leveling.read_input_level(qc)["db"], 3)
+
+    def test_restore_failure_preserves_the_take_and_allows_retry(self):
+        qc = FakeQC((20 / 72, 0.3))
+        recorder = Mock(state="idle", IDLE="idle")
+        recorder.stop.return_value = {"audio": "wave"}
+        recorder.discard.return_value = {"state": "idle"}
+        with patch("qc_mcp.audio_io.sampler", return_value=recorder):
+            ops = leveling.measure_ops(SimpleNamespace(qc=qc), lambda _: None)
+            ops["sample_arm"]({"preview": True, "gain_db": 0, "confirmed_db": 8})
+            with patch.object(qc, "read_message", return_value=None):
+                result = ops["cloud_take"]({})
+            self.assertEqual(result["audio"], "wave")
+            self.assertIn("8 dB", result["gain_warning"])
+            ops["sample_discard"]({})
+            self.assertEqual(leveling.read_input_level(qc)["db"], 8)
+
     def test_reads_the_measured_calibration(self):
         got = leveling.read_input_level(FakeQC(), 1)
         self.assertAlmostEqual(got["db"], 0.0, places=1)     # untouched default = 0 dB

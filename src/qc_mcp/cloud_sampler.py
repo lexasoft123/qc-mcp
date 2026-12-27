@@ -1,0 +1,452 @@
+"""Audition synced Cortex Cloud presets in the serialized Leveling service."""
+import base64
+from contextlib import closing, contextmanager
+import hashlib
+import json
+import sqlite3
+import threading
+import time
+import uuid
+
+from . import audio_io, autolevel, catalog, directory, preset_grids, riffs, telemetry, transfer
+from .transport import QCError
+from . import cloud_auth, cloud_session, protocol as P
+
+
+SYNC_TIMEOUT = 35
+PREVIEW_GRACE = 30
+
+
+def _stimulus(message):
+    import numpy as np
+
+    if "riff" in message:
+        if message["riff"] not in riffs.RECORDINGS:
+            raise ValueError("Choose a built-in guitar DI.")
+        return riffs.render(message["riff"])
+    channels = message.get("channels")
+    if not isinstance(channels, list) or len(channels) not in (1, 2):
+        raise ValueError("Expected mono or stereo DI audio.")
+    frames = 60 * audio_io.QC_RATE
+    if any(not isinstance(c, str) or not 0 < len(c) <= frames * 4 * 4 // 3 for c in channels):
+        raise ValueError("Expected up to 60 seconds of DI audio.")
+    data = np.column_stack([np.frombuffer(base64.b64decode(c, validate=True), "<f4") for c in channels])
+    if not np.isfinite(data).all() or np.max(np.abs(data)) > 1:
+        raise ValueError("DI samples must be finite and within full scale.")
+    return data
+
+
+def di_info(message):
+    return audio_io.sample_facts(_stimulus(message), audio_io.QC_RATE)
+
+
+def _restore(qc, original, scene, target_id, baseline):
+    active, _, dirty = qc.read_preset_status(with_scene=False)
+    if active == original:
+        return
+    if not active.get("is_downloads") or active.get("downloads_key") != target_id:
+        raise QCError("The selection changed. Left the new preset untouched.")
+    if getattr(qc, "_reamp_incomplete", False):
+        raise QCError("Check USB routing on the Quad Cortex before continuing.")
+    # Routing already verified the restored ports. Only a dirty preset needs
+    # another full grid read to distinguish user edits from temporary routing.
+    if dirty.is_dirty and (baseline is None or qc.get_current_preset() != baseline):
+        transfer._require_clean_reply(dirty)
+    qc.recall_verified(original["folder_key"], original["position"] or 0, original["is_factory"],
+                       downloads_key=original["downloads_key"], plugin_key=original["plugin_key"],
+                       expected_before=active)
+    current_scene = qc._active_scene()
+    autolevel.require_active(qc, original)
+    if current_scene != scene:
+        qc.confirm_scene(scene)
+
+
+def _grid(preset, live):
+    # Full readbacks use array positions. Model.column is for incremental edits.
+    lanes = []
+    for chain in preset.chains:
+        blocks = []
+        for slot, model in enumerate(chain.models):
+            if model.hash:
+                info = catalog.lookup(model.hash) or {}
+                block = {"slot": slot, "category": info.get("category_id"),
+                         "name": telemetry.capture_name(model) or info.get("name") or str(model.hash)}
+                # Local recall is authoritative. The directory can omit a capture used by the QC.
+                capture = telemetry._capture_file(model)
+                if capture and not directory.find_capture(live, capture[:64]):
+                    block["unlistedCapture"] = True
+                blocks.append(block)
+        lanes.append({"input": chain.in_portid, "output": chain.out_portid, "blocks": blocks,
+                      "splits": [[s.split, s.mix] for s in chain.split_control_points
+                                 if (s.split, s.mix) != (-1, -1)]})
+    return lanes
+
+
+def _downloads_snapshot(serial, entries=None):
+    """Display metadata only. Never populate the live directory or preview journal from disk."""
+    if not serial:
+        return []
+    path = cloud_session.default_session_path().with_name("downloads-v1.sqlite")
+    device = hashlib.sha256(serial.encode()).hexdigest()
+    try:
+        if entries is None and not path.is_file():
+            return []
+        if entries is not None:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path, timeout=0.1)) as db, db:
+            if entries is not None:
+                db.execute("CREATE TABLE IF NOT EXISTS downloads (device TEXT PRIMARY KEY, products TEXT)")
+                db.execute("INSERT OR REPLACE INTO downloads VALUES (?,?)",
+                           (device, json.dumps(list(entries.values()))))
+                return
+            row = db.execute("SELECT products FROM downloads WHERE device=?", (device,)).fetchone()
+            products = json.loads(row[0]) if row else []
+            if isinstance(products, list) and all(
+                isinstance(p, dict) and isinstance(p.get("productId"), str) and isinstance(p.get("name"), str)
+                and all(p.get(k) is None or isinstance(p[k], str) for k in ("authorUsername", "creatorVersion", "description"))
+                and isinstance(p.get("tags"), list) and all(isinstance(t, str) for t in p["tags"])
+                and (p.get("deviceDate") is None or type(p["deviceDate"]) is int)
+                and p.keys() <= {"productId", "name", "authorUsername", "creatorVersion", "deviceDate", "tags", "description"}
+                for p in products
+            ):
+                return products
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        pass
+    return []
+
+
+class Sampler:
+    def __init__(self, qc, emit):
+        self.emit = emit
+        self.qc = qc
+        self.entries = {}
+        self.live = None
+        self.live_until = 0
+        self.live_serial = None
+        self.collect_at = float("inf")
+        self.protected_until = {}
+
+    def cleanup(self, message):
+        # Pausing or changing DIs leaves the device queue idle, but the audition is still open.
+        self.collect_at = time.monotonic() + PREVIEW_GRACE if message.get("enabled") is True else float("inf")
+        return {}
+
+    @contextmanager
+    def _journal(self):
+        serial = self.qc._cached_version().device_serial_number
+        if not serial:
+            raise QCError("No verified QC identity for temporary downloads.")
+        path = cloud_session.default_session_path().with_name(
+            "previews-" + hashlib.sha256(serial.encode()).hexdigest() + ".sqlite")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS previews (id TEXT PRIMARY KEY, queued REAL, stamp INTEGER, name TEXT)")
+            yield db
+
+    def _folder(self):
+        folders = [f for f in self.live["presets"] if f["is_downloads"]]
+        if len(folders) != 1 or folders[0].get("key") != "cloud-0-1" or folders[0].get("is_factory"):
+            raise QCError("Cannot confirm the Downloads folder on this device.")
+        return folders[0]
+
+    def _mark_previews(self):
+        # Bind a new arrival to its first observed revision, never to a later replacement.
+        with self._journal() as db:
+            for key, queued, stamp, name in db.execute("SELECT * FROM previews").fetchall():
+                p = self.entries.get(key)
+                if stamp is None and time.time() - queued < 86400:
+                    if not p or not p.get("deviceDate"):
+                        continue
+                    stamp, name = p["deviceDate"], p["name"]
+                    db.execute("UPDATE previews SET stamp=?, name=? WHERE id=?", (stamp, name, key))
+                if p and stamp and (stamp, name) == (p.get("deviceDate"), p["name"]):
+                    p["temporary"] = True
+                    self.protected_until.setdefault(key, time.monotonic() + PREVIEW_GRACE)
+                else:
+                    db.execute("DELETE FROM previews WHERE id=?", (key,))
+
+    def collect_idle(self):
+        """One verified removal per idle turn on the same worker as recall and restore."""
+        now = time.monotonic()
+        if now < self.collect_at:
+            return
+        self.collect_at = now + 10
+        with self._journal() as db:
+            keys = [row[0] for row in db.execute("SELECT id FROM previews ORDER BY queued")]
+        if not keys:
+            self.collect_at = float("inf")
+            self.protected_until.clear()
+            return
+        recorder = audio_io.sampler()
+        if recorder.state in (recorder.ARMED, recorder.RECORDING) or getattr(self.qc, "_reamp_incomplete", False):
+            return
+        if any(key not in self.entries for key in keys):
+            # A cancelled transfer may have arrived after the renderer stopped waiting.
+            self.downloads({"refresh": True}, preview=True)
+        eligible = [key for key in keys if self.protected_until.get(key, 0) <= now
+                    and self.entries.get(key, {}).get("temporary")]
+        if not eligible:
+            return
+        active = autolevel.require_active(self.qc).get("downloads_key")
+        for key in eligible:
+            if key == active:
+                continue
+            self.protected_until[key] = now + PREVIEW_GRACE
+            transfer._require_clean_destination(self.qc)
+            self.manage({"action": "remove", "product_id": key, "confirm": True})
+            self.emit({"event": "cloudCollected", "productId": key})
+            self.collect_at = time.monotonic() + 1
+            return
+
+    def downloads(self, message, *, preview=False):
+        serial = self.qc._cached_version().device_serial_number
+        if message.get("snapshot"):
+            products = _downloads_snapshot(serial)
+            preset_grids.attach(products, serial=serial)
+            return {"products": products}
+        if (self.live is None or message.get("refresh") or serial != self.live_serial
+                or time.monotonic() >= self.live_until):
+            previous = self.live if serial == self.live_serial else None
+            self.live = None
+            self.entries = {}
+            opts = {"downloads_only": True, "timeout_ms": 4500} if preview else {}
+            live = self.qc.list_directory(strict=True, omit_factory_content=True, **opts)
+            if preview and previous:
+                # Only the presets were requested. Keep capture names for grid readback.
+                live = {**previous, "presets": live["presets"]}
+            if serial != self.qc._cached_version().device_serial_number:
+                raise QCError("The connected Quad Cortex changed. Refresh Downloads.")
+            if not any(f["is_downloads"] for f in live.get("presets", [])):
+                raise QCError("No directory response. Refresh the Quad Cortex downloads.")
+            self.entries = {
+                f["cloud_id"]: {"productId": f["cloud_id"], "name": f["name"],
+                                "authorUsername": f.get("author"), "creatorVersion": f.get("version"),
+                                "deviceDate": f.get("date_ms"), "tags": f.get("tags", []),
+                                "description": f.get("description", "")}
+                for folder, f in directory.iter_files(live, "presets")
+                if folder["is_downloads"] and f.get("cloud_id") and f.get("name")
+            }
+            if serial:
+                _downloads_snapshot(serial, self.entries)
+                self._mark_previews()
+            self.live = live
+            self.live_serial = serial
+            self.live_until = time.monotonic() + 60
+        products = [dict(p) for p in self.entries.values()]
+        preset_grids.attach(products, serial=serial)
+        return {"products": products}
+
+    def _readback(self, key, preset):
+        grid = _grid(preset, self.live)
+        serial = self.qc._cached_version().device_serial_number
+        if serial:
+            preset_grids.save(key, grid, self.entries[key].get("deviceDate"), serial=serial)
+        return grid
+
+    def _prepare(self, key, message):
+        cancel = message.get("_cancel") or threading.Event()
+        qc = self.qc
+        serial = qc._cached_version().device_serial_number
+        if not serial or (self.live_serial is not None and serial != self.live_serial):
+            raise QCError("The connected Quad Cortex changed. Refresh Downloads.")
+
+        def phase(value):
+            self.emit({"event": "cloudPreview", "productId": key, "phase": value})
+
+        def refresh():
+            result = self.downloads({"refresh": True}, preview=True)
+            if self.live_serial != serial:
+                raise QCError("The connected Quad Cortex changed. Refresh Downloads.")
+            matches = [f for f in self._folder()["files"] if key in (f["key"], f["cloud_id"])]
+            if matches and (len(matches) != 1 or key not in self.entries or matches[0]["key"] != key):
+                raise QCError("Could not verify the preset in QC Downloads.")
+            return result
+
+        stopped = {"products": []}
+        phase("checking")
+        if cancel.is_set():
+            return stopped
+        original = autolevel.require_active(qc)
+        result = refresh()
+        if cancel.is_set():
+            return stopped
+        if key in self.entries:
+            autolevel.require_active(qc, original)
+            return result
+        audio_io.find_device(device_id=qc.device_id)
+        transfer._require_clean_destination(qc)
+        phase("requesting")
+        client = cloud_auth._client(timeout=6)
+        with self._journal() as db:
+            if not db.execute("SELECT 1 FROM previews WHERE id=?", (key,)).fetchone():
+                if cloud_auth.queue_preset(client, key, temporary=True, absent_on_qc=True, cancel=cancel):
+                    db.execute("INSERT INTO previews VALUES (?, ?, NULL, NULL)", (key, time.time()))
+        if cancel.is_set():
+            return stopped
+        result = refresh()
+        if key not in self.entries and not cancel.is_set():
+            phase("syncing")
+            transfer._require_clean_destination(qc)
+            autolevel.require_active(qc, original)
+            if qc._cached_version().device_serial_number != serial:
+                raise QCError("The connected Quad Cortex changed. Refresh Downloads.")
+            if cancel.is_set():
+                return stopped
+            name = "ProcessDownloadsQueue"
+            qc.send(name, P.message_class(name)(action=P.ACTION["UPDATE"],
+                                                request_id=qc.next_request_id(), type=0))
+            deadline = time.monotonic() + SYNC_TIMEOUT
+            delay = .25
+            while time.monotonic() < deadline:
+                if cancel.wait(delay):
+                    return stopped
+                result = refresh()
+                if key in self.entries:
+                    break
+                if delay == .25:
+                    phase("waiting")
+                    delay = .65
+        if cancel.is_set():
+            return stopped
+        if key in self.entries:
+            autolevel.require_active(qc, original)
+        return result
+
+    def manage(self, message):
+        key = message["product_id"]
+        action = message["action"]
+        if (str(uuid.UUID(key)) != key or action not in {"prepare", "keep", "remove"}
+                or message.get("confirm") is not True):
+            raise QCError("Invalid preview request.")
+        if action == "keep":
+            with self._journal() as db:
+                db.execute("DELETE FROM previews WHERE id=?", (key,))
+            if key in self.entries:
+                self.entries[key].pop("temporary", None)
+            self.protected_until.pop(key, None)
+            return self.downloads({})
+
+        if action == "prepare":
+            result = self._prepare(key, message)
+            if self.entries.get(key, {}).get("temporary"):
+                self.protected_until[key] = time.monotonic() + PREVIEW_GRACE
+            return result
+        prior = self.entries.get(key)
+        serial = self.live_serial
+        self.downloads({"refresh": True}, preview=True)
+        folder = self._folder()
+        files = [f for f in folder["files"] if key in (f["key"], f["cloud_id"])]
+        p = self.entries.get(key)
+        if (not serial or self.live_serial != serial or not prior or not prior.get("temporary")
+                or prior != p or len(files) != 1 or files[0]["key"] != key or files[0]["cloud_id"] != key
+                or files[0].get("is_readonly")):
+            raise QCError("Preview changed or was not temporary. Nothing removed.")
+        qc = self.qc
+        version = qc.read_message("Version", strict=True)
+        if not version or version.device_serial_number != serial or qc._cached_version().device_serial_number != serial:
+            raise QCError("Cannot confirm the original Quad Cortex.")
+        if autolevel.require_active(qc).get("downloads_key") == key:
+            raise QCError("Select another preset on the Quad Cortex before removing this preview.")
+        # One exact file key. Never send a folder-only DELETE or delete dependencies.
+        msg = P.message_class("File")(action=P.ACTION["DELETE"], type=0,
+                                      request_id=qc.next_request_id(), delete_from_library=False)
+        msg.folder.key = folder["key"]
+        msg.folder.is_downloads = True
+        msg.folder.files.add(key=key)
+        before = set(self.entries)
+        qc.request("File", msg, strict=True, timeout_ms=5000)
+        result = self.downloads({"refresh": True}, preview=True)
+        self._folder()
+        if self.live_serial != serial or set(self.entries) != before - {key}:
+            raise QCError("Removal not confirmed. Check Downloads on the QC before retrying.")
+        self.protected_until.pop(key, None)
+        return result
+
+    def _check(self, key):
+        qc = self.qc
+        if (key not in self.entries or self.live is None
+                or self.live_serial != qc._cached_version().device_serial_number):
+            raise QCError("Sync this preset to Quad Cortex Downloads and refresh first.")
+        if getattr(qc, "_reamp_incomplete", False):
+            raise QCError("Previous reamp routing was not restored. Check the device.")
+        recorder = audio_io.sampler()
+        if recorder.state in (recorder.ARMED, recorder.RECORDING):
+            raise QCError("Stop recording in Leveling before previewing a preset.")
+
+    @contextmanager
+    def _activate(self, key, *, temporary):
+        qc = self.qc
+        original, scene, dirty = qc.read_preset_status()
+        if not (qc._is_local_pointer(original) or original["downloads_key"] or original["plugin_key"]):
+            raise QCError("Cannot restore this preset. Select a saved preset first.")
+        transfer._require_clean_reply(dirty)
+        autolevel.require_active(qc, original)
+        baseline = None
+        keep = False
+        try:
+            if original["is_downloads"] and original["downloads_key"] == key:
+                baseline, target = qc.get_current_preset(), original
+            else:
+                baseline, target = qc.recall_verified(downloads_key=key)
+            if baseline is None or not any(m.hash for ch in baseline.chains for m in ch.models):
+                raise QCError("Empty preset. Check Downloads and refresh before retrying.")
+            yield baseline, target
+            keep = not temporary
+        finally:
+            if self.entries.get(key, {}).get("temporary"):
+                self.protected_until[key] = time.monotonic() + PREVIEW_GRACE
+            if not keep:
+                try:
+                    if temporary:
+                        self.emit({"event": "reamp", "phase": "restore"})
+                finally:
+                    _restore(qc, original, scene, key, baseline)
+
+    def open(self, message):
+        key = message["product_id"]
+        self._check(key)
+        with self._activate(key, temporary=False) as (preset, _):
+            return {"grid": self._readback(key, preset)}
+
+    def reamp(self, message):
+        import numpy as np
+
+        qc = self.qc
+        key = message["product_id"]
+        cancel = message["_cancel"]
+        self._check(key)
+        stim = _stimulus(message)
+        audio_io.find_device(device_id=qc.device_id)
+        if cancel.is_set():
+            return {"cancelled": True}
+        self.emit({"event": "reamp", "phase": "recall"})
+        with self._activate(key, temporary=True) as (baseline, target):
+            if cancel.is_set():
+                return {"cancelled": True}
+            head, tail = autolevel.measurement_rows_from_grid(baseline)
+            if cancel.is_set():
+                return {"cancelled": True}
+            with autolevel.reamp_routing(qc, in_row=head, out_row=tail, expected=target, preview=True):
+                if cancel.is_set():
+                    return {"cancelled": True}
+                self.emit({"event": "reamp", "phase": "record"})
+                played = message.get("_played")
+
+                def send(block, last):
+                    self.emit({"event": "reampAudio", "request": message["id"], "last": last,
+                               "pcm": base64.b64encode(block.astype("<f4", copy=False)).decode("ascii")})
+
+                args = {"monitor": send} if played is not None else {}
+                wet, rate = audio_io.play_and_record(stim, device_id=qc.device_id, cancel=cancel, **args)
+                # Keep the QC selected until the player's last scheduled block finishes.
+                if played is not None:
+                    deadline = time.monotonic() + 5
+                    while not cancel.is_set() and not played.wait(0.05):
+                        if time.monotonic() >= deadline:
+                            raise QCError("Preview playback did not finish. Check your audio output.")
+
+        if cancel.is_set():
+            return {"cancelled": True}
+        if not np.isfinite(wet).all() or not np.any(wet):
+            raise QCError("No usable USB 5/6 return. Check the preset and microphone permission.")
+        return {"audio": audio_io.encoded_wav(wet, rate), "grid": self._readback(key, baseline)}

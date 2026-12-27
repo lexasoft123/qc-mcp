@@ -176,6 +176,23 @@ def test_stop_trims_saves_and_reports():
     assert res["duration_s"] <= expected + 0.01, (res["duration_s"], expected)
 
 
+def test_preview_centers_either_single_input_and_preserves_two_active_inputs():
+    _need_numpy()
+    import base64
+    import io
+    import soundfile as sf
+    for pair, expected in [((0.125, 0.0005), [0.125]), ((0.0005, -0.25), [-0.25]),
+                           ((0.125, -0.25), [0.125, -0.25])]:
+        s, mk = _fresh_sampler(None)
+        s.arm()
+        mk["stream"].pump(np.tile(np.array(pair, dtype="float32"), (BLOCK, 1)))
+        wav = s.stop(preview=True)["audio"]
+        samples, rate = sf.read(io.BytesIO(base64.b64decode(wav)), always_2d=True)
+        assert rate == RATE
+        assert samples.shape == (BLOCK, len(expected)), samples.shape
+        np.testing.assert_array_equal(samples[BLOCK // 2], expected)
+
+
 def test_stop_with_nothing_recorded_reports_an_error():
     _need_numpy()
     s, mk = _fresh_sampler(None)

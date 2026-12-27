@@ -455,9 +455,10 @@ MCP `get_io_settings`.
 - **Bridge mode** (share the session so the app + MCP run simultaneously): the
   interposer exposes two FIFOs — `QC_INJECT` (MCP → device: 129-byte reports) and
   `QC_OUT` (device → MCP: `[uint16 LE len][report]` mirror of every input report).
-  Injected frames are **queued and flushed only at a message boundary** (after a
-  LAST/SINGLE report, from inside the app's own `SetReport`) so they never interleave
-  the app's multi-chunk messages; the interposer **ignores SIGPIPE** so an MCP
+  Injected frames are **queued and flushed only at a message boundary**. The app
+  and FIFO writer share a lock. Between app messages, a complete injection can
+  go out immediately. During an app message it waits for the app's LAST report.
+  Close and unregister discard pending frames. The interposer **ignores SIGPIPE** so an MCP
   disconnect can't kill the app. MCP side: `bridge.py` (`FifoBridge`, a drop-in for
   the IOKit transport) + `QuadCortex(bridge=True)` (no handshake/heartbeat — the app
   provides them). Launch with `interceptor/run-bridge.sh`; enable in the server with

@@ -15,11 +15,12 @@ import * as logs from './logs.js'
 import * as session from './session.js'
 import * as state from './state.js'
 import * as updater from './updater.js'
+import { recordings } from './recordings.js'
 import { JsonService, Leveling } from './leveling.js'
 import { IS_MAC } from './paths.js'
 import { findPython } from './system.js'
 import { t } from '../shared/i18n/index.js'
-import { cloudAuth, cloudPresetDetails, searchCloud } from './cloud.js'
+import { cloudAuth, forgetCloudPassword, cloudPresetDetails, queueCloudPreset, searchCloud } from './cloud.js'
 
 let win: BrowserWindow | null = null
 let ticker: NodeJS.Timeout | null = null
@@ -31,8 +32,34 @@ function stopMonitor(): void {
 }
 let changingDevice = false
 let phasing = false
+let rendering: Promise<unknown> | null = null
 
-function stopBench(): void {
+async function cancelPreview(): Promise<void> {
+  const request = rendering
+  if (!request) return
+  if (leveling?.running) void leveling.cancel().catch(() => {})
+  await request.catch(() => {})
+}
+
+// Wait for Input 1 restoration before closing the daemon that carries the write.
+let gainOwner: Leveling | null = null
+let restoring: Promise<void> | null = null
+async function releaseGain(): Promise<void> {
+  if (restoring) return restoring
+  const service = gainOwner
+  if (!service) return
+  if (!service.running) { gainOwner = null; return }
+  restoring = service.sampleDiscard().then(result => {
+    if (result.gain_warning || result.error) console.warn(result.gain_warning || result.error)
+  }).catch(() => console.warn('Check the QC input gain after disconnecting.')).finally(() => {
+    if (gainOwner === service) gainOwner = null
+    restoring = null
+  })
+  return restoring
+}
+
+async function stopBench(): Promise<void> {
+  await releaseGain()
   leveling?.stop()
   leveling = null
 }
@@ -126,6 +153,12 @@ function create(): void {
   // chaining does not catch that. Harmless while every emit() came from a
   // renderer call, fatal once the updater started pushing on a timer.
   win.webContents.on('render-process-gone', stopMonitor)
+  win.webContents.on('render-process-gone', cancelPreview)
+  win.webContents.on('did-start-loading', cancelPreview)
+  win.on('closed', cancelPreview)
+  win.webContents.on('render-process-gone', () => { void releaseGain() })
+  win.webContents.on('did-start-loading', () => { void releaseGain() })
+  win.on('closed', () => { void releaseGain() })
   win.webContents.on('did-start-loading', stopMonitor)
   win.on('close', (event) => { if (phasing) event.preventDefault() })
   win.on('closed', () => { stopMonitor(); win = null })
@@ -166,11 +199,106 @@ function handlers(): void {
   ipcMain.handle('cloud:search', (event, category: unknown, query: unknown, page: unknown) => {
     if (!trustedSender(event)) return { error: denied.error }
     if ((category !== 'presets' && category !== 'captures') ||
-        typeof query !== 'string' || !query.trim() || query.length > 120 || query.includes('\0') ||
+        typeof query !== 'string' || (category === 'captures' && !query.trim()) || query.length > 120 || query.includes('\0') ||
         typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1000) {
       return { error: 'Invalid Cloud search.' }
     }
     return searchCloud(state.getPaths(), category, query.trim(), page)
+  })
+  ipcMain.handle('cloud:cleanup', async (event, enabled: unknown) => {
+    if (!trustedSender(event) || typeof enabled !== 'boolean') throw new Error(denied.error)
+    await bench().call('cloud_cleanup', { enabled })
+  })
+  ipcMain.handle('cloud:downloads', async (event, refresh: unknown) => {
+    if (!trustedSender(event) || (typeof refresh !== 'boolean' && refresh !== 'snapshot')) throw new Error(denied.error)
+    const request = refresh === 'snapshot' ? { snapshot: true } : { refresh }
+    return (await bench().call('cloud_downloads', request, 90000)).products
+  })
+  ipcMain.handle('cloud:manage', async (event, id: unknown, action: unknown, confirm: unknown) => {
+    if (!trustedSender(event) || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || confirm !== true ||
+        (action !== 'prepare' && action !== 'keep' && action !== 'remove')) throw new Error(denied.error)
+    const service = bench()
+    if (rendering || service.busy) throw new Error(t('device.switchBusy'))
+    const request = service.call('cloud_manage', { product_id: id, action, confirm }, 150000)
+    rendering = request
+    try { return (await request).products } finally { rendering = null }
+  })
+  ipcMain.handle('cloud:open', async (event, id: unknown) => {
+    if (!trustedSender(event) || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id)) throw new Error(denied.error)
+    const service = bench()
+    if (rendering || service.busy) throw new Error(t('device.switchBusy'))
+    const request = service.call('cloud_open', { product_id: id }, 60000)
+    rendering = request
+    try { return (await request).grid } finally { rendering = null }
+  })
+  const takes = recordings(join(app.getPath('userData'), 'recorded-dis'))
+  async function editTake(id: unknown, value: string | null) {
+    if (typeof id !== 'string') throw new Error(t('cs.editFailed'))
+    const name = await takes.edit(id, value)
+    // Presets can edit the reference while the Leveling view is unmounted.
+    if (leveling?.running) {
+      const path = name === null ? null : await takes.pathFor(id)
+      // The disk edit has already succeeded even if the bench disconnects.
+      await leveling.call('use_riff', { name: 'di:' + id, path, if_loaded: true })
+        .catch(() => console.warn('Could not refresh the active Leveling recording'))
+    }
+    return name
+  }
+  ipcMain.handle('di:list', event => {
+    if (!trustedSender(event)) throw new Error(denied.error)
+    return takes.list()
+  })
+  ipcMain.handle('di:rename', (event, id: unknown, name: unknown) => {
+    if (!trustedSender(event) || typeof name !== 'string') throw new Error(t('cs.invalidTake'))
+    return editTake(id, name)
+  })
+  ipcMain.handle('di:delete', async (event, id: unknown, confirm: unknown) => {
+    if (!trustedSender(event) || confirm !== true) throw new Error(t('cs.editFailed'))
+    await editTake(id, null)
+  })
+  ipcMain.handle('cloud:take', async event => {
+    if (!trustedSender(event)) throw new Error(denied.error)
+    const result = await bench().call('cloud_take', {}, 30000)
+    if (!result.gain_warning && !result.error) gainOwner = null
+    if (typeof result.audio !== 'string') throw new Error(String(result.error || t('preview.invalid')))
+    const bytes = Buffer.from(result.audio, 'base64')
+    const gainWarning = result.gain_warning
+    try { return { ...await takes.save(bytes), gainWarning } } catch {
+      // Keep the performance playable even if the disk is full.
+      return { id: null, name: t('cs.unsavedTake'), gainWarning, audio: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }
+    }
+  })
+  function validDI(di: unknown): di is string | Float32Array[] {
+    return typeof di === 'string' ? di.length <= 60 :
+      Array.isArray(di) && (di.length === 1 || di.length === 2) &&
+      di.every(ch => ch instanceof Float32Array && ch.length > 0 && ch.length <= 60 * 48000)
+  }
+  ipcMain.handle('cloud:di-info', (event, di: unknown) => {
+    if (!trustedSender(event) || !validDI(di)) throw new Error(t('preview.invalid'))
+    return bench().cloudDIInfo(di)
+  })
+  ipcMain.handle('cloud:reamp', async (event, id: unknown, di: unknown) => {
+    if (!trustedSender(event) || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id) || !validDI(di)) {
+      throw new Error(t('preview.invalid'))
+    }
+    const service = bench()
+    if (rendering || service.busy) throw new Error(t('device.switchBusy'))
+    rendering = service.cloudReamp(id, di)
+    try { return await rendering } finally { rendering = null }
+  })
+  ipcMain.on('cloud:played', (event, request: unknown) => {
+    if (trustedSender(event) && rendering && leveling?.running && Number.isSafeInteger(request)) {
+      void leveling.call('cloud_played', { request }).catch(() => {})
+    }
+  })
+  ipcMain.handle('cloud:cancel', (event) => {
+    if (trustedSender(event)) return cancelPreview()
+  })
+  ipcMain.handle('cloud:queue', (event, productId: unknown) => {
+    if (!trustedSender(event) || typeof productId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(productId)) {
+      return { error: denied.error }
+    }
+    return queueCloudPreset(state.getPaths(), productId)
   })
   ipcMain.handle('cloud:preset-details', (event, productId: unknown) => {
     if (!trustedSender(event)) return { error: denied.error }
@@ -179,14 +307,42 @@ function handlers(): void {
     }
     return cloudPresetDetails(state.getPaths(), productId)
   })
-  ipcMain.handle('cloud:status', (event) => trustedSender(event) ? cloudAuth(state.getPaths(), 'status') : denied)
-  ipcMain.handle('cloud:logout', (event) => trustedSender(event) ? cloudAuth(state.getPaths(), 'logout') : denied)
-  ipcMain.handle('cloud:login', (event, email: unknown, password: unknown) => {
+  // Coalesce startup and window-open checks. Never loop on a rejected password.
+  let resume = true
+  let checking: ReturnType<typeof cloudAuth> | undefined
+  ipcMain.handle('cloud:status', (event) => {
     if (!trustedSender(event)) return denied
-    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password || email.length > 320 || password.length > 4096) {
+    return checking ??= cloudAuth(state.getPaths(), resume ? 'resume' : 'status')
+      .then(result => {
+        if (!result.authenticated && result.passwordSaved) resume = false
+        return result
+      }).finally(() => { checking = undefined })
+  })
+  ipcMain.handle('cloud:autofill', event => {
+    if (process.platform !== 'darwin' || !trustedSender(event) || !win || !event.senderFrame) return
+    Menu.buildFromTemplate([{ role: 'paste' }, { role: 'selectAll' }])
+      .popup({ window: win, frame: event.senderFrame })
+  })
+  ipcMain.handle('cloud:forget', async event => {
+    if (!trustedSender(event)) return denied
+    await checking
+    return forgetCloudPassword(state.getPaths())
+  })
+  ipcMain.handle('cloud:logout', async event => {
+    if (!trustedSender(event)) return denied
+    resume = false
+    await checking
+    return cloudAuth(state.getPaths(), 'logout')
+  })
+  ipcMain.handle('cloud:login', async (event, email: unknown, password: unknown, savePassword: unknown = false) => {
+    if (!trustedSender(event)) return denied
+    if (typeof savePassword !== 'boolean' || typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password || email.length > 320 || password.length > 4096) {
       return { authenticated: false, session_persisted: false, error: 'Enter your Cortex Cloud email address and password.' }
     }
-    return cloudAuth(state.getPaths(), 'login', { email: email.trim(), password })
+    await checking
+    const result = await cloudAuth(state.getPaths(), 'login', { email: email.trim(), password, savePassword })
+    resume = result.authenticated && savePassword && !result.error
+    return result
   })
   ipcMain.handle('monitor:driver', async event => {
     if (!IS_MAC || !app.isPackaged || !trustedSender(event)) throw new Error(t('midi.denied'))
@@ -309,7 +465,8 @@ function handlers(): void {
   // nobody had thought about left the app describing a session it did not have.
   const pursue = async (goal: Goal, mode?: Mode): Promise<Snapshot> => {
     if (changingDevice || phasing) return state.current() ?? state.refresh()
-    if (goal === 'disconnect' || goal === 'take-over') stopBench()
+    if (rendering) throw new Error(t('device.switchBusy'))
+    if (goal === 'disconnect' || goal === 'take-over') await stopBench()
     if (goal === 'disconnect') stayDisconnected = true
     if (goal === 'connect' || goal === 'take-over') {
       stayDisconnected = false
@@ -348,7 +505,7 @@ function handlers(): void {
       if (snap.daemon.state === 'starting' || leveling?.busy) throw new Error(t('device.switchBusy'))
       if (snap.daemon.state === 'running') {
         if (snap.daemon.external) throw new Error(t('device.detachFirst'))
-        stopBench()
+        await stopBench()
         await state.getDaemon().stop()
         reconnect = true
       }
@@ -392,12 +549,12 @@ function handlers(): void {
   ipcMain.handle('cortex:launch', () => pursue('show-app'))
   ipcMain.handle('cortex:focus', () => pursue('show-app'))
   ipcMain.handle('cortex:quit', async () => {
-    if (phasing) throw new Error(t('device.switchBusy'))
+    if (rendering || phasing) throw new Error(t('device.switchBusy'))
     // Quitting the app under a bridge session kills the session's transport and
     // leaves a daemon holding a dead FIFO. Take the session down first.
     const snap = state.current() ?? (await state.refresh())
     if (snap.daemon.state === 'running' && snap.daemon.session === 'bridge') {
-      stopBench()
+      await stopBench()
       // Quitting the app is the user asking for the session to end, so hold it
       // ended — otherwise autoconnect relaunches the very app they just quit.
       stayDisconnected = true
@@ -450,7 +607,7 @@ function handlers(): void {
 
   // ── the leveling bench ────────────────────────────────────────────────
   ipcMain.handle('leveling:start', () => { bench().start() })
-  ipcMain.handle('leveling:stop', () => { if (!phasing) stopBench() })
+  ipcMain.handle('leveling:stop', async () => { if (phasing) return; await cancelPreview(); await stopBench() })
   const phase = async (op: string, args: Record<string, string>) => {
     const service = bench()
     if (phasing || service.busy || session.busy()) throw new Error(t('device.switchBusy'))
@@ -476,17 +633,42 @@ function handlers(): void {
   ipcMain.handle('leveling:dsp', () => bench().call('dsp'))
   ipcMain.handle('leveling:meter', (_e, on: boolean) => bench().meter(on))
   ipcMain.handle('leveling:audio', () => bench().audio())
-  ipcMain.handle('leveling:sampleArm', (_e, o) => bench().sampleArm(o ?? {}))
+  ipcMain.handle('leveling:sampleArm', async (event, o) => {
+    if (!trustedSender(event)) throw new Error(denied.error)
+    if (restoring) throw new Error(t('device.switchBusy'))
+    const service = bench()
+    if (o?.confirmedDb !== undefined) gainOwner = service
+    try {
+      const result = await service.sampleArm(o ?? {})
+      if (result.confirm_gain_db !== undefined) gainOwner = null
+      if (result.error) await releaseGain()
+      return result
+    } catch (error) {
+      await releaseGain()
+      throw error
+    }
+  })
   ipcMain.handle('leveling:sampleStatus', () => bench().sampleStatus())
   ipcMain.handle('leveling:sampleInfo', () => bench().sampleInfo())
   ipcMain.handle('leveling:sampleStop', () => bench().sampleStop())
-  ipcMain.handle('leveling:sampleDiscard', () => bench().sampleDiscard())
+  ipcMain.handle('leveling:sampleDiscard', async () => {
+    const result = await bench().sampleDiscard()
+    if (!result.gain_warning && !result.error) gainOwner = null
+    return result
+  })
   ipcMain.handle('leveling:measure', (_e, perceived?: boolean) => bench().measure(perceived))
   ipcMain.handle('leveling:autolevel', (_e, o) => bench().autolevel(o ?? {}))
   ipcMain.handle('leveling:applyTrim', (_e, o) => bench().applyTrim(o))
   ipcMain.handle('leveling:cancel', () => bench().cancel())
-  ipcMain.handle('leveling:riffs', () => bench().riffs())
-  ipcMain.handle('leveling:useRiff', (_e, name: string) => bench().useRiff(name))
+  ipcMain.handle('leveling:riffs', async event => {
+    if (!trustedSender(event)) throw new Error(denied.error)
+    return { ...await bench().riffs(), takes: await takes.names() }
+  })
+  ipcMain.handle('leveling:useRiff', async (event, name: unknown) => {
+    if (!trustedSender(event) || typeof name !== 'string') throw new Error(denied.error)
+    const path = name.startsWith('di:') ? await takes.pathFor(name.slice(3)) : undefined
+    return bench().useRiff(name, path)
+  })
   ipcMain.handle('leveling:samplePlay', () => bench().samplePlay())
   ipcMain.handle('leveling:sampleStopPlay', () => bench().sampleStopPlay())
   ipcMain.handle('leveling:revertLevels', () => bench().revertLevels())
@@ -494,8 +676,10 @@ function handlers(): void {
   ipcMain.handle('leveling:measureScenes', (_e, o) => bench().measureScenes(o ?? {}))
   ipcMain.handle('leveling:levelScenes', (_e, o) => bench().levelScenes(o ?? {}))
   ipcMain.handle('leveling:inputLevel', (_e, port?: number) => bench().inputLevel(port))
-  ipcMain.handle('leveling:setInputLevel', (_e, db: number, port?: number) =>
-    bench().setInputLevel(db, port))
+  ipcMain.handle('leveling:setInputLevel', (event, db: number, port?: number) => {
+    if (!trustedSender(event) || !Number.isFinite(db)) throw new Error(denied.error)
+    return bench().setInputLevel(db, port)
+  })
 
   ipcMain.handle('window:isMaximized', () => Boolean(win?.isMaximized()))
   ipcMain.on('window:minimize', () => win?.minimize())
@@ -570,7 +754,7 @@ async function tick(): Promise<void> {
       if (bridgeLost && bridgeDiedYoung(snap.daemon.startedAt, Date.now())) {
         bridgeFailures += 1
       }
-      stopBench()
+      await stopBench()
       await state.getDaemon().stop()
       await state.push()
       return
@@ -641,6 +825,16 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', (event) => {
   if (phasing) { event.preventDefault(); return }
+  if (gainOwner || restoring) {
+    event.preventDefault()
+    void releaseGain().then(() => app.quit())
+    return
+  }
+  if (rendering) {
+    event.preventDefault()
+    void cancelPreview().then(() => app.quit())
+    return
+  }
   stopMonitor()
   if (ticker) clearInterval(ticker)
   updater.stop()

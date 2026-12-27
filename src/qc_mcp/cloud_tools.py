@@ -34,7 +34,7 @@ def register_cloud_tools(mcp):
     @mcp.tool()
     def cloud_login(persist: bool = True) -> dict:
         """WRITE: Sign in to Cortex Cloud independently of the Quad Cortex USB
-        session. On macOS and Windows, sign in privately through Patchbay or
+        session. Sign in privately through Patchbay or use
         `qc-mcp cloud login` to create a saved session that works with Patchbay
         closed. For a process-only login, set QC_CLOUD_EMAIL and QC_CLOUD_PASSWORD
         in the server environment and call cloud_login(persist=False). You can
@@ -45,7 +45,7 @@ def register_cloud_tools(mcp):
             result = _call("status")
             if result.get("authenticated") or result.get("error"):
                 return result
-            return {"error": "On macOS or Windows, sign in through Patchbay or run `qc-mcp cloud login`. "
+            return {"error": "Sign in through Patchbay or run `qc-mcp cloud login`. "
                              "For a process-only login, set QC_CLOUD_EMAIL and QC_CLOUD_PASSWORD in the "
                              "MCP server environment and call cloud_login(persist=False), or set QC_CLOUD_ACCESS_TOKEN."}
         return _call("login", email, password, persist=persist)

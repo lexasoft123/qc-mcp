@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, modalCoversApp } from '@singz/ui'
+import { Button } from '@singz/ui'
 import type {
   AutoStep, BenchSlot, LevelEvent, MeterOutput, PresetState, ReportRow, SceneRow, Snapshot
 } from '@shared/types'
@@ -9,7 +9,7 @@ import {
   note, noteApply, savePlan, saveTrim, slotId, unsavedIds
 } from '../bench.js'
 import type { Written, WrittenMap } from '../bench.js'
-import { MOD, matches, shortcut, typing } from '../keys.js'
+import { MOD, matches, shortcut, shortcutBlocked } from '../keys.js'
 import { act, say } from '../store.js'
 import { t } from '../i18n.js'
 import { loudest } from '../components/Meter.js'
@@ -159,8 +159,15 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const sampler = useSampler(live)
   const slot: BenchSlot | undefined = bench[focus]
   const level = levelOf(preset)
-  // Never offer a scene report from a different preset, target or reference.
-  useEffect(() => { setScenes({}) }, [focusId, target, sampler.sample?.path, sampler.state])
+  // A rename keeps the same id and audio. A new source invalidates the
+  // measurements and pending corrections, but never the device's undo history.
+  const source = sampler.riffs?.loaded ?? (sampler.riffs?.recorded ? 'legacy' : null)
+  useEffect(() => {
+    setRows({})
+    setProposals({})
+    setAutoStep(null)
+  }, [source])
+  useEffect(() => { setScenes({}) }, [focusId, target, source])
 
   const saveBench = useCallback(
     (next: BenchSlot[]) => act(() => window.patchbay.setPrefs({ bench: next })),
@@ -467,8 +474,9 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const selectedIds = selected.map(slotId)
   const trims = applyPlan(selected, rows, proposals)
 
+  const canMeasure = sampler.ready && !playing && run === null && !sceneBusy
   const measureAll = useCallback((): void => {
-    if (busyAll || !selected.length) return
+    if (!canMeasure || !selected.length) return
     abort.current = false
     sent.current = selected
     runIndex.current = null
@@ -487,10 +495,10 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
         setRun(null); setMeasuring(null); setRunAt(null)
       })
-  }, [busyAll, selected, target, adopt])
+  }, [canMeasure, selected, target, adopt])
 
   const applyAll = useCallback((): void => {
-    if (busyAll || !trims.length) return
+    if (!canMeasure || !trims.length) return
     // Clear the flag a previous Stop left set, or this run gives up on its
     // first preset for a reason nobody can see.
     abort.current = false
@@ -515,7 +523,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
       setRun(null)
     })()
-  }, [busyAll, trims, rowFail, putWritten, adopt])
+  }, [canMeasure, trims, rowFail, putWritten, adopt])
 
   /**
    * Save every unsaved trim — actually save it.
@@ -596,7 +604,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
    */
   const audition = useCallback((): void => {
     if (auditing !== null) { abort.current = true; return }
-    if (!selected.length) return
+    if (!canMeasure || !selected.length) return
     abort.current = false
     void (async () => {
       for (const b of selected) {
@@ -618,7 +626,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       setRun(null)
       abort.current = false
     })()
-  }, [auditing, selected, rowFail, adopt])
+  }, [auditing, canMeasure, selected, rowFail, adopt])
 
   const stopRun = useCallback((): void => {
     if (!busyAll && auditing === null) return
@@ -635,24 +643,12 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   useEffect(() => {
     const key = shortcut
     const onKey = (e: KeyboardEvent): void => {
-      if (!live || preview || modalCoversApp() || typing(e) || e.repeat || e.defaultPrevented) return
-      if (e.target instanceof Element) {
-        if (e.target.closest('[data-sz-popover], [aria-expanded="true"], [role="slider"]')) return
-        const activate = e.key === ' ' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)
-        if (activate && e.target.closest('button, a[href], [role="button"], input')) return
-      }
+      if (!live || preview || shortcutBlocked(e)) return
       if (sceneBusy) {
         if (matches(e, key('keys.stopRun')) && sceneAt !== null) stopRun()
         return
       }
 
-      if (matches(e, key('keys.record'))) {
-        e.preventDefault()
-        // the same gate as the REC button: not over playback, not during a run
-        if (!playing && run === null) sampler.foot()
-        return
-      }
-      if (matches(e, key('keys.play'))) { e.preventDefault(); void togglePlay(); return }
       if (matches(e, key('keys.measure'))) { e.preventDefault(); measureAll(); return }
       if (matches(e, key('keys.listen'))) { e.preventDefault(); audition(); return }
       if (matches(e, key('keys.stopRun'))) { e.preventDefault(); stopRun(); return }
@@ -739,7 +735,9 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         outDb={meter ? loudest(meter) : null}
         armed={sampler.state === 'armed'}
         thresholdDbfs={sampler.sample?.threshold_dbfs ?? -40}
-        live={live}
+        trimDb={inLive ? sampler.gainDb : sampler.actualDb}
+        trimLocked={!live || inLive || sampler.transitioning}
+        onTrim={sampler.setActualDb}
       />
 
       <div className="lvl-main">
@@ -753,7 +751,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
             </select>
           </label>
           <span className="grow" />
-          <Button size="sm" disabled={busyAll || !!run || !!busy || playing || inLive || !!sampler.loadingRiff}
+          <Button size="sm" disabled={busyAll || !!run || !!busy || playing || inLive || sampler.transitioning || sampler.loadingRiff !== null}
                   onClick={() => setPreview(true)}>{t('preview.open')}</Button>
           <Button size="sm" disabled={busyAll} onClick={() => setPicking(true)}>{t('lvl.addPreset')} <kbd>{MOD}N</kbd></Button>
           <Button size="sm" variant="ghost" onClick={() => setHelping(true)}>{t('lvl.howThisWorks')}</Button>
@@ -776,6 +774,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           busy={busyAll}
           progress={measuring}
           listening={auditing !== null}
+          canMeasure={canMeasure}
           written={written}
           proposals={proposals}
           selected={selectedIds}

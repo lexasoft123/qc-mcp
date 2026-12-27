@@ -68,7 +68,8 @@ export async function backendReady(paths: Paths): Promise<boolean> {
       ] : []),
       'from cryptography.fernet import Fernet',
       'from qc_mcp.backend import list_devices',
-      'from qc_mcp.cloud_auth import CloudClient',
+      'from qc_mcp.cloud_auth import CloudClient, SavedLogin',
+      'from qc_mcp.cloud_sampler import Sampler',
       "assert 'verify' in inspect.signature(CloudClient.status).parameters"
     ].join('; ')
   ], { cwd: paths.repo, timeout: 8000 })

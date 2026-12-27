@@ -334,9 +334,10 @@ export interface Riff {
 
 export interface RiffList {
   riffs: Riff[]
-  /** Which one is currently the reference, if it is one of ours. */
+  takes?: { id: string; name: string }[]
+  /** Built-in name, di:<id> for a saved recording, or null for the original reference. */
   loaded: string | null
-  /** There is a reference riff and it was recorded, not chosen. */
+  /** The original single-file Leveling reference exists. */
   recorded: boolean
   error?: string
 }
@@ -380,6 +381,10 @@ export interface PhaseTake {
 export type LevelEvent =
   | { event: 'phase'; step: 'routing' | 'recording' | 'isolating' | 'checking' | 'restoring' | 'applying' | 'comparing'
       name?: string; index?: number; total?: number }
+  | { event: 'cloudCollected'; productId: string }
+  | { event: 'cloudPreview'; productId: string; phase: 'checking' | 'requesting' | 'syncing' | 'waiting' }
+  | { event: 'reampAudio'; request: number; pcm: string; last: boolean }
+  | { event: 'reamp'; phase: 'recall' | 'record' | 'restore' }
   | { event: 'reduction'; meters: DspReading['meters'] }
   | {
       event: 'meter'; at: number; outputs: Record<string, MeterOutput>
@@ -435,8 +440,18 @@ export interface AutoResult {
   error?: string
 }
 
+export interface ArmOptions {
+  thresholdDbfs?: number
+  maxSeconds?: number
+  preview?: boolean
+  gainDb?: number
+  confirmedDb?: number
+}
+
 /** The reference riff the measured half plays into every preset. */
 export interface SampleState {
+  confirm_gain_db?: number
+  gain_warning?: string
   state: 'idle' | 'armed' | 'recording' | 'done'
   seconds_recorded: number
   input_dbfs: number | null
@@ -545,6 +560,13 @@ export interface MidiStatus {
   outOfRange: boolean
 }
 
+export interface RecordedDI {
+  gainWarning?: string
+  id: string | null
+  name: string
+  audio: ArrayBuffer
+}
+
 export interface Api {
   monitor: {
     start(): Promise<{ routes: MidiRoute[]; direct: boolean; installed: boolean }>
@@ -560,9 +582,24 @@ export interface Api {
   midiEdit(edit: FootEdit): Promise<{ current: MidiSlot }>
   midiApply(session: string, expected: MidiSettings, changes: Partial<MidiSettings>, confirm: true): Promise<{ settings: MidiSettings }>
   cloudSearch(category: CloudCategory, query: string, page: number): Promise<CloudProductPage>
+  cloudQueue(productId: string): Promise<{ queued: true } | CloudRequestError>
+  cloudCleanup(enabled: boolean): Promise<void>
+  cloudDownloads(refresh: boolean | 'snapshot'): Promise<CloudProduct[]>
+  cloudManage(productId: string, action: 'prepare' | 'keep' | 'remove', confirm: boolean): Promise<CloudProduct[]>
+  cloudOpen(productId: string): Promise<CloudLane[]>
+  cloudDIInfo(di: string | Float32Array[]): Promise<SampleState>
+  cloudTake(): Promise<RecordedDI>
+  recordedDIs(): Promise<RecordedDI[]>
+  renameDI(id: string, name: string): Promise<string>
+  deleteDI(id: string, confirm: true): Promise<void>
+  cloudPlayed(request: number): void
+  cloudReamp(productId: string, di: string | Float32Array[]): Promise<{ audio: ArrayBuffer; grid: CloudLane[] } | null>
+  cloudCancel(): Promise<void>
   cloudPresetDetails(productId: string): Promise<CloudPresetDetails>
   cloudStatus(): Promise<CloudStatus>
-  cloudLogin(email: string, password: string): Promise<CloudStatus>
+  cloudLogin(email: string, password: string, savePassword: boolean): Promise<CloudStatus>
+  cloudAutoFill?: () => Promise<void>
+  cloudForgetPassword(): Promise<{ error?: string }>
   cloudLogout(): Promise<CloudStatus>
   snapshot(): Promise<Snapshot>
   onSnapshot(cb: (s: Snapshot) => void): () => void
@@ -634,7 +671,7 @@ export interface Api {
 
     /** The measured half. Needs the optional audio extra; `audio()` says whether. */
     audio(): Promise<AudioState>
-    sampleArm(o?: { thresholdDbfs?: number; maxSeconds?: number }): Promise<SampleState>
+    sampleArm(o?: ArmOptions): Promise<SampleState>
     sampleStatus(): Promise<SampleState>
     sampleInfo(): Promise<SampleState>
     sampleStop(): Promise<SampleState>
@@ -679,6 +716,7 @@ export interface Api {
 }
 
 export interface CloudStatus {
+  passwordSaved?: boolean
   authenticated: boolean
   session_persisted: boolean
   email?: string
@@ -688,7 +726,24 @@ export interface CloudStatus {
 
 export type CloudCategory = 'captures' | 'presets'
 
-export interface CloudProduct {
+export interface CloudLane {
+  input: number | string
+  output: number | string
+  splits: [number, number][]
+  blocks: { slot: number; category: number | null; name: string; unlistedCapture?: boolean }[]
+}
+
+export interface CloudRevision {
+  updated?: string
+  downloadState?: string
+}
+
+export interface CloudProduct extends CloudRevision {
+  grid?: CloudLane[]
+  gridSource?: 'qc' | 'cloud'
+  gridStale?: boolean
+  deviceDate?: number
+  temporary?: boolean
   productId: string
   name: string
   authorUsername?: string
@@ -705,6 +760,6 @@ export interface CloudProduct {
   creatorVersion?: string
 }
 
-export type CloudRequestError = { error: string; signInRequired?: boolean }
+export type CloudRequestError = { error: string; signInRequired?: boolean; rateLimited?: boolean }
 export type CloudProductPage = { products: CloudProduct[]; hasNext: boolean } | CloudRequestError
-export type CloudPresetDetails = { compatibility: string[]; blocks: string[]; scenes: string[] } | CloudRequestError
+export type CloudPresetDetails = CloudRevision & { compatibility: string[]; blocks: string[]; scenes: string[]; grid?: CloudLane[] } | CloudRequestError

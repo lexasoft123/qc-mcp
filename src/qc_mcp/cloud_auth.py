@@ -11,16 +11,32 @@ import json
 import sys
 
 from .cloud import CloudClient, CloudError
+from .cloud_session import SavedLogin, SessionError
+from . import preset_grids
 
 
-def _client():
+def _client(*, timeout=20):
     # Friendly sign-in always uses the shared secure store, even when an old
     # shell configuration still contains a legacy plaintext session-file path.
-    return CloudClient(use_environment=False)
+    return CloudClient(use_environment=False, timeout=timeout)
+
+
+def _cloud_state(item):
+    # Search uses camelCase, individual /products/{id} responses use snake_case.
+    state = item.get("downloadState", item.get("download_state"))
+    result = {"downloadState": state[:60]} if isinstance(state, str) else {}
+    if isinstance(item.get("updated"), str):
+        result["updated"] = item["updated"][:60]
+    return result
 
 
 def _product_page(client, category, query, page):
-    result = client.search(category, query, page=page, size=10)
+    if category == "presets" and query.startswith("@"):
+        result = client.search(category, "", username=query[1:], page=page, size=10)
+    elif category == "presets" and not query:
+        result = client.search(category, "", sort="popular", page=page, size=10)
+    else:
+        result = client.search(category, query, page=page, size=10)
     if not isinstance(result, dict) or not isinstance(result.get("data"), list):
         raise CloudError("Cortex Cloud returned an invalid product search response")
     products = []
@@ -33,7 +49,7 @@ def _product_page(client, category, query, page):
             continue
         metadata = row.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
-        product = {"productId": product_id[:200], "name": name[:200]}
+        product = {"productId": product_id[:200], "name": name[:200], **_cloud_state(row)}
         for key in ("authorUsername", "description", "createdAt", "hash", "creatorType", "creatorVersion"):
             if isinstance(row.get(key), str):
                 product[key] = row[key][:1500]
@@ -48,6 +64,8 @@ def _product_page(client, category, query, page):
             product["tags"] = [tag[:100] for tag in row["tags"][:20] if isinstance(tag, str)]
         products.append(product)
     pages = result.get("numberOfPages")
+    if category == "presets":
+        preset_grids.attach(products)
     return {"products": products, "hasNext": type(pages) is int and page + 1 < pages}
 
 
@@ -66,38 +84,77 @@ def _preset_details(client, product_id):
                 if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"]]
 
     compatibility = item.get("compatibility")
+    grid = preset_grids.cloud_grid(detail)
     return {
+        **({"grid": grid} if grid else {}),
         "compatibility": [value[:100] for value in compatibility[:12] if isinstance(value, str)]
         if isinstance(compatibility, list) else [],
         "blocks": names("blocks", 32),
         "scenes": names("scenes", 8),
+        **_cloud_state(item),
     }
+
+
+def queue_preset(client, product_id, *, temporary=False, absent_on_qc=False, cancel=None):
+    details = _preset_details(client, product_id)
+    if details["compatibility"] and "quad" not in details["compatibility"]:
+        raise CloudError("This preset is not compatible with Quad Cortex.")
+    if temporary and details.get("downloadState") == "marked_as_download":
+        return False  # Already queued by the user. Never claim it for cleanup.
+    # Cloud retains "downloaded" after a local DELETE. Only the sampler checks
+    # the exact ID against a fresh, verified Downloads folder before requesting it.
+    state = details.get("downloadState")
+    if temporary and state not in {"not_downloaded", "in_download_history"} and not (
+            absent_on_qc and state == "downloaded"):
+        raise CloudError("Cannot verify this preset’s download status. Try Play again.")
+    if cancel is not None and cancel.is_set():
+        return False
+    client.queue_download(product_id)
+    return True
 
 
 def main(argv=None, *, client_factory=_client):
     parser = argparse.ArgumentParser(prog="qc-mcp cloud")
-    parser.add_argument("action", choices=("login", "status", "logout", "search", "preset-details"))
+    parser.add_argument("action", choices=("login", "status", "logout", "forget-password", "search", "preset-details", "queue-preset"))
     parser.add_argument("--json", action="store_true", dest="json_mode",
                         help="private stdin JSON input for login; JSON status output")
+    parser.add_argument("--save-password", action="store_true", help="save a successful terminal login for automatic sign-in")
+    parser.add_argument("--auto-login", action="store_true", help="use a saved password if verification finds no session")
     parser.add_argument("--verify", action="store_true", help="check the saved session against Cortex Cloud")
     parser.add_argument("--category", choices=("captures", "presets"))
     parser.add_argument("--product-id", default="")
     parser.add_argument("--query", default="")
     parser.add_argument("--page", type=int, default=0)
     args = parser.parse_args(argv)
-    if args.action in {"search", "preset-details"} and not args.json_mode:
+    if args.save_password and (args.action != "login" or args.json_mode):
+        parser.error("--save-password requires interactive login")
+    if args.auto_login and not (args.action == "status" and args.verify):
+        parser.error("--auto-login requires status --verify")
+    if args.action in {"search", "preset-details", "queue-preset"} and not args.json_mode:
         parser.error(f"{args.action} requires --json")
     if args.verify and args.action != "status":
         parser.error("--verify requires status")
+    saved = SavedLogin()
     try:
         if args.action == "search":
             query = args.query.strip()
-            if not args.category or not query or len(query) > 120 or not 0 <= args.page <= 1000:
+            if (not args.category or (not query and args.category != "presets")
+                    or query == "@" or len(query) > 120 or not 0 <= args.page <= 1000):
                 raise CloudError("Enter a Cloud search of 1 to 120 characters and a valid page.")
             result = _product_page(client_factory(), args.category, query, args.page)
+        elif args.action == "queue-preset":
+            client = client_factory()
+            queue_preset(client, args.product_id)
+            result = {"queued": True}
         elif args.action == "preset-details":
             result = _preset_details(client_factory(), args.product_id)
+            preset_grids.save(args.product_id, result.get("grid"), result.get("updated"))
+        elif args.action == "forget-password":
+            with saved.locked():
+                saved.clear()
+            result = {"forgotten": True}
         elif args.action == "login":
+            save_password = args.save_password
             if args.json_mode:
                 try:
                     # Bound input from the local UI. A password never enters argv.
@@ -108,10 +165,13 @@ def main(argv=None, *, client_factory=_client):
                     if (not isinstance(credentials, dict)
                             or not isinstance(credentials.get("email"), str)
                             or not isinstance(credentials.get("password"), str)
+                            or not isinstance(credentials.get("savePassword", False), bool)
+                            or len(credentials["email"]) > 320 or len(credentials["password"]) > 4096
                             or credentials.get("remember", True) is not True):
                         raise ValueError
                     email = credentials["email"].strip()
                     password = credentials["password"]
+                    save_password = credentials.get("savePassword", False)
                 except (ValueError, TypeError):
                     raise CloudError("Enter an email and password to sign in securely.") from None
             else:
@@ -124,25 +184,44 @@ def main(argv=None, *, client_factory=_client):
             client = client_factory()
             try:
                 result = client.login(email, password, persist=True)
+                if save_password and result.get("authenticated"):
+                    try:
+                        with saved.locked():
+                            saved.save({"email": email, "password": password})
+                    except SessionError:
+                        result["error"] = "Signed in, but could not save the password. Check your system credential store."
             finally:
                 password = ""
         else:
             client = client_factory()
             if args.action == "status":
                 result = client.status(verify=True) if args.verify else client.status()
+                if args.auto_login and not result.get("authenticated") and not result.get("error") and saved.path.exists():
+                    with saved.locked():
+                        login = saved.load()
+                        if login:
+                            result = client.login(login["email"], login["password"], persist=True)
             else:
                 result = client.logout()
+    except SessionError:
+        result = {"error": "Could not access the saved password. Check your system credential store."}
     except (CloudError, EOFError, KeyboardInterrupt):
         error = sys.exc_info()[1]
         message = str(error) if isinstance(error, CloudError) else "Sign-in cancelled."
         result = {"authenticated": False, "session_persisted": False, "error": message}
-        if args.action in {"search", "preset-details"} and isinstance(error, CloudError) and error.status_code == 401:
+        if args.action in {"search", "preset-details", "queue-preset"} and isinstance(error, CloudError) and error.status_code == 401:
             result["signInRequired"] = True
+        if args.action == "preset-details" and isinstance(error, CloudError) and error.status_code == 429:
+            result["rateLimited"] = True
 
     if args.json_mode:
+        if args.action in {"login", "status", "logout"} and saved.path.exists():
+            result["passwordSaved"] = True
         print(json.dumps(result))
     elif result.get("error"):
         print(result["error"], file=sys.stderr)
+    elif result.get("forgotten"):
+        print("Saved password removed.")
     elif result.get("authenticated"):
         account = result.get("email") or "Cortex Cloud"
         print(f"Signed in as {account}. Works with Patchbay closed.")

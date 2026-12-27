@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import type {
   ApplyResult, AudioState, AutoResult, LevelEvent, Measurement, Paths, PresetFolder, PresetState,
-  ReportResult, RiffList, SampleState, SceneRow, InputLevel
+  ReportResult, RiffList, SampleState, SceneRow, InputLevel, ArmOptions
 } from '../shared/types.js'
 import { exists } from './util.js'
 import { t } from '../shared/i18n/index.js'
@@ -60,6 +60,7 @@ export class JsonService {
       return
     }
     this.stderr = ''
+    this.buf = ''
     const child = spawn(bin, monitor ? ['-m', 'qc_mcp.midi_monitor'] : ['--leveling', '--socket', this.paths.socket], {
       cwd: this.paths.repo,
       // Node writes UTF-8 JSON. Windows otherwise decodes piped names in the local code page.
@@ -94,11 +95,13 @@ export class JsonService {
   }
 
   private feed(chunk: string): void {
-    this.buf += chunk
+    // A stereo preview spans many chunks. Scan each byte for a newline only once.
+    let from = 0
     let nl: number
-    while ((nl = this.buf.indexOf('\n')) >= 0) {
-      const line = this.buf.slice(0, nl).trim()
-      this.buf = this.buf.slice(nl + 1)
+    while ((nl = chunk.indexOf('\n', from)) >= 0) {
+      const line = (this.buf + chunk.slice(from, nl)).trim()
+      this.buf = ''
+      from = nl + 1
       if (!line) continue
       let msg: Reply
       try { msg = JSON.parse(line) as Reply } catch { continue }
@@ -108,6 +111,7 @@ export class JsonService {
       this.pending.delete(msg.id as number)
       waiter.ok(msg)
     }
+    this.buf += chunk.slice(from)
   }
 
   /** One request/reply. Rejects on a bench-side error so the renderer can toast it. */
@@ -141,6 +145,12 @@ export class JsonService {
 
 }
 
+function diPayload(di: string | Float32Array[]) {
+  return typeof di === 'string' ? { riff: di } : {
+    channels: di.map(ch => Buffer.from(ch.buffer, ch.byteOffset, ch.byteLength).toString('base64'))
+  }
+}
+
 export class Leveling extends JsonService {
   constructor(paths: Paths) { super(paths, 'leveling') }
 
@@ -148,6 +158,18 @@ export class Leveling extends JsonService {
   //
   // The bench speaks the repo's snake_case; the renderer is given camelCase, so
   // the rename happens once, here, instead of in every component.
+
+  async cloudDIInfo(di: string | Float32Array[]): Promise<SampleState> {
+    return await this.call('cloud_di_info', diPayload(di), 90000) as unknown as SampleState
+  }
+
+  async cloudReamp(productId: string, di: string | Float32Array[]) {
+    const result = await this.call('cloud_reamp', { product_id: productId, monitor: true, ...diPayload(di) }, 180000)
+    if (result.cancelled) return null
+    if (typeof result.audio !== 'string' || !Array.isArray(result.grid) || result.grid.length !== 4) throw new Error(t('preview.unavailable'))
+    const bytes = Buffer.from(result.audio, 'base64')
+    return { audio: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), grid: result.grid }
+  }
 
   async state(): Promise<PresetState> {
     return toPreset((await this.call('state')).preset)
@@ -213,10 +235,11 @@ export class Leveling extends JsonService {
     }
   }
 
-  async sampleArm(opts: { thresholdDbfs?: number; maxSeconds?: number } = {}) {
+  async sampleArm(opts: ArmOptions = {}) {
     return (await this.call('sample_arm', {
-      threshold_dbfs: opts.thresholdDbfs ?? -40, max_seconds: opts.maxSeconds ?? 30
-    }, 10000)) as unknown as SampleState
+      gain_db: opts.gainDb, confirmed_db: opts.confirmedDb,
+      threshold_dbfs: opts.thresholdDbfs ?? -40, max_seconds: opts.maxSeconds ?? 30, preview: opts.preview === true
+    }, 30000)) as unknown as SampleState
   }
 
   async sampleStatus(): Promise<SampleState> {
@@ -233,7 +256,7 @@ export class Leveling extends JsonService {
   }
 
   async sampleDiscard(): Promise<SampleState> {
-    return (await this.call('sample_discard', {}, 8000)) as unknown as SampleState
+    return (await this.call('sample_discard', {}, 30000)) as unknown as SampleState
   }
 
   /**
@@ -331,9 +354,8 @@ export class Leveling extends JsonService {
     return (await this.call('riffs', {}, 30000)) as unknown as RiffList
   }
 
-  async useRiff(name: string): Promise<SampleState> {
-    // Built-ins use a bundled recording or a cached render. An empty name selects the recorded take.
-    return (await this.call('use_riff', { name }, 60000)) as unknown as SampleState
+  async useRiff(name: string, path?: string): Promise<SampleState> {
+    return (await this.call('use_riff', { name, path }, 60000)) as unknown as SampleState
   }
 
   async applyTrim(o: {

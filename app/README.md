@@ -55,7 +55,11 @@ selection. Ask your client to run `device_info()` if the models look alike.
 
 ### Cortex Cloud
 
-Open **Cloud** and sign in to browse presets and Neural Captures without USB.
+Open **Presets** to browse the QC’s Downloads. Select **Cloud** to browse
+online presets or open **Captures** to search Neural Captures without USB.
+Use **Sign in** or **Account** in the top bar to manage Cortex Cloud access.
+Use ⌘1 through ⌘8 on macOS, or Ctrl+1 through Ctrl+8 on Windows, to switch
+between Home, Presets, Captures, Leveling, MIDI, Console, Setup and Logs.
 Ask your AI client to inspect a product or queue a download for your account.
 Choosing a unit in the header does not send queued content to it.
 See [Cloud account and capture management](../docs/CORTEX-CLOUD.md) and
@@ -112,7 +116,7 @@ spectrum controls, stereo thresholds and troubleshooting.
 
 ### MIDI setup and help
 
-Open **MIDI** with ⌘6 on macOS or Ctrl+6 on Windows. The DAW guide covers
+Open **MIDI** with ⌘5 on macOS or Ctrl+5 on Windows. The DAW guide covers
 REAPER, Ableton Live and Logic Pro. The preset calculator and searchable
 CorOS 4.2 CC reference also work offline. Select Mini for four-slot banks.
 Copying events does not transmit MIDI.
@@ -189,6 +193,21 @@ version. Choose **Chords** for open strums, **Chug** for palm mutes,
 **Dynamics** for soft and hard power chords or **Lead** for single notes.
 Each clip retains its original bridge-pickup level at 0 dB input gain. Use the
 same clip across scenes. The five synthetic riffs are still available.
+
+**Reference riff** in **Leveling** and **Presets** shares up to eight saved
+recordings on this computer. Press **Space** to arm, play, then press **Space**
+again or let silence end the recording. Select a saved take under **Source**
+to use it for playback and measurements. The pencil renames it and the trash
+can asks for confirmation before deleting it from both views. New recordings
+leave the original Leveling reference under **Your take** intact.
+
+The **IN 1 gain** knob sets the recording target and starts at 0 dB. The QC
+readout shows the last known hardware level. Double-click the knob to reset
+the target. If the two values differ, **Rec** lets you keep the current gain
+or temporarily change Input 1. This affects all presets while recording.
+Stopping or cancelling restores the previous trim unless you changed it on
+the device. Check the trim manually if the QC disconnects. Input 2 stays as
+configured. The knob has no effect on existing recordings or reamp levels.
 
 Select **Add DI WAVs** to compare up to eight local mono
 or stereo recordings (24 MiB and 60 seconds each). The player keeps each
@@ -403,9 +422,30 @@ python3 -m pip install numpy soundfile  # use python on Windows or activate the 
 npm ci          # use Node.js 24 as in CI
 npm run dev     # fetches Electron on first launch, then starts the app with HMR
 npm run build   # typecheck + bundle into out/
-npm test        # the updater's pure logic (node --test, no build step)
+npm test        # unit tests and backend interface checks
+npm run test:e2e # macOS, with ../.venv set up with the audio and MIDI extras
 npm run icons   # redraw build/icon.icns + .ico from build/icon/forge.html
 ```
+
+The Electron suite runs in hidden, muted windows and checks that no test
+window appears or takes native focus. It uses isolated user data, a fixture
+account and a simulated QC. It uses the real preload, IPC
+handlers, Python Cloud CLI, Leveling process and WAV decoding. No network
+account or hardware is needed.
+
+For a separate **live macOS reamp test**, save any edits, connect one QC in
+Patchbay and choose a synced preset with one output. From `app/`, run
+
+```sh
+"$HOME/Library/Application Support/Patchbay/qc-mcp/.venv/bin/python" \
+  scripts/test-sampler-live.py --product-id "<synced preset UUID>"
+```
+
+This background test temporarily recalls the preset and sends 2.5 seconds of
+attenuated guitar DI over USB 5/6. It collects the processed stream without
+playing it through the speakers. Leave the QC connected until the test checks
+the streamed audio against the recorded WAV and verifies that the original
+grid, preset and scene were restored. It does not queue, save or delete presets.
 
 The icon is drawn on canvas and cut with the same Chromium the app runs, so what
 `forge.html` draws is what ships — a signal chain across the Quad Cortex Grid,

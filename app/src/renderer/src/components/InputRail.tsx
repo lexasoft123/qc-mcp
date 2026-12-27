@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import type { InputLevel } from '@shared/types'
 import { t } from '../i18n.js'
 
 /**
@@ -31,7 +30,7 @@ const say = (v: number): string =>
   v <= -85 ? '−∞' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`
 
 export function InputRail({
-  inDbfs, outDb, armed, thresholdDbfs, live
+  inDbfs, outDb, armed, thresholdDbfs, trimDb, trimLocked, onTrim
 }: {
   /** The DI level while the recorder is armed or recording; null otherwise. */
   inDbfs: number | null
@@ -40,8 +39,9 @@ export function InputRail({
   /** Show the start threshold the first note has to cross. */
   armed: boolean
   thresholdDbfs: number
-  /** A session is up: the trim can be read and written. */
-  live: boolean
+  trimDb: number | null
+  trimLocked: boolean
+  onTrim: (db: number) => void
 }): React.JSX.Element {
   const source: 'in' | 'out' = inDbfs !== null ? 'in' : 'out'
   const target = useRef(SILENT)
@@ -123,7 +123,7 @@ export function InputRail({
         <span className="irail-hold">{t('lvl.rail.peak')} <b ref={pkEl}>−∞</b></span>
       </div>
 
-      <Trim live={live} />
+      <Trim db={trimDb} locked={trimLocked} onTrim={onTrim} />
     </aside>
   )
 }
@@ -131,42 +131,35 @@ export function InputRail({
 /**
  * The QC's own INPUT 1 LEVEL, at the foot of the meter.
  *
- * A take that is "too quiet to measure with" is usually a low input trim, and
- * that control lived three screens away in I/O Settings. It is boxed off by a
+ * The trim control is boxed off by a
  * rule and labelled global because, unlike everything else on this screen, it
  * is a device-wide setting, not a per-preset value — which is also why the
  * first write in a session asks.
  */
-function Trim({ live }: { live: boolean }): React.JSX.Element {
-  const [lvl, setLvl] = useState<InputLevel | null>(null)
+function Trim({ db, locked, onTrim }: {
+  db: number | null; locked: boolean; onTrim: (db: number) => void
+}): React.JSX.Element {
   const [asking, setAsking] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(false)
   const agreed = useRef(false)
 
-  useEffect(() => {
-    if (!live) { setLvl(null); return }
-    let gone = false
-    window.patchbay.leveling.inputLevel()
-      .then((v) => { if (!gone) setLvl(v) })
-      .catch(() => { if (!gone) setErr(true) })
-    return () => { gone = true }
-  }, [live])
+  useEffect(() => { if (locked) setAsking(null) }, [locked])
 
   const write = (db: number): void => {
     setBusy(true); setAsking(null)
     window.patchbay.leveling.setInputLevel(db)
-      .then((v) => { setLvl(v); setErr(false) })
+      .then((v) => { onTrim(v.db); setErr(false) })
       .catch(() => setErr(true))
       .finally(() => setBusy(false))
   }
   const step = (by: number): void => {
-    if (!lvl || busy) return
-    const db = Math.round((lvl.db + by) * 2) / 2
-    if (agreed.current) write(db)
-    else setAsking(db)
+    if (db === null || busy || locked) return
+    const next = Math.round((db + by) * 2) / 2
+    if (agreed.current) write(next)
+    else setAsking(next)
   }
-  const can = live && lvl !== null && !busy
+  const can = !locked && db !== null && !busy
 
   return (
     <div className="irail-trim">
@@ -175,7 +168,7 @@ function Trim({ live }: { live: boolean }): React.JSX.Element {
       <div className="irail-trimrow" hidden={asking !== null}>
         <button type="button" className="lvl-stp" disabled={!can}
                 onClick={() => step(-1)} aria-label={t('lvl.rail.trimDown')}>−</button>
-        <b>{lvl ? say(lvl.db) : err ? '?' : '—'}</b>
+        <b>{err ? '?' : db === null ? '—' : say(db)}</b>
         <button type="button" className="lvl-stp" disabled={!can}
                 onClick={() => step(+1)} aria-label={t('lvl.rail.trimUp')}>+</button>
       </div>

@@ -682,6 +682,19 @@ def test_the_bench_can_list_and_load_a_shipped_riff():
               ops["sample_info"]({})["path"] == ops["sample_status"]({})["path"] == path)
         check("a fresh session defaults to the recording", _ops(bench)[0]["sample_info"]({})["path"] == str(take))
 
+        ident = "12345678-1234-4567-89ab-123456789abc"
+        recording = take.with_name(ident + ".VGVsZQ.wav")
+        audio_io.save_wav(str(recording), riff("chords") * 0.25, RATE)
+        name = "di:" + ident
+        check("mismatched recording is refused", "error" in ops["use_riff"]({"name": name, "path": str(take)})
+              and ops["sample_info"]({})["path"] == path)
+        check("a managed take becomes the active reference",
+              ops["use_riff"]({"name": name, "path": str(recording)})["loaded"] == name
+              and ops["audio"]({})["sample"] == ops["sample_status"]({})["path"] == str(recording))
+        path = str(recording.rename(take.with_name(ident + ".U3RyYXQ.wav")))
+        ops["use_riff"]({"name": name, "path": path, "if_loaded": True})
+        check("renaming follows the same take", ops["sample_info"]({})["path"] == path)
+
         with patch.object(threading, "Thread") as worker, \
                 patch.object(audio_io, "load_wav", wraps=audio_io.load_wav) as load:
             check("audition reads the selected riff", ops["sample_play"]({}).get("playing")
@@ -702,6 +715,13 @@ def test_the_bench_can_list_and_load_a_shipped_riff():
                 ops[op]({"dry_run": True})
                 check(op + " uses the selected riff", level.called and level.call_args.kwargs["di_path"] == path)
 
+        Path(path).unlink()
+        ops["use_riff"]({"name": name, "path": None, "if_loaded": True})
+        check("deleting the active recording restores the legacy reference",
+              ops["riffs"]({})["loaded"] is None and ops["sample_info"]({})["path"] == str(take))
+        path = ops["use_riff"]({"name": "chug"})["path"]
+        ops["use_riff"]({"name": name, "path": None, "if_loaded": True})
+        check("editing another take leaves the reference alone", ops["sample_info"]({})["path"] == path)
         restored = ops["use_riff"]({"name": ""})
         check("Your take reselects the original bytes", restored.get("path") == str(take)
               and take.read_bytes() == original and ops["riffs"]({})["loaded"] is None)

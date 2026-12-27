@@ -382,6 +382,18 @@ class SocketTransport:
         self._id = 0
         self._lock = threading.Lock()
 
+    def peer_closed(self) -> bool:
+        """Check between calls without sending or consuming a report."""
+        with self._lock:
+            if self.link is None:
+                return True
+            sock = self.link.sock
+            timeout = sock.gettimeout()
+            if Daemon._drained(sock):
+                return True
+            sock.settimeout(timeout)
+            return False
+
     def _rpc(self, obj, timeout=10.0):
         with self._lock:
             self._id += 1

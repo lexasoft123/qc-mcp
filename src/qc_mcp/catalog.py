@@ -14,7 +14,7 @@ import math
 import os
 import xml.etree.ElementTree as ET
 
-from . import protocol
+from . import InputError, protocol
 
 _live = {}
 
@@ -83,7 +83,7 @@ def require_model(model_hash):
     if not protocol.supports("4.2") and int(model_hash) not in _catalog():
         model = _bundled(True).get(int(model_hash))
         if model:
-            raise ValueError(f"{model['name']} needs CorOS 4.2 or newer")
+            raise InputError(f"{model['name']} needs CorOS 4.2 or newer")
 
 
 def load_from_bytes(model_repo_payload):
@@ -244,7 +244,7 @@ def display_range(block_hash, param_index):
     return _bounds(_parameter(block_hash, param_index))
 
 
-class ParameterConversionError(ValueError):
+class ParameterConversionError(InputError):
     """A value cannot be converted using the catalog's available metadata."""
 
 

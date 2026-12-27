@@ -38,7 +38,7 @@ def test_every_tool_is_documented():
 def test_write_tools_say_so():
     """A caller must be able to tell a read from a write before calling it."""
     writes = ["add_block", "remove_block", "move_block", "clear_grid", "set_parameter", "set_semitones",
-              "set_lane_output_scenes", "set_splitter_balance", "level_scenes",
+              "set_input_gate", "set_lane_output_scenes", "set_splitter_balance", "level_scenes",
               "save_preset_as", "recall_preset", "assign_stomp", "unassign_stomp",
               "load_device_preset", "save_device_preset", "delete_device_preset",
               "load_settings_preset", "set_io_port"]
@@ -140,6 +140,28 @@ def test_cloud_login_restores_saved_session_without_requesting_password():
     with patch.object(cloud_tools, "_client", Client()), patch.dict(os.environ, {}, clear=True):
         result = S.mcp._tool_manager.get_tool("cloud_login").fn()
         assert result == {"authenticated": True, "session_persisted": True}
+
+
+def test_tool_errors_reach_clients_without_exposing_internal_details():
+    from unittest.mock import patch
+
+    def failure(name, **args):
+        try:
+            asyncio.run(S.mcp.call_tool(name, args))
+        except S.ToolError as exc:
+            return str(exc)
+        raise AssertionError(f"{name} unexpectedly succeeded")
+
+    with patch.object(S, "_conn") as connect:
+        connect.return_value.save_verified.side_effect = S.QCError("slot is occupied; use overwrite=True")
+        assert "use overwrite=True" in failure("save_preset")
+        connect.side_effect = S.backend.BridgeError("no qc-mcp daemon at test.sock")
+        assert "no qc-mcp daemon" in failure("get_current_preset")
+        connect.side_effect = OSError("private path")
+        assert "private path" not in failure("get_current_preset")
+        assert "unresolved skew" in failure("set_parameter", row=0, column=0, param_index=13,
+                                            display_value=1.0, device_hash=18007)
+    assert "Row must be 0..3" in failure("predict_preset_resources", spec={"chains": [{"row": 9}]})
 
 
 def test_optional_arguments_accept_null():

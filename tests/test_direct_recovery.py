@@ -73,6 +73,14 @@ class FakeHID:
             elif command == "Scene" and self.answer_scene and msg.action == P.ACTION["READ"]:
                 self._reply(command, type(msg)(action=P.ACTION["UPDATE"],
                                                 request_id=msg.request_id, selected_scene=0))
+            elif command == "RecallPreset" and msg.action == P.ACTION["READ"]:
+                reply = type(msg)(action=P.ACTION["UPDATE"], request_id=msg.request_id)
+                for _ in range(4):
+                    reply.preset.chains.add()
+                model = reply.preset.chains[0].models.add(hash=4005)
+                model.params.add()
+                model.params.add().param_values.add(float_value=.5)
+                self._reply(command, reply)
             elif command == "Grid":
                 return self.grid_status
         return 0

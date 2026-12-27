@@ -1321,7 +1321,7 @@ class QuadCortex:
         refuse before writing anything when it cannot be read."""
         home = self._poll_scene(lambda s: 0 <= s < 8, timeout_s)
         if home is None:
-            raise QCError("could not read the active scene; nothing was written")
+            raise QCError("could not read the active scene")
         return home
 
     def confirm_scene(self, scene):
@@ -1686,7 +1686,8 @@ class QuadCortex:
         index = active["position"] if position is None else int(position)
         if not 0 <= index < 256:
             raise QCError(f"invalid destination slot {index}")
-        before = self._read_save_folder(folder)[index]
+        files = self._read_save_folder(folder)
+        before = files[index]
         occupied = bool(before["name"] or before["key"])
         if before["is_readonly"]:
             raise QCError(f"slot {index} in {folder!r} is read-only")
@@ -1695,6 +1696,11 @@ class QuadCortex:
         name = name or before["name"]
         if not name or not name.strip():
             raise QCError("pass a preset name to save to an empty slot")
+        # CorOS appends a suffix to duplicates, which prevents exact save confirmation.
+        for slot, entry in enumerate(files):
+            if slot != index and entry["name"].casefold() == name.casefold():
+                raise QCError(f"{folder!r} already contains {entry['name']!r} at slot {slot}. "
+                              "Choose another preset name.")
         working = self.get_current_preset()
         if working is None or self.get_setlist_position() != active:
             raise QCError("could not verify the working preset before saving")

@@ -3,7 +3,7 @@ from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 
-from . import catalog, protocol as P
+from . import InputError, catalog, protocol as P
 
 # Keep program code last. Reusable code occupies space once per core.
 _FIELDS = ("cpu_percent", "edma_percent", "dm_heap_bytes", "pm_heap_bytes",
@@ -28,10 +28,10 @@ def _junction(ch):
     sp = ch.get("splitter", {})
     points = ch.get("split_points", [])
     if not isinstance(sp, dict) or not isinstance(points, list) or len(points) > 1 or (sp and points):
-        raise ValueError("Expected one split/mix pair")
+        raise InputError("Expected one split/mix pair")
     pair = points[0] if points else [sp.get("split_col", -1), sp.get("mix_col", -1)]
     if not isinstance(pair, list) or len(pair) != 2 or any(type(x) is not int or not -1 <= x < 8 for x in pair):
-        raise ValueError("Split and mix columns must be -1 or 0..7")
+        raise InputError("Split and mix columns must be -1 or 0..7")
     return tuple(pair)
 
 
@@ -265,7 +265,7 @@ def _fit_pair(pair, items, budgets, io, nodes, stored, recompile, stats):
 def predict(spec):
     """Use build_preset input or get_current_preset output, without touching USB."""
     if not isinstance(spec, dict) or not isinstance(spec.get("chains"), list):
-        raise ValueError("Expected a preset with a chains list")
+        raise InputError("Expected a preset with a chains list")
     stats, limits = _stats()
     models = catalog._bundled(True)
     cells = {}
@@ -273,23 +273,23 @@ def predict(spec):
     junctions = {}
     for ch in spec["chains"]:
         if not isinstance(ch, dict) or not isinstance(ch.get("blocks", []), list):
-            raise ValueError("Expected a chain with a blocks list")
+            raise InputError("Expected a chain with a blocks list")
         row = ch.get("row", 0)
         if type(row) is not int or not 0 <= row < 4:
-            raise ValueError("Row must be 0..3")
+            raise InputError("Row must be 0..3")
         if ch.get("splitter") or ch.get("split_points"):
             if row % 2 or row // 2 in junctions:
-                raise ValueError("Expected one split/mix pair")
+                raise InputError("Expected one split/mix pair")
             junctions[row // 2] = _junction(ch)
         for block in ch.get("blocks", []):
             if not isinstance(block, dict):
-                raise ValueError("Expected a block with col and hash")
+                raise InputError("Expected a block with col and hash")
             col = block.get("col", block.get("slot"))
             mid = block.get("hash", block.get("model_hash"))
             if type(col) is not int or not 0 <= col < 8 or (row, col) in cells:
-                raise ValueError("Each cell needs a unique column 0..7 within its row")
+                raise InputError("Each cell needs a unique column 0..7 within its row")
             if type(mid) is not int or mid <= 0:
-                raise ValueError("Expected a positive model hash")
+                raise InputError("Expected a positive model hash")
             cells[row, col] = mid
 
     pairs = [[], []]
@@ -331,7 +331,7 @@ def predict(spec):
     reports = []
     layout = spec.get("dsp_layout", {})
     if not isinstance(layout, dict):
-        raise ValueError("Expected dsp_layout from get_current_preset")
+        raise InputError("Expected dsp_layout from get_current_preset")
     for pair, items in enumerate(pairs):
         budgets = limits[2 * pair:2 * pair + 2]
         words = layout.get(f"layout_code_{pair+1}")

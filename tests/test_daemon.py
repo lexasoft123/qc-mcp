@@ -5,18 +5,20 @@ part that is ours: fan-out of device->host reports to every attached client,
 disjoint request_id ranges, and the write path.
 """
 import os
+import select
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from qc_mcp.daemon import Daemon, SocketTransport, endpoint_alive  # noqa: E402
 from qc_mcp.backend import BridgeError  # noqa: E402
 from qc_mcp import protocol as P  # noqa: E402
-from qc_mcp.transport import QuadCortex  # noqa: E402
+from qc_mcp.transport import QCError, QuadCortex  # noqa: E402
 
 
 class FakeIO:
@@ -62,6 +64,9 @@ class DaemonTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "daemon.sock")
+        self.start_daemon()
+
+    def start_daemon(self):
         self.qc = FakeQC()
         self.daemon = Daemon(self.qc, self.path, mode="direct")
         self.thread = threading.Thread(target=self.daemon.serve_forever, daemon=True)
@@ -80,6 +85,34 @@ class DaemonTest(unittest.TestCase):
         self.assertTrue(endpoint_alive(self.path))
         self.daemon.close()
         self.assertFalse(endpoint_alive(self.path))
+
+    def test_attached_tools_recover_after_restart_without_replaying_writes(self):
+        from qc_mcp import server
+        with patch.multiple(server, _qc=None, _attach_socket=self.path, _configured_device_id=None,
+                            _selected_device_id=None, _catalog_cache=None, _catalog_source=None):
+            try:
+                old = server._conn()
+                old.send("Grid")
+                self.assertIs(server._conn(), old)
+                self.assertEqual(len(self.qc.io.written), 1)
+                old._reamp_incomplete = True
+                self.daemon.close()
+                self.assertTrue(select.select([old.io.link.sock], [], [], 3)[0])
+                with self.assertRaisesRegex(BridgeError, "no qc-mcp daemon"):
+                    server._conn()
+                self.start_daemon()
+                self.qc.device_id = "serial:two"
+                self.assertIn("expected 'serial:one'", server.connect()["error"])
+                self.qc.device_id = "serial:one"
+                self.assertIn("Reconnected (attached", server.connect()["status"])
+                current = server._conn()
+                self.assertIsNot(current, old)
+                self.assertEqual(current.io.status()["device_id"], "serial:one")
+                with self.assertRaisesRegex(QCError, "temporary reamp"):
+                    current.save_verified("name")
+                self.assertFalse(self.qc.io.written)
+            finally:
+                server.disconnect()
 
     def test_hello_hands_out_disjoint_request_id_ranges(self):
         a = SocketTransport(self.path).open()

@@ -405,6 +405,9 @@ the factory captures/IRs needs).
 - **Save over an existing slot** with its own name overwrites it (the app's
   Save) — verified; saving under a name that already exists in the folder at a
   DIFFERENT index auto-suffixes (`<name>_1`, `_2`…).
+  To avoid an unexpected rename, `save_verified` rejects names held by another
+  slot before writing. It compares names case-insensitively, matching preset
+  transfers. The device's handling of case alone remains unverified.
 - **Author**: stored in the file and in the live preset (`author_name` /
   `author_id`); a Grid UPDATE with those fields is a no-op and a `File` CREATE
   ignores `preset_payload`. An **Unsaved slot's live preset carries the device

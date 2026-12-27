@@ -19,6 +19,7 @@ FIFOs, we seize the HID device ourselves, which requires Cortex Control to be qu
 (exclusive access). QC_BRIDGE=0 forces direct mode.
 """
 from __future__ import annotations
+from functools import wraps
 import math
 import os
 import sys
@@ -34,7 +35,7 @@ except ImportError:                     # mcp 1.x
 
 from . import protocol as P
 from . import catalog
-from . import backend, midi, resources, telemetry
+from . import InputError, backend, lockfile, midi, resources, telemetry
 from .cloud_tools import register_cloud_tools
 from .transport import QuadCortex, QCError, bypass_pedal, UnconfirmedWrite
 
@@ -44,7 +45,25 @@ from .transport import QuadCortex, QCError, bypass_pedal, UnconfirmedWrite
 _NO_BRIDGE = (f"running alongside Cortex Control isn't supported on "
               f"{backend.platform_name()}. Use mode='direct' with the app closed.")
 
-mcp = _Server("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
+
+class _ToolServer(_Server):
+    def add_tool(self, fn, *args, **kwargs):
+        # MCP 2 hides non-ToolError messages. Wrap only the registered callable.
+        @wraps(fn)
+        def run(*a, **kw):
+            try:
+                return fn(*a, **kw)
+            except ToolError:
+                raise
+            except (QCError, backend.BridgeError, lockfile.Held, InputError) as exc:
+                raise ToolError(str(exc)) from exc
+            except OSError as exc:
+                raise ToolError("I/O failed. Check the device before retrying an edit.") from exc
+
+        return super().add_tool(run, *args, **kwargs)
+
+
+mcp = _ToolServer("quad-cortex", instructions="""Controls a Neural DSP Quad Cortex
 (guitar amp modeler) over its internal USB protocol. Core workflow for building:
 
 1. connect() — asks bridge vs direct when ambiguous; bridge self-launches the app.
@@ -147,13 +166,19 @@ def _conn():
             _require_single_bridge_device()
         if _qc is not None and _qc.direct_needs_check:
             return _recover_direct(_qc)
+        if _attach_socket and (_qc is None or _qc.io.peer_closed()):
+            from .daemon import attach
+            # Retain the old session's save guard even if reattachment fails.
+            retired = _qc
+            if retired is not None:
+                retired.close()
+            _catalog_cache = _catalog_source = None
+            _qc = attach(_attach_socket, device_id=target)
+            if getattr(retired, "_reamp_incomplete", False):
+                _qc._reamp_incomplete = True
+            _selected_device_id = _qc.device_id or _selected_device_id
+            return _qc
         if _qc is None:
-            if _attach_socket:
-                from .daemon import attach
-                _qc = attach(_attach_socket, device_id=target)
-                _selected_device_id = _qc.device_id or _selected_device_id
-                _catalog_cache = _catalog_source = None
-                return _qc
             if target:
                 _require_cortex_closed()
                 return _open_connection(False, False, device_id=target)
@@ -194,7 +219,6 @@ def _open_connection(bridge, share, *, retired=None, device_id=None):
     # Called with _lock held. Publish a new handle only after negotiation, or
     # retain a failed direct handle solely to finish releasing it on the next call.
     global _qc, _catalog_cache, _catalog_source
-    from . import lockfile
 
     qc = None
     try:
@@ -220,8 +244,6 @@ def _open_connection(bridge, share, *, retired=None, device_id=None):
 
 
 def _recover_direct(qc):
-    from . import lockfile
-
     global _qc
     # Check first: a single slow exchange can time out on an otherwise live unit.
     if qc.check_direct():
@@ -246,7 +268,6 @@ def _claim(bridge, share):
     to make it visible, and it must never be the reason a tool call fails —
     a lock that cannot be written is a lock that is merely absent.
     """
-    from . import lockfile
     try:
         lockfile.acquire("mcp", "bridge" if bridge else "shared" if share else "direct",
                          takeover=True, firmware=getattr(_qc, "firmware", None),
@@ -268,7 +289,6 @@ def _drop_connection(*, stale=False):
         else:
             _qc.close()
         _qc = None
-        from . import lockfile
         try:
             if not _attach_socket:
                 lockfile.release(device_id=_target_device_id())
@@ -595,9 +615,10 @@ def _connect(mode, quit_app, device_id):
         if device_id is not None and device_id != existing.device_id:
             return {"error": "Disconnect before selecting a different Quad Cortex."}
         qc = _recover_direct(existing) if existing.managed_direct else _conn()
+        mode = "attached" if qc.attached else "bridge" if qc.bridge else "direct"
         if qc is not existing:
-            return _connected_status(qc, "direct", reconnected=True)
-        out = {"status": f"already connected ({'bridge' if qc.bridge else 'direct'} mode)"}
+            return _connected_status(qc, mode, reconnected=True)
+        out = {"status": f"already connected ({mode} mode)"}
         if qc.device_id:
             out["device_id"] = qc.device_id
         return out
@@ -1003,10 +1024,13 @@ def set_master_volume(volume: float, engaged: bool = True) -> str:
     This is the physical big knob, not a preset value — it is global, survives
     preset changes, and is not saved into a preset. `engaged=False` releases the
     knob without changing the level."""
+    volume = float(volume)
+    if not 0.0 <= volume <= 1.0:
+        raise ToolError("Master volume must be between 0.0 and 1.0 (use 0.5 for 50%).")
     qc = _conn()
     m = P.message_class("MasterVolume")(action=P.ACTION["UPDATE"],
                                         request_id=qc.next_request_id(),
-                                        volume=float(volume), engaged=engaged)
+                                        volume=volume, engaged=engaged)
     qc.send("MasterVolume", m)
     return f"Master volume set to {volume}."
 
@@ -1741,16 +1765,22 @@ def get_io_settings() -> dict:
     return result
 
 
-def _norm(model_hash, param_index, display_value):
+def _norm(model_hash, param_index, display_value, warnings=None):
     """Convert a display value to the catalog-defined wire representation."""
-    return catalog.to_norm(model_hash, param_index, display_value)
+    wire = catalog.to_norm(model_hash, param_index, display_value)
+    if warnings is not None:
+        limits = catalog.display_range(model_hash, param_index)
+        if limits and not limits[0] <= float(display_value) <= limits[1]:
+            sent = catalog.to_display(model_hash, param_index, wire)
+            warnings.append(f"Model {model_hash} param {param_index}: {display_value} limited to {sent:g}.")
+    return wire
 
 
-def _wire_parameters(model_hash, params):
+def _wire_parameters(model_hash, params, warnings):
     wire = []
     for key, value in (params or {}).items():
         index = int(key)
-        wire.append((index, _norm(model_hash, index, value)))
+        wire.append((index, _norm(model_hash, index, value, warnings)))
     return wire
 
 
@@ -1814,8 +1844,9 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
     save_preset_as, which is what actually names the preset."""
     # Resolve display values before clearing the grid or adding any blocks.
     chains = []
+    warnings = []
     for chain in spec.get("chains", []):
-        blocks = [(block, _wire_parameters(block["hash"], block.get("params")))
+        blocks = [(block, _wire_parameters(block["hash"], block.get("params"), warnings))
                   for block in chain.get("blocks", [])]
         chains.append((chain, blocks))
     qc = _conn()
@@ -1843,14 +1874,18 @@ def build_preset(spec: dict, clear: bool = True) -> dict:
                 time.sleep(0.03)
     time.sleep(0.5)
     bp = qc.get_current_preset()
-    return _preset_summary(bp) if bp else {"note": "built; read-back pending"}
+    result = _preset_summary(bp) if bp else {"note": "built; read-back pending"}
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 @mcp.tool()
 def add_block(row: int, column: int, device_hash: int, params: dict | None = None) -> str:
     """WRITE: place and verify a device block at grid (row 0-3, column 0-7). params = {param
     index: DISPLAY value}. Use find_devices for hashes."""
-    wire = _wire_parameters(device_hash, params)
+    warnings = []
+    wire = _wire_parameters(device_hash, params, warnings)
     qc = _conn()
     _check_block(row, column, device_hash)
     _add_verified(qc, row, column, device_hash)
@@ -1858,7 +1893,7 @@ def add_block(row: int, column: int, device_hash: int, params: dict | None = Non
     for index, value in wire:
         time.sleep(0.05)
         qc.set_param(row, column, index, value)
-    return f"Added {catalog.name_of(device_hash)} at row{row} col{column}."
+    return " ".join([f"Added {catalog.name_of(device_hash)} at row{row} col{column}.", *warnings])
 
 
 @mcp.tool()
@@ -1947,6 +1982,60 @@ def set_lane_routing(row: int, in_portid: int | None = None, out_portid: int | N
     main output; 0 = idle. Mirrors clear_grid's clean routing."""
     _conn().set_routing(row, in_portid=in_portid, out_portid=out_portid)
     return f"Routed lane {row}: in={in_portid} out={out_portid}."
+
+
+@mcp.tool()
+def set_input_gate(row: int, enabled: bool | None = None,
+                   noise_reduction: float | None = None) -> dict:
+    """WRITE and verify the input gate of a grid lane (row 0–3).
+    Set noise_reduction in percent (0–100), enabled, or both. Omitted controls
+    are unchanged. Scene-assigned controls apply to the active scene. Does not save."""
+    import time
+    if not 0 <= row < 4:
+        raise ToolError("row must be 0 to 3")
+    if enabled is None and noise_reduction is None:
+        raise ToolError("pass enabled, noise_reduction or both")
+    changes = {}
+    if noise_reduction is not None:
+        if not 0 <= noise_reduction <= 100:
+            raise ToolError("noise_reduction must be between 0 and 100 percent")
+        changes[0] = noise_reduction / 100
+    if enabled is not None:
+        changes[1] = 0.0 if enabled else 1.0  # BYPASS
+    qc = _conn()
+
+    def read():
+        bp = qc.get_current_preset()
+        controls = bp.chains[row].input_control if bp is not None and row < len(bp.chains) else ()
+        if not controls or controls[0].hash != 28000 or len(controls[0].params) < 2:
+            raise _GridError(f"could not read an input gate on row {row}")
+        params = controls[0].params[:2]
+        scene = qc._active_scene() if any(p.scene_mode for p in params) else None
+        values = []
+        for param in params:
+            i = scene if param.scene_mode else 0
+            if (i >= len(param.param_values) or not param.param_values[i].HasField("float_value")
+                    or not 0 <= param.param_values[i].float_value <= 1):
+                raise _GridError(f"could not read input gate values on row {row}")
+            values.append(param.param_values[i].float_value)
+        return scene, values
+
+    scene, before = read()
+    try:
+        for step, (index, value) in enumerate(changes.items()):
+            if step and scene is not None and qc._active_scene() != scene:
+                raise QCError("the scene changed")
+            qc.set_lane_param(row, "input_control", index, value)
+            time.sleep(0.05)
+        current, after = read()
+        if current != scene:
+            raise QCError("the scene changed")
+        if any(not math.isclose(value, changes.get(i, before[i]), abs_tol=1e-5)
+               for i, value in enumerate(after)):
+            raise QCError("values differ from the requested settings")
+    except QCError as exc:
+        raise _GridError(f"Input gate edit unconfirmed on row {row}: {exc}. Check before retrying.") from exc
+    return {"row": row, "enabled": after[1] < 0.5, "noise_reduction": round(after[0] * 100, 1)}
 
 
 @mcp.tool()
@@ -2107,7 +2196,8 @@ def save_preset_as(name: str, setlist_key: str = "", position: int = -1,
     """WRITE: persist the working grid in a local user setlist position.
     Defaults to the active folder and slot. For a Downloads or plugin preset,
     pass both destination fields. A fresh directory read confirms the destination. Any occupied slot, including one with the requested name,
-    requires overwrite=True. Reports success after verifying the saved entry."""
+    requires overwrite=True. Choose a name unused in other slots of the same
+    setlist, ignoring case. Reports success after verifying the saved entry."""
     qc = _conn()
     try:
         saved = qc.save_verified(name, setlist_key,
@@ -2143,12 +2233,55 @@ def move_block(from_row: int, from_column: int, to_row: int, to_column: int) -> 
 @mcp.tool()
 def set_parameter(row: int, column: int, param_index: int, display_value: float,
                   device_hash: int = 0) -> str:
-    """WRITE: set a block parameter. Supply device_hash for a display value
+    """WRITE and verify a block parameter on the active scene. Supply device_hash for a display value
     such as Hz or ms; the catalog applies the model's unit and taper mapping.
-    Without the hash, pass the wire value directly, usually normalized 0–1."""
-    val = _norm(device_hash, param_index, display_value) if device_hash else display_value
-    _conn().set_param(row, column, param_index, val)
-    return f"Set param {param_index} = {display_value} at row{row} col{column}."
+    Without the hash, pass the wire value directly, usually normalized 0–1.
+    Reports the stored value and any limiting applied by the catalog."""
+    import time
+    from ctypes import c_float
+
+    wire = _norm(device_hash, param_index, display_value) if device_hash else display_value
+    if not math.isfinite(c_float(wire).value):
+        raise ToolError("the parameter value must be finite")
+    qc = _conn()
+    where = f"param {param_index} at row{row} col{column}"
+
+    def read():
+        model = _model_at(qc, row, column)
+        if model is None:
+            raise _GridError(f"no readable block for {where}")
+        if device_hash and model.hash != device_hash:
+            raise _GridError(f"{where} belongs to {catalog.name_of(model.hash)} ({model.hash}), expected {device_hash}")
+        if not 0 <= param_index < len(model.params):
+            raise _GridError(f"invalid {where}: {catalog.name_of(model.hash)} has {len(model.params)} parameters")
+        param = model.params[param_index]
+        scene = qc._active_scene() if param.scene_mode else None
+        index = scene or 0
+        if index >= len(param.param_values) or not param.param_values[index].HasField("float_value"):
+            raise _GridError(f"no readable float for {where}")
+        return model.hash, scene, param.param_values[index].float_value
+
+    model_hash, scene, _ = read()
+    qc.set_param(row, column, param_index, wire)
+    time.sleep(0.05)
+    try:
+        current_hash, current_scene, stored = read()
+    except QCError as exc:
+        raise _GridError(f"Write unconfirmed: {exc}. Check the grid before retrying.") from exc
+    if (model_hash, scene) != (current_hash, current_scene):
+        raise _GridError(f"Write unconfirmed: block or scene changed for {where}")
+    expected = wire
+    if device_hash:
+        expected = catalog.to_display(device_hash, param_index, wire)
+        stored = catalog.to_display(device_hash, param_index, stored)
+    if not math.isclose(stored, expected, rel_tol=1e-5, abs_tol=1e-6):
+        raise _GridError(f"Write unconfirmed: {where} reads {stored:g}, expected {expected:g}. Check before retrying.")
+    text = f"Set param {param_index} = {stored:g} at row{row} col{column}"
+    if device_hash and not math.isclose(expected, display_value, rel_tol=1e-9, abs_tol=1e-9):
+        limits = catalog.display_range(device_hash, param_index)
+        detail = f"; range {limits[0]:g} to {limits[1]:g}" if limits else ""
+        text += f" (requested {display_value:g}{detail})"
+    return text + "."
 
 
 @mcp.tool()
@@ -2157,10 +2290,12 @@ def set_parameter_scenes(row: int, column: int, param_index: int, values: list,
     """WRITE: set up to eight scene values A–H and mark the parameter scene-varying.
     Pass device_hash for display units. Without the hash, send wire values directly,
     usually normalized 0–1."""
-    vals = [_norm(device_hash, param_index, v) if device_hash else v for v in values]
+    warnings = []
+    vals = [_norm(device_hash, param_index, v, warnings) if device_hash else v for v in values]
     home = _conn().set_param_scenes(row, column, param_index, vals)
-    return (f"Set param {param_index} across {len(vals)} scenes at row{row} col{column}"
-            f"{_scene_note(home)}.")
+    message = (f"Set param {param_index} across {len(vals)} scenes at row{row} col{column}"
+               f"{_scene_note(home)}.")
+    return " ".join([message, *warnings])
 
 
 def _scene_note(scene):
@@ -2295,7 +2430,8 @@ def clear_grid() -> str:
 def save_preset(name: str = "", overwrite: bool = False) -> str:
     """WRITE: persist and verify the working grid at the active local slot.
     Pass a name for an empty slot. Saving to an occupied slot requires
-    overwrite=True, even when reusing its current name."""
+    overwrite=True, even when reusing its current name. Other slots in the
+    setlist must have different names, ignoring case."""
     return _saved_message(_conn().save_verified(name, overwrite=overwrite))
 
 
@@ -3071,15 +3207,21 @@ def _resolve_model(model):
     return hits[0]["id"] if len(hits) == 1 else None
 
 
-def _block_at(qc, row, column):
-    """{hash, params} for the block at a grid position, or None."""
+def _model_at(qc, row, column):
     bp = qc.get_current_preset()
-    if bp is None or row >= len(bp.chains):
+    if bp is None or not 0 <= row < len(bp.chains):
         return None
     models = bp.chains[row].models
-    if column >= len(models) or not models[column].hash:
+    if not 0 <= column < len(models) or not models[column].hash:
         return None
-    m = models[column]
+    return models[column]
+
+
+def _block_at(qc, row, column):
+    """{hash, params} for the block at a grid position, or None."""
+    m = _model_at(qc, row, column)
+    if m is None:
+        return None
     info = catalog.lookup(m.hash) or {}
     summary = _summary_params(m, info)
     block = {"hash": m.hash, "params": summary["params"]}

@@ -337,7 +337,7 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `move_block` | **write** | move a block to an empty cell with native GridMove and verify its scene state |
 | `set_splitter_balance` | **write** | set the A/B distribution of an existing Balance splitter |
 | `set_lane_output_scenes` | **write** | assign and verify final lane Volume in dB per scene without a Gain block |
-| `set_parameter` | **write** | use the block's `model_hash` as `device_hash` for display units, or `device_hash=0` for wire values |
+| `set_parameter` | **write** | check the target and read back the stored value. Pass the block's `model_hash` as `device_hash` for display units, or `device_hash=0` for wire values |
 | `clear_grid` | **write** | reset the grid to a clean single chain |
 | `switch_preset` / `switch_scene` / `switch_mode` | **write** | navigate presets, scenes A–H, modes |
 | `list_device_presets` / `load_device_preset` | read / **write** | a device's saved settings (CorOS 4.1+), recalled onto a block |
@@ -353,13 +353,14 @@ See [Cortex Cloud](docs/CORTEX-CLOUD.md) for account permissions and examples.
 | `directory_summary` / `search_directory` | read | count or find presets, captures and IRs on the selected unit |
 | `list_favorites` / `current_preset_position` | read | inspect favorites or recents and the active setlist position |
 | `list_empty_slots` / `recall_preset` | read / **write** | find free slots or load a setlist position |
-| `save_preset` / `save_preset_as` | **write** | persist the working preset or save under a new name |
+| `save_preset` / `save_preset_as` | **write** | save the working preset. Names must be unique across slots in the setlist, ignoring case |
 | `compare_presets` | **audio** | compare level and tone against a reference |
 | `get_mode` / `set_mode_cycle` | read / **write** | inspect performance mode or choose the modes to cycle through |
 | `set_master_volume` | **write** | change the hardware master volume |
 | `add_capture` / `add_ir` | **write** | place a capture or IR from the unit’s directory |
 | `add_split` / `set_mixer` | **write** | set split and merge points or adjust the merge mixer |
 | `set_lane_routing` / `set_lane_output` | **write** | route a lane or adjust its output level and pan |
+| `set_input_gate` | **write** | enable or bypass a lane’s input gate and verify noise reduction (0–100%) on the active scene |
 | `set_preset_meta` / `set_parameter_scenes` | **write** | edit preset metadata or assign parameter values across scenes A–H |
 | `set_semitones` / `assign_expression` / `set_block_bypass` | **write** | change pitch, map a pedal or bypass a block |
 | `cloud_login` / `cloud_status` / `cloud_logout` | account | manage the session. Use Patchbay or the terminal to enter credentials privately |

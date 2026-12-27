@@ -155,6 +155,17 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(qc.save_verified("A", overwrite=True)["replaced"], "A")
         self.assertEqual(len(qc.creates()), 2)
 
+    def test_duplicate_name_in_another_slot_is_rejected_before_writing(self):
+        qc = OfflineDevice()
+        qc.file_name = "Lead"
+        with patch.object(server, "_conn", return_value=qc), patch("qc_mcp.transport.time.sleep"):
+            for name in ("Lead", "lead"):
+                with self.subTest(name=name):
+                    result = server.save_preset_as(name, position=6, overwrite=True)
+                    self.assertIn("slot 0", result["error"])
+                    self.assertNotIn("status", result)
+                    self.assertFalse(qc.creates())
+
     def test_partial_listing_never_authorizes_save_even_with_overwrite(self):
         qc = OfflineDevice()
         qc.directory_size = 1
@@ -508,6 +519,19 @@ class OtherSafetyTests(unittest.TestCase):
                 value.string_value = requested
                 self.assertIn("placed", tool(1, 0, **kwargs))
 
+    def test_batch_writes_disclose_catalog_limits(self):
+        qc = OfflineDevice()
+        qc.bp.chains[0].models.add(hash=6010)
+        block = {"hash": 6010, "col": 0, "params": {"8": 100}}
+        with patch.object(server, "_conn", return_value=qc), patch("time.sleep"), \
+                patch.object(qc, "add_block"), patch.object(qc, "set_param_scenes", return_value=0):
+            added = server.add_block(0, 0, 6010, block["params"])
+            built = server.build_preset({"chains": [{"blocks": [block]}]}, clear=False)
+            scenes = server.set_parameter_scenes(0, 0, 8, [250, 100], 6010)
+            for report in (added, built["warnings"][0], scenes):
+                self.assertIn("100 limited to 200", report)
+            self.assertNotIn("limited", server.set_parameter_scenes(0, 0, 8, [250], 6010))
+
     def test_unresolved_taper_fails_before_add_or_clear(self):
         block = {"hash": 18007, "col": 0, "params": {"13": 250}}
         with patch.object(server, "_conn") as conn:
@@ -519,18 +543,57 @@ class OtherSafetyTests(unittest.TestCase):
 
     def test_cabinet_display_write_and_readback_use_the_inherited_filter(self):
         qc = OfflineDevice()
-        with patch.object(server, "_conn", return_value=qc), patch.object(qc, "set_param") as write:
-            server.set_parameter(0, 0, 16, 75.0, device_hash=12001)
+        model = qc.bp.chains[0].models.add(hash=12001)
+        for _ in range(16):
+            model.params.add()
+        stored = model.params.add().param_values.add(float_value=0)
+        with patch.object(server, "_conn", return_value=qc), patch.object(
+                qc, "set_param", side_effect=lambda r, c, i, v: setattr(stored, "float_value", v)) as write:
+            self.assertIn("= 75 ", server.set_parameter(0, 0, 16, 75.0, device_hash=12001))
         row, column, index, normalized = write.call_args.args
         self.assertEqual((row, column, index), (0, 0, 16))
         self.assertAlmostEqual(normalized, 0.5220792537061181)
 
-        model = qc.bp.chains[0].models.add(hash=12001)
-        for _ in range(16):
-            model.params.add()
-        model.params.add().param_values.add(float_value=normalized)
         block = server._preset_summary(qc.bp)["chains"][0]["blocks"][0]
         self.assertEqual(block["params"]["HPF"], 75.0)
+
+    def test_parameter_refuses_wrong_targets_and_nonfinite_values_before_writing(self):
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=4005)
+        for _ in range(11):
+            model.params.add().param_values.add(float_value=0)
+        qc.bp.chains[0].models.add()
+        with patch.object(server, "_conn", return_value=qc), patch.object(qc, "set_param") as write:
+            for args in [(0, 0, 10, -14, 4002), (0, 1, 0, .5), (0, 0, 99, .5),
+                         (0, 0, -1, .5), (0, -1, 0, .5), (0, 0, 0, float("nan"))]:
+                with self.subTest(args=args), self.assertRaises(server.ToolError):
+                    server.set_parameter(*args)
+            write.assert_not_called()
+
+    def test_parameter_reports_limited_value_and_verifies_active_scene(self):
+        qc = OfflineDevice()
+        model = qc.bp.chains[0].models.add(hash=6010)
+        for _ in range(8):
+            model.params.add()
+        param = model.params.add(scene_mode=True)
+        for _ in range(8):
+            param.param_values.add(float_value=.5)
+        with patch.object(server, "_conn", return_value=qc), patch.object(qc, "_active_scene", return_value=3), \
+                patch.object(qc, "set_param") as write:
+            write.side_effect = lambda r, c, i, v: setattr(param.param_values[3], "float_value", v)
+            result = server.set_parameter(0, 0, 8, 100, device_hash=6010)
+            self.assertIn("= 200 ", result)
+            self.assertIn("requested 100", result)
+            self.assertIn("200 to 1100", result)
+            write.side_effect = None
+            with self.assertRaisesRegex(server.ToolError, "unconfirmed"):
+                server.set_parameter(0, 0, 8, .5)
+            with patch.object(qc, "_active_scene", side_effect=[3, 0]), \
+                    self.assertRaisesRegex(server.ToolError, "scene changed"):
+                server.set_parameter(0, 0, 8, .5)
+            write.side_effect = lambda *a: setattr(model, "hash", 4005)
+            with self.assertRaisesRegex(server.ToolError, "unconfirmed"):
+                server.set_parameter(0, 0, 8, 0)
 
     def test_scene_tools_say_which_scene_the_unit_is_on(self):
         class Device:

@@ -156,14 +156,50 @@ async function check(page, app) {
     return Math.abs(tiles.left + tiles.right - innerWidth) < 2 && tiles.bottom <= plan.top &&
       plan.bottom <= actions.top && actions.bottom <= rect('.rail').top
   }), 'Keep the centered mode, warning and action visible at minimum window size')
-  // Only stop() exists on the stub. Offline previews must not start a QC session.
+  const button = name => page.getByRole('button', { name, exact: true })
+  // Only stop() exists on the bench stub. Reading the guide needs no QC session.
   await page.evaluate(() => window.unplug())
-  await page.getByRole('button', { name: 'Leveling', exact: true }).click()
+  await page.evaluate(async () => {
+    const snap = await window.patchbay.snapshot()
+    window.patchbay.setPrefs = async patch => {
+      Object.assign(snap.prefs, patch)
+      return { ...snap, device: { present: false }, daemon: { state: 'stopped' } }
+    }
+  })
+  await button('Phasing').click()
+  const guide = page.getByRole('dialog', { name: 'Your first phase check' })
+  await guide.waitFor()
+  await focused('#tour-title')
+  await page.keyboard.press('Shift+Tab')
+  await focused('.tour-actions button:last-child')
+  await page.keyboard.press('Enter')
+  await button('Back').click()
+  await guide.waitFor()
+  for (const selector of ['.ph-scope', '.lvl-target', 'header button', '.ph-report', '.ph-field',
+    '.ph-plan button', '.ph-summary', '.ph-plan button']) {
+    await page.waitForFunction(selector => {
+      const bounds = s => document.querySelector(s)?.getBoundingClientRect()
+      const target = bounds('.ph-demo ' + selector)
+      const ring = bounds('.tour-spotlight'), card = bounds('.tour-card')
+      return target && ring && card && ring.width > 0 && ring.height > 0 &&
+        ring.top <= target.top && ring.bottom >= target.bottom &&
+        ring.left <= target.left && ring.right >= target.right &&
+        (ring.bottom <= card.top || ring.top >= card.bottom || ring.right <= card.left || ring.left >= card.right)
+    }, selector)
+    if (await button('Next').count()) await button('Next').click()
+  }
+  assert.ok(await page.locator('.ph-demo').evaluate(demo => demo.inert))
+  await button('Got it').click()
+  await page.getByText('Connect your Quad Cortex', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(async () => (await window.patchbay.snapshot()).prefs.phasingGuideSeen), true)
+  await button('Guide').click()
+  await button('Skip tour').click()
+  await focused('.phasing header button[aria-haspopup=dialog]')
+  await button('Leveling').click()
   const rows = page.locator('.rp-row')
   await rows.nth(12).waitFor()
   assert.equal(await rows.count(), 13)
   assert.ok(await rows.first().locator('.wave-base').isVisible())
-  const button = name => page.getByRole('button', { name, exact: true })
   for (const [name, seconds] of [
     ['Chords · Strat', 10.5],
     ['Chords · Les Paul', 11.5],
@@ -205,6 +241,7 @@ async function check(page, app) {
       { name: 'Dynamics · Les Paul', seconds: 10.4, peak: -5.13, lufs: -28 }
     ]
     const snap = await window.patchbay.snapshot()
+    snap.daemon.startedAt = Date.now()
     snap.devices = [{ id: 'alternate', model: 'QC Mini' }]
     window.patchbay.selectDevice = async () => snap
     snap.prefs.bench = Array.from({ length: 5 }, (_, position) => ({
@@ -326,8 +363,11 @@ async function check(page, app) {
     })
   }, require('node:fs').readFileSync(join(__dirname, '../src/renderer/src/generated-riffs/lead.wav')).toString('base64'))
   await button('Phasing').click()
+  await button('Measure phase').waitFor()
+  assert.equal(await guide.count(), 0, 'Reconnecting should not repeat the guide')
   await button('Measure phase').click()
   await page.locator('.titlebar[inert]').waitFor()
+  assert.ok(await button('Guide').isDisabled())
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+1' : 'Control+1')
   assert.ok(await page.locator('.ph-process').isVisible())
   await page.evaluate(() => window.finishScan())
@@ -353,6 +393,11 @@ async function check(page, app) {
   await button('Play Before').click()
   await button('Play After').click()
   await button('Pause After').waitFor()
+  await button('Guide').click()
+  await guide.waitFor()
+  await page.keyboard.press('Escape')
+  await button('Play After').waitFor()
+  await focused('.phasing header button[aria-haspopup=dialog]')
   await button('Home').click()
   await button('Phasing').click()
   await button('Undo changes').click()

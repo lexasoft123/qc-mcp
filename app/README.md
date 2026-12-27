@@ -90,52 +90,25 @@ the [MCP tool list](../README.md#mcp-tools).
 
 ### Phasing
 
-Open **Phasing** with ⌘7 on macOS or Ctrl+7 on Windows. Connect one QC and
-use Input 1 with one active amp and cab per parallel row. When a row has
-no amp model, Patchbay labels the path with the last active named Neural
-Capture before its cab. Rows can merge or feed the same output separately.
-Choose a built-in riff or your Leveling DI. Turn down monitoring and leave
-the preset and scene alone during the test. USB 5/6 temporarily takes
-over the input and output.
+Use **Phasing** to check whether parallel amps cancel in the mix. Open it
+with **⌘7** on macOS or **Ctrl+7** on Windows. On your first visit, a guided
+demo highlights each control using a **Squid Vs Vixen** measurement. It works
+offline and plays no audio. Click **Guide** to replay it.
 
-**Measure phase** records the final stereo mix on USB 5/6 first. Then
-Patchbay inserts Send 1 after each cab in turn, with the physical send
-level at minimum. If the next cell is occupied or reaches a mixer, Patchbay
-reads the cab directly. A temporary Transparent Blend in row 4, column 8
-routes each source to USB 7/8. No patch cable is needed. Keep that cell and
-Send 1 free and avoid existing block sidechains. Row 4 can share the final
-output. A default lower merge at column 0 is temporarily disconnected.
-Custom lower mixers stop the scan. If no branch has room for Phase Doctor,
-the scan still shows phase and spectrum in measurement-only mode.
-Patchbay verifies and records each source twice on the same USB clock,
-removes the temporary blocks and checks restoration. If repeated takes
-differ, check the indicated rows for modulation before the cab.
-CorOS may reassign DSP cores, which can affect timing.
+1. Connect one Quad Cortex over USB. Try **Squid Vs Vixen**, scene **H**,
+   or use a preset with two parallel amp and cab paths from Input 1.
+   Keep Send 1 and row 4, column 8 free. Turn down your monitors.
+2. Pick a reference riff and click **Measure phase**. Leave the preset and
+   scene untouched. The dials show where the cab signals oppose each other.
+3. If there’s room, **Test & apply** compares Phase Doctor settings through
+   the final stereo mix. Listen to **Before** and **After**. A setting that
+   passes stays on the device unsaved and affects all scenes.
+4. To remove the change, click **Undo changes** before editing the grid or
+   closing the comparison. **Finish comparison** closes the results and
+   gives up Undo. Phasing never saves the preset.
 
-Dials show the second row relative to the first in each frequency
-band, before mixer gain, pan and polarity. In **Spectrum**, hover or use the arrow keys to inspect a frequency.
-**Phase effect** compares the power of the combined mono signal with the
-sum of the isolated powers, in 1/12-octave bands from 62.5 Hz to 8 kHz.
-Negative values mean cancellation. Gaps indicate too little signal.
-**Bands** groups the same comparison into the five dial ranges.
-**Output** shows the recorded stereo power including effects. Δ is the
-measured change from before to after.
-
-**Test & apply** tries the available Phase Doctor settings on the current
-scene. When every branch has space, the first is the polarity reference.
-Patchbay records every Normal/Invert combination on the other eligible rows
-through the mixer and effects. The post-cab estimate helps diagnose
-cancellation. It does not choose or exclude settings.
-
-The stereo test compares average left and right channel power over the
-same riff and tail against the original USB 5/6 take. Both the trial and a
-second recording must gain at least 0.25 dB overall, with neither channel
-losing more than 0.25 dB. The strongest qualifying trial is checked again.
-If it fails, or no setting qualifies, Patchbay removes the blocks and keeps
-the trial recording for comparison. Otherwise the linked settings remain
-unsaved across all scenes. **Undo changes** removes them while the grid
-is unchanged. Closing the comparison discards recordings and Undo.
-Phasing never saves presets.
+[Read the illustrated Phasing guide](../docs/PHASING.md) for grid requirements,
+spectrum controls, stereo thresholds and troubleshooting.
 
 ### MIDI setup and help
 

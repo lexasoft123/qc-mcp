@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { Button, ModalActions, SegmentedControl, Waveform, tokens } from '@singz/ui'
 import type { LevelEvent, PhaseTake, RiffList, Snapshot } from '@shared/types'
 import { cleanError, isLinked } from '../derive.js'
 import { Dialog } from '../components/Dialog.js'
-import { t } from '../i18n.js'
+import { StartupTour } from '../components/StartupTour.js'
+import { example, result, steps } from './phasingTour.js'
+import { T, t } from '../i18n.js'
+import { act } from '../store.js'
 import './Phasing.css'
 
 type Progress = Extract<LevelEvent, { event: 'phase' }>
@@ -13,20 +16,49 @@ const signed = (n: number, precision = 1) => (n > 0 ? '+' : '') + n.toFixed(prec
 const freq = (n: number) => n >= 1000 ? n / 1000 + 'k' : n
 const message = (e: Error) => cleanError(e.message) || e.message
 
+function PhasingGuide({ onClose }: { onClose: () => void }) {
+  const [index, setIndex] = useState(0)
+  const { id, target, stage } = steps[index]
+  const after = stage === 'result' ? result : null
+  return <>
+    <div className="ph-wrap ph-demo" inert>
+      <header>
+        <h1>{t('view.phasing')}</h1>
+        <span className="mono">{example.preset} · {t('midi.scene')} H</span>
+        <span className="grow" />
+        <label className="lvl-target"><span className="eyebrow">{t('msd.riff')}</span>
+          <select><option>{t('lvl.tp.yourTake')}</option></select>
+        </label>
+        <Button variant="primary">{t(after ? 'ph.finish' : stage === 'start' ? 'ph.scan' : 'ph.rescan')}</Button>
+      </header>
+      {stage === 'start' ? <Process run={null} progress={null} live /> :
+        <div className="ph-grid">
+          <Matrix before={example} after={after} />
+          <div className="ph-side"><Plan before={example} after={after} /></div>
+        </div>}
+    </div>
+    <StartupTour index={index} total={steps.length} target={'.ph-demo ' + target}
+      title={t(`ph.help.${id}`)} onStep={setIndex} onFinish={onClose}>
+      <T k={`ph.help.${id}.body`} />
+    </StartupTour>
+  </>
+}
+
 function Scope() {
+  const id = useId()
   // Illustrate opposing waves on the left and alignment on the right.
   return <div className="ph-scope" aria-hidden="true">
     <svg viewBox="0 0 840 208" fill="none">
       <defs>
-        <pattern id="ph-ruler" width="20" height="10" patternUnits="userSpaceOnUse">
+        <pattern id={id + 'ruler'} width="20" height="10" patternUnits="userSpaceOnUse">
           <path d="M0 0v9m10 -9v4" stroke="var(--sz-faint)" />
         </pattern>
-        <radialGradient id="ph-knob">
+        <radialGradient id={id + 'knob'}>
           <stop stopColor="var(--sz-line-strong)" />
           <stop offset="1" stopColor="var(--sz-panel-deep)" />
         </radialGradient>
       </defs>
-      <rect x="20" y="20" width="800" height="10" fill="url(#ph-ruler)" opacity=".6" />
+      <rect x="20" y="20" width="800" height="10" fill={`url(#${id}ruler)`} opacity=".6" />
       <path d="M10 104H830" stroke="var(--sz-dim)" strokeDasharray="1 5" />
       {[0, 1].map(side => <g key={side} transform={`translate(${side ? 490 : 16} 104)`}>
         {['ph-a', 'ph-b'].map((tone, channel) =>
@@ -45,7 +77,7 @@ function Scope() {
       </g>)}
       <g transform="translate(420 104)">
         <circle r="55" stroke="var(--sz-dim)" strokeWidth="5" strokeDasharray="1 4.4" />
-        <circle r="46" fill="url(#ph-knob)" stroke="var(--sz-line-strong)" strokeWidth="2" />
+        <circle r="46" fill={`url(#${id}knob)`} stroke="var(--sz-line-strong)" strokeWidth="2" />
         <path d="M-46 0a46 46 0 0 1 46 -46" stroke="var(--sz-accent)" strokeWidth="3" />
         <path d="M0 -46a46 46 0 0 1 46 46" stroke="var(--sz-success)" strokeWidth="3" />
         <circle r="16" stroke="var(--sz-text)" strokeWidth="3" />
@@ -147,8 +179,11 @@ type SpectrumMode = 'phase' | 'stereo' | 'bands'
 const hzAt = (i: number) => 62.5 * 2 ** (i / 12)
 
 function Spectrum({ before, after }: Take) {
-  const [mode, setMode] = useState<SpectrumMode>(after ? 'stereo' : 'phase')
-  const [cursor, setCursor] = useState(60)
+  const id = useId()
+  // The guided example carries only band readings. Start on its 350–800 Hz dip.
+  const bandsOnly = before.phaseSpectrum.length === 0
+  const [mode, setMode] = useState<SpectrumMode>(bandsOnly ? 'bands' : after ? 'stereo' : 'phase')
+  const [cursor, setCursor] = useState(bandsOnly ? 37 : 60)
   const bands = mode === 'bands'
   const stereo = mode === 'stereo'
   const series = (take: PhaseTake) => bands ? take.interaction : stereo ? take.stereoSpectrum : take.phaseSpectrum
@@ -187,7 +222,7 @@ function Spectrum({ before, after }: Take) {
       <div className="ph-field">
         <svg viewBox="0 0 500 100" preserveAspectRatio="none" fill="none" aria-hidden="true">
           <defs>
-            {lines.map(({ tone }) => <linearGradient id={tone} key={tone} className={tone} x2="0" y2="1">
+            {lines.map(({ tone }) => <linearGradient id={id + tone} key={tone} className={tone} x2="0" y2="1">
               <stop stopColor="currentColor" stopOpacity=".25" />
               <stop offset="1" stopColor="currentColor" stopOpacity="0" />
             </linearGradient>)}
@@ -200,7 +235,7 @@ function Spectrum({ before, after }: Take) {
               (values[i-1] == null ? 'M' : 'L') + x(i) + ' ' + y(value)).join(' ')
             return <g key={tone} className={tone}>
               {!values.includes(null) && tone !== 'ph-predicted' &&
-                <path d={path + ' V100 H' + x(0) + ' Z'} fill={`url(#${tone})`} />}
+                <path d={path + ' V100 H' + x(0) + ' Z'} fill={`url(#${id + tone})`} />}
               <path d={path} stroke="currentColor" strokeWidth="1.8" vectorEffect="non-scaling-stroke"
                     strokeLinejoin="round" strokeDasharray={tone === 'ph-predicted' ? '4 4' : undefined} />
               {values.map((v, i) => v !== null && (bands || i === index) &&
@@ -237,28 +272,30 @@ function Spectrum({ before, after }: Take) {
   </section>
 }
 
-function Plan({ before, after, onRun }: Take & { onRun: (run: Run) => void }) {
+function Plan({ before, after, onRun }: Take & { onRun?: (run: Run) => void }) {
   const available = !before.measurementOnly
   const kept = after?.kept
   return <section className="ph-panel ph-plan">
     <div className="ph-title"><h2>Phase Doctor</h2>
       <span className="eyebrow">{t(after ? (kept ? 'ph.applied' : 'ph.original') : available ? 'ph.plan' : 'ph.review')}</span>
     </div>
-    <div className={`ph-gain ${kept ? 'ph-b' : 'ph-a'}`}>
-      <span>{t(after ? 'ph.measured' : 'ph.level')}</span>
-      <b>{after ? signed(after.measuredGain!, 2) : before.stereoLevels[0].toFixed(2)} <small>{after ? 'dB' : 'dBFS'}</small></b>
+    <div className="ph-summary">
+      <div className={`ph-gain ${kept ? 'ph-b' : 'ph-a'}`}>
+        <span>{t(after ? 'ph.measured' : 'ph.level')}</span>
+        <b>{after ? signed(after.measuredGain!, 2) : before.stereoLevels[0].toFixed(2)} <small>{after ? 'dB' : 'dBFS'}</small></b>
+      </div>
+      {after?.channelGain && <div className="ph-results mono">
+        <span>L {signed(after.channelGain[0], 2)} dB</span><span>R {signed(after.channelGain[1], 2)} dB</span>
+      </div>}
+      {after?.trials && <details className="ph-trials fine" open={!onRun}>
+        <summary>{t('ph.trials')}</summary>
+        {after.trials.map(({ inverted, gain, channels }, i) => <div className="ph-results" key={i}>
+          <span>{inverted.length ? 'Ø ' + inverted.map(row => 'R' + (row + 1)).join(' + ') : t('ph.allNormal')}</span>
+          <span className="mono">{signed(gain, 2)} dB</span>
+          <small className="mono">L {signed(channels[0], 2)} dB · R {signed(channels[1], 2)} dB</small>
+        </div>)}
+      </details>}
     </div>
-    {after?.channelGain && <div className="ph-results mono">
-      <span>L {signed(after.channelGain[0], 2)} dB</span><span>R {signed(after.channelGain[1], 2)} dB</span>
-    </div>}
-    {after?.trials && <details className="ph-trials fine">
-      <summary>{t('ph.trials')}</summary>
-      {after.trials.map(({ inverted, gain, channels }, i) => <div className="ph-results" key={i}>
-        <span>{inverted.length ? 'Ø ' + inverted.map(row => 'R' + (row + 1)).join(' + ') : t('ph.allNormal')}</span>
-        <span className="mono">{signed(gain, 2)} dB</span>
-        <small className="mono">L {signed(channels[0], 2)} dB · R {signed(channels[1], 2)} dB</small>
-      </div>)}
-    </details>}
     {before.amps.map(({ row, name, cab, db }) => {
       const insert = before.testSlots.find(p => p.row === row)
       return <div key={row} className={`ph-amp ${insert ? (kept ? 'ph-b' : 'ph-a') : ''}`}>
@@ -272,7 +309,7 @@ function Plan({ before, after, onRun }: Take & { onRun: (run: Run) => void }) {
     })}
     <p className="fine">{t(after ? (kept ? 'ph.unsaved' : 'ph.reverted') :
       available ? 'ph.scope' : 'ph.measurementOnly')}</p>
-    {available && (!after || kept) && <Button variant={after ? 'ghost' : 'primary'} onClick={() => onRun(after ? 'undo' : 'apply')}>
+    {available && (!after || kept) && <Button variant={after ? 'ghost' : 'primary'} onClick={() => onRun?.(after ? 'undo' : 'apply')}>
       {t(after ? 'ph.undo' : 'ph.apply')}</Button>}
   </section>
 }
@@ -419,10 +456,22 @@ export function Phasing({ snap, active = true, onBusy }: {
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [finishing, setFinishing] = useState(false)
+  const [guide, setGuide] = useState(!snap.prefs.phasingGuideSeen)
   const bench = window.patchbay.leveling
 
+  const guideButton = useRef<HTMLButtonElement>(null)
+
+  function closeGuide() {
+    setGuide(false)
+    requestAnimationFrame(() => guideButton.current?.focus())
+    if (!snap.prefs.phasingGuideSeen) {
+      void act(() => window.patchbay.setPrefs({ phasingGuideSeen: true }))
+        .catch((e: Error) => setError(message(e)))
+    }
+  }
+
   useEffect(() => {
-    if (!live || !active) return
+    if (!live || !active || guide) return
     let gone = false
     void bench.riffs().then(list => {
       if (gone) return
@@ -433,7 +482,7 @@ export function Phasing({ snap, active = true, onBusy }: {
     }).catch((e: Error) => { if (!gone) { setRiffs(null); setError(message(e)) } })
     const off = bench.onEvent(e => { if (e.event === 'phase') setProgress(e) })
     return () => { gone = true; off() }
-  }, [live, active, retry])
+  }, [live, active, retry, guide])
 
   async function perform(action: Run) {
     if (run || !live) return
@@ -458,9 +507,12 @@ export function Phasing({ snap, active = true, onBusy }: {
   }
 
   return <main className="view phasing">
-    <div className="ph-wrap">
+    {active && guide && <PhasingGuide onClose={closeGuide} />}
+    <div className="ph-wrap" hidden={guide}>
       <header>
         <h1>{t('view.phasing')}</h1>
+        <Button ref={guideButton} size="sm" variant="ghost" aria-haspopup="dialog" disabled={!!run}
+          onClick={() => setGuide(true)}>{t('ph.help')}</Button>
         {before && <span className="mono">{before.preset} · {t('midi.scene')} {'ABCDEFGH'[before.scene]}</span>}
         <span className="grow" />
         {live && <>
@@ -490,7 +542,7 @@ export function Phasing({ snap, active = true, onBusy }: {
           <Matrix before={before} after={after} />
           <div className="ph-side">
             <Plan before={before} after={after} onRun={perform} />
-            <Recordings before={before} after={after} active={active && !finishing} />
+            <Recordings before={before} after={after} active={active && !finishing && !guide} />
           </div>
         </div>
       </>}

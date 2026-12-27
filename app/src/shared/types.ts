@@ -161,6 +161,7 @@ export interface Prefs {
   bench: BenchSlot[]
   /** Write each level change straight into the preset file. */
   benchAutoSave: boolean
+  phasingGuideSeen: boolean
   /** Ask GitHub every few hours whether a newer Patchbay is out. */
   updates: boolean
   /** The UI language: a locale, or `system` to follow the machine. */

@@ -1607,7 +1607,8 @@ class QuadCortex:
         return m.request_id
 
     @_serialized
-    def list_directory(self, timeout_ms=30000, quiet_ms=1500):
+    def list_directory(self, timeout_ms=30000, quiet_ms=1500, *, strict=False, omit_factory_content=False,
+                       downloads_only=False):
         """Send a File READ and collect the full stream of File UPDATE folder
         messages the device emits (presets, IRs, captures). Returns the structured
         catalog from directory.structure_directory(). Read-only. Works in BRIDGE
@@ -1616,8 +1617,14 @@ class QuadCortex:
         from . import directory as _dir
         cls = P.message_class("File")
         m = cls(action=P.ACTION["READ"])
+        if omit_factory_content and "omit_factory_content" in cls.DESCRIPTOR.fields_by_name:
+            m.omit_factory_content = True
+        if downloads_only:
+            m.type = 0
         if "request_id" in [f.name for f in cls.DESCRIPTOR.fields]:
             m.request_id = self.next_request_id()
+        # A buffered editor response can coincidentally use our next request ID.
+        first = len(self._pending) if strict else 0
         self.send("File", m)
         want = P.NAME_TO_CMD["File"]
         deadline = time.time() + timeout_ms / 1000.0
@@ -1626,10 +1633,19 @@ class QuadCortex:
         while time.time() < deadline:
             self._collect(0.15)
             got = False
-            for cmd, obj, raw, pb in list(self._pending):
-                if cmd == want and obj is not None and obj.HasField("folder"):
-                    folders.append(obj)
+            for cmd, obj, raw, pb in self._pending[first:]:
+                if (cmd == want and obj is not None and obj.HasField("folder")
+                        and (not strict or (obj.request_id == m.request_id and obj.action == P.ACTION["UPDATE"]))):
                     self._pending.remove((cmd, obj, raw, pb))
+                    if downloads_only:
+                        # The QC sends Downloads in a single complete folder. No
+                        # need to wait for other folders or the end-of-stream gap.
+                        if (obj.request_id == m.request_id and obj.action == P.ACTION["UPDATE"]
+                                and obj.type == 0 and obj.folder.is_downloads
+                                and obj.folder.key == "cloud-0-1" and not obj.folder.is_factory):
+                            return _dir.structure_directory([obj])
+                        continue
+                    folders.append(obj)
                     got = True
             if got:
                 last = time.time()
@@ -1744,6 +1760,36 @@ class QuadCortex:
         self._note_timeout()
         raise QCError(f"device did not confirm saving slot {index} in {folder!r}")
 
+    @_serialized
+    def read_preset_status(self, *, with_scene=True, timeout_s=4.0):
+        """Send independent READs together. Never substitute editor traffic or a READ echo."""
+        first = len(self._pending)
+        waiting = {}
+        commands = ("SetlistPosition", "Scene", "PresetDirty") if with_scene else (
+            "SetlistPosition", "PresetDirty")
+        for name in commands:
+            msg = P.message_class(name)(action=P.ACTION["READ"], request_id=self.next_request_id())
+            self.send(name, msg)
+            waiting[P.NAME_TO_CMD[name], msg.request_id] = name
+        replies = {}
+        deadline = time.monotonic() + timeout_s
+        while waiting:
+            if time.monotonic() >= deadline:
+                self._note_timeout()
+                raise QCError(f"Could not confirm preset status: {', '.join(waiting.values())}")
+            self._collect(READ_LOOK_S)
+            for frame in self._pending[first:]:
+                cmd, obj, _, _ = frame
+                key = (cmd, getattr(obj, "request_id", None))
+                if key in waiting and obj.action == P.ACTION["UPDATE"]:
+                    replies[waiting.pop(key)] = obj
+                    self._pending.remove(frame)
+        scene = replies.get("Scene")
+        if with_scene and (not scene.HasField("selected_scene") or not 0 <= scene.selected_scene < 8):
+            raise QCError("could not read the active scene")
+        return (self._pointer(replies["SetlistPosition"]),
+                scene.selected_scene if with_scene else None, replies["PresetDirty"])
+
     def get_setlist_position(self):
         """Read the active pointer using only our own reply."""
         obj = self.read_message("SetlistPosition", strict=True)
@@ -1772,7 +1818,7 @@ class QuadCortex:
 
     @_serialized
     def recall_verified(self, folder_key="", position=0, is_factory=False,
-                        downloads_key="", plugin_key="", timeout_s=6):
+                        downloads_key="", plugin_key="", timeout_s=6, *, expected_before=None):
         """Confirm the requested identity on both sides of a fresh grid read."""
         position = int(position)
         before = None
@@ -1795,6 +1841,11 @@ class QuadCortex:
                                  and p.get("position") == position
                                  and p.get("is_factory") == is_factory
                                  and not p.get("is_downloads") and not p.get("is_plugin"))
+        if expected_before is not None:
+            # Reuse the local recall's preflight read under the same lock as the write.
+            active = self.get_setlist_position() if downloads_key or plugin_key else before
+            if active != expected_before:
+                raise QCError("The selection changed. Left the new preset untouched.")
         rid = self.recall(folder_key, position, is_factory, downloads_key, plugin_key)
         reply = self._read_pointer_reply(rid, timeout_s)
         # A pointer change can establish a missed recall, never a same-slot reload.

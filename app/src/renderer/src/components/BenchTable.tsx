@@ -142,6 +142,7 @@ export interface BenchTableProps {
   /** Name of the preset being measured right now, for the in-flight row. */
   progress: string | null
   listening: boolean
+  canMeasure: boolean
   /** Slot id -> what this session wrote to the device, and whether it was saved. */
   written: WrittenMap
   /** Slot id -> the correction that will be written, measured or edited. */
@@ -183,7 +184,7 @@ export interface BenchTableProps {
 }
 
 export function BenchTable({
-  slots, rows, metric, busy, progress, listening, written, proposals, selected, applyCount,
+  slots, rows, metric, busy, progress, listening, canMeasure, written, proposals, selected, applyCount,
   focusId, pendingId, drawerOpen, drawer, nowDb, meter, autoSave, primary, footline, onDismissFootline,
   canSaveRow, onAutoSave, onToggle, onPropose, onNudge, onResetProposal, onUndoOne, onSaveRow,
   onFocus, onOpen, onMeasure, onListen, onApply, onSave, onRevert, onAdd
@@ -248,17 +249,17 @@ export function BenchTable({
         </div>
         <span className="grow" />
         <Button size="sm" variant={primary === 'measure' ? 'primary' : undefined}
-                disabled={busy || selected.length === 0} onClick={onMeasure}
+                disabled={!canMeasure || selected.length === 0} onClick={onMeasure}
                 title={t('rep.measureHint')}>
           {t('lvl.measureAll')} <kbd>M</kbd>
         </Button>
-        <Button size="sm" disabled={busy || (!listening && selected.length === 0)} onClick={onListen}
+        <Button size="sm" disabled={!listening && (!canMeasure || selected.length === 0)} onClick={onListen}
                 title={t('lvl.listenHint')}>
           {listening ? t('lvl.stop') : t('lvl.listen')} <kbd>L</kbd>
         </Button>
         <span className="bt-sep" />
         <Button size="sm" variant={primary === 'apply' ? 'primary' : undefined}
-                disabled={busy || applyCount === 0}
+                disabled={!canMeasure || applyCount === 0}
                 onClick={onApply} title={t('rep.applyHint')}>
           {t('lvl.applyN', { n: String(applyCount) })} <kbd>{MOD}↵</kbd>
         </Button>

@@ -48,6 +48,13 @@ static IOHIDDeviceRef g_identity_device = NULL;
 static uint64_t g_app_meters = 0;
 static const char *out_path(void);
 
+// Serialize both writers and teardown. Never hold the identity or mirror
+// locks across a device write, since input callbacks also need them.
+static pthread_mutex_t g_tx_mu = PTHREAD_MUTEX_INITIALIZER;
+static IOHIDDeviceRef g_tx_device;
+static int g_at_boundary;
+static void iq_clear(void);
+
 static int identity_path(char *path, size_t capacity) {
     int n = snprintf(path, capacity, "%s.identity", out_path());
     return n > 0 && (size_t)n < capacity;
@@ -55,8 +62,14 @@ static int identity_path(char *path, size_t capacity) {
 
 static void identity_clear(IOHIDDeviceRef device) {
     char path[PATH_MAX];
+    IOHIDDeviceRef release = NULL;
+    pthread_mutex_lock(&g_tx_mu);
     pthread_mutex_lock(&g_identity_mu);
     if (!device || device == g_identity_device) {
+        release = g_tx_device;
+        g_tx_device = NULL;
+        g_at_boundary = 0;
+        iq_clear();
         g_app_meters = 0;
         g_identity_length = 0;
         g_identity_device = NULL;
@@ -64,6 +77,8 @@ static void identity_clear(IOHIDDeviceRef device) {
         if (identity_path(path, sizeof(path))) unlink(path);
     }
     pthread_mutex_unlock(&g_identity_mu);
+    pthread_mutex_unlock(&g_tx_mu);
+    if (release) CFRelease(release);
 }
 
 static int pb_varint(const uint8_t *bytes, size_t length, size_t *offset, uint64_t *value) {
@@ -193,12 +208,8 @@ static void identity_publish(void) {
 }
 
 
-// injection: the app's live device handle + a queue of frames the MCP wants sent.
-// Frames are NOT sent from the reader thread (that would interleave with the app's
-// multi-chunk messages and corrupt framing). They are queued and flushed from
-// inside the app's own SetReport, at a message boundary (after a LAST/SINGLE
-// report) — so all IOHIDDeviceSetReport calls happen on one thread, between the
-// app's complete messages. Injection is published only after its own LAST arrives.
+// Queue operations run under g_tx_mu. An idle app remains at a message
+// boundary until its next FIRST, so we needn't wait for its next heartbeat.
 #define IQ_CAP 128
 static uint8_t g_iq[IQ_CAP][129];
 // head..tail contains only COMPLETE messages. A producer stages a new message
@@ -206,10 +217,13 @@ static uint8_t g_iq[IQ_CAP][129];
 // FIRST, send one of its own messages, then drain the remaining MCP chunks.
 static int g_iq_head = 0, g_iq_tail = 0;
 static int g_iq_pending_tail = 0, g_iq_pending = 0, g_iq_dropping = 0;
-static pthread_mutex_t g_iq_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void iq_clear(void) {
+    g_iq_head = g_iq_tail = g_iq_pending_tail = 0;
+    g_iq_pending = g_iq_dropping = 0;
+}
 
 static void iq_push(const uint8_t *frame) {
-    pthread_mutex_lock(&g_iq_mu);
     int first = frame[2] & 0x40, last = frame[2] & 0x80;
     if (first) {
         // A new FIRST also abandons any interrupted writer's partial message.
@@ -217,10 +231,7 @@ static void iq_push(const uint8_t *frame) {
         g_iq_pending = 1;
         g_iq_dropping = 0;
     }
-    if (!g_iq_pending) {
-        pthread_mutex_unlock(&g_iq_mu);
-        return;  // orphan middle/LAST: never send an incomplete message
-    }
+    if (!g_iq_pending) return;  // orphan middle/LAST
     if (!g_iq_dropping) {
         int nxt = (g_iq_pending_tail + 1) % IQ_CAP;
         if (nxt == g_iq_head) {
@@ -240,20 +251,14 @@ static void iq_push(const uint8_t *frame) {
         if (!g_iq_dropping) g_iq_tail = g_iq_pending_tail;
         g_iq_pending = 0;
     }
-    pthread_mutex_unlock(&g_iq_mu);
 }
 
-// send all queued inject frames on the app's device handle. Call ONLY from the
-// app's SetReport thread, at a message boundary.
+// Keep the writer lock through the LAST of every injected message.
 static void iq_flush(IOHIDDeviceRef device) {
-    for (;;) {
-        uint8_t frame[129];
-        pthread_mutex_lock(&g_iq_mu);
-        if (g_iq_head == g_iq_tail) { pthread_mutex_unlock(&g_iq_mu); break; }
-        memcpy(frame, g_iq[g_iq_head], 129);
+    while (g_iq_head != g_iq_tail) {
+        const uint8_t *frame = g_iq[g_iq_head];
         g_iq_head = (g_iq_head + 1) % IQ_CAP;
-        pthread_mutex_unlock(&g_iq_mu);
-        if (meter_cleanup_conflicts(device, frame, sizeof(frame), 0)) continue;
+        if (meter_cleanup_conflicts(device, frame, 129, 0)) continue;
         IOReturn r = IOHIDDeviceSetReport(device, 1 /*Output*/, frame[0], frame, 129);
         if (g_log && g_verbose) {
             fprintf(g_log, "%.3f INJECT ret=0x%08x %02x%02x%02x\n",
@@ -268,6 +273,22 @@ static int g_out_fd = -1;
 static pthread_mutex_t g_out_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long g_out_dropped;
 static int g_out_resync;
+
+static void iq_receive(const uint8_t *frame) {
+    pthread_mutex_lock(&g_tx_mu);
+    if (g_tx_device) {
+        iq_push(frame);
+        if (g_at_boundary && g_iq_head != g_iq_tail) {
+            // The forwarder can take 200 ms to connect on first attach.
+            // Keep the normal app-boundary flush until replies can be mirrored.
+            pthread_mutex_lock(&g_out_mu);
+            int ready = g_out_fd >= 0;
+            pthread_mutex_unlock(&g_out_mu);
+            if (ready) iq_flush(g_tx_device);
+        }
+    }
+    pthread_mutex_unlock(&g_tx_mu);
+}
 
 static void *inject_thread(void *arg);
 static void *out_thread(void *arg);
@@ -329,7 +350,7 @@ static void *inject_thread(void *arg) {
                 got += (size_t)n;
             }
             if (got == sizeof(buf))
-                iq_push(buf);       // queued; flushed at the next app message boundary
+                iq_receive(buf);
             if (eof) break;         // writer closed; reopen and wait for next
         }
         close(fd);
@@ -426,6 +447,7 @@ static IOReturn my_DeviceClose(IOHIDDeviceRef device, IOOptionBits options) {
 static IOReturn my_SetReport(IOHIDDeviceRef device, IOHIDReportType type,
                              CFIndex reportID, const uint8_t *report,
                              CFIndex reportLength) {
+    pthread_mutex_lock(&g_tx_mu);
     IOReturn r = IOHIDDeviceSetReport(device, type, reportID, report, reportLength);
     if (g_log && g_verbose) {
         pthread_mutex_lock(&g_mu);
@@ -436,13 +458,25 @@ static IOReturn my_SetReport(IOHIDDeviceRef device, IOHIDReportType type,
         fflush(g_log);
         pthread_mutex_unlock(&g_mu);
     }
-    // Flush queued MCP injects only at a message boundary (flags byte has the LAST
-    // bit 0x80 set — LAST or SINGLE), so we never interleave the app's chunks.
-    if (reportLength >= 3 && (report[2] & 0x80)) {
-        if (r == kIOReturnSuccess || (uint32_t)r == 0xe0005000)
+    if (type == kIOHIDReportTypeOutput && reportLength >= 3 && report[0] == 2) {
+        if (!g_tx_device) {
+            pthread_mutex_lock(&g_identity_mu);
+            if (device == g_identity_device) {
+                CFRetain(device);
+                g_tx_device = device;
+            }
+            pthread_mutex_unlock(&g_identity_mu);
+        }
+        if (device == g_tx_device) {
+            g_at_boundary = (report[2] & 0x80) &&
+                            (r == kIOReturnSuccess || (uint32_t)r == 0xe0005000);
+        }
+        if (device == g_tx_device && g_at_boundary) {
             meter_cleanup_conflicts(device, report, (size_t)reportLength, 1);
-        iq_flush(device);
+            iq_flush(device);
+        }
     }
+    pthread_mutex_unlock(&g_tx_mu);
     return r;
 }
 

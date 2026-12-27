@@ -150,8 +150,7 @@ export function cleanError(raw: string | null): string | null {
     .pop()
   if (!line) return null
   // "qc_mcp.backend.BridgeError: Cortex Control is holding…" -> the sentence
-  const m = line.match(/^[\w.]*(?:Error|Exception):\s*(.+)$/)
-  return (m ? m[1] : line).trim()
+  return line.replace(/^(?:(?:Error invoking remote method '[^']+'|[\w.]*(?:Error|Exception)):\s*)+/, '').trim()
 }
 
 /**

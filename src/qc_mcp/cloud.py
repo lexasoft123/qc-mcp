@@ -1,8 +1,8 @@
 """Cortex Cloud HTTPS client, independent of the Quad Cortex USB session.
 
 Routes are observed from the official web client; see docs/CORTEX-CLOUD.md.
-Renewable sessions can be remembered using OS-vault protected storage. Passwords
-are never saved. Legacy session_file loading remains available explicitly.
+Renewable sessions can be remembered using OS-vault protected storage. The session
+never contains a password. Legacy session_file loading remains available explicitly.
 """
 from __future__ import annotations
 

@@ -41,7 +41,10 @@ def _empty_destination(qc, folder, position, name):
 
 
 def _require_clean_destination(qc):
-    dirty = qc.read_message("PresetDirty", strict=True)
+    _require_clean_reply(qc.read_message("PresetDirty", strict=True))
+
+
+def _require_clean_reply(dirty):
     if dirty is None or dirty.action != P.ACTION["UPDATE"]:
         raise QCError("Could not confirm whether the destination has unsaved edits.")
     if dirty.is_dirty:

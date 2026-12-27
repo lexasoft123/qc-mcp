@@ -6,6 +6,8 @@ files:
   - '!dist/**'
   - '!src/*'
   - '!scripts/*'
+  - '!tests/**'
+  - '!.sampler-test-*/**'
   # afterPack copies the arch-matching binary out of here; without this the
   # asar would swallow every target's uv (~85 MB) into every build.
   - '!resources/*'

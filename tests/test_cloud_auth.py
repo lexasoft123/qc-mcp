@@ -3,10 +3,12 @@ import io
 import json
 import os
 import sys
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from qc_mcp import cloud_auth
+from qc_mcp import cloud_auth, cloud_session
 from qc_mcp.cloud import CloudError
 
 
@@ -141,7 +143,8 @@ def test_preset_search_and_details_show_compatibility_blocks_and_named_scenes():
         def search(self, category, query, page, size):
             assert (category, query, page, size) == ("presets", "AC30", 0, 10)
             return {"numberOfPages": 1, "data": [{"productId": "preset-id", "name": "AC30",
-                                                  "creatorType": "quad", "creatorVersion": "3.1.0"}]}
+                                                  "creatorType": "quad", "creatorVersion": "3.1.0",
+                                                  "updated": "2026-01-01", "downloadState": "downloaded"}]}
 
         def product(self, product_id):
             assert product_id == "preset-id"
@@ -152,12 +155,205 @@ def test_preset_search_and_details_show_compatibility_blocks_and_named_scenes():
     code, output, _ = invoke(["search", "--json", "--category=presets", "--query=AC30"],
                              factory=PresetClient)
     assert code == 0
-    assert json.loads(output)["products"][0]["creatorVersion"] == "3.1.0"
+    row = json.loads(output)["products"][0]
+    assert (row["creatorVersion"], row["updated"], row["downloadState"]) == ("3.1.0", "2026-01-01", "downloaded")
     code, output, _ = invoke(["preset-details", "--json", "--product-id=preset-id"],
                              factory=PresetClient)
     assert code == 0 and json.loads(output) == {
         "compatibility": ["quad", "native"], "blocks": ["UK C30 TopBoost"], "scenes": ["Clean"],
     }
+
+
+def test_preset_grid_preserves_positions_and_partial_splits():
+    from qc_mcp import preset_grids
+    details = {
+        "inputs": [{"text": "Input 1"}], "outputs": [{"text": "Row 3"}],
+        "blocks": [{"name": "Gate", "model_id": "16001", "position": {"row": 3, "column": 7}},
+                   {"name": "Drive", "model_id": "6", "position": {"row": 0, "column": 2}}],
+        "split_control_points": [{"chain": 0, "split": 0}, {"chain": 2, "mix": 6}],
+    }
+    lanes = preset_grids.cloud_grid(details)
+    assert len(lanes) == 4 and lanes[1]["blocks"] == []
+    assert lanes[0]["input"] == "Input 1" and lanes[0]["output"] == "Row 3"
+    assert lanes[3]["blocks"] == [{"name": "Gate", "slot": 7, "category": 16}]
+    assert lanes[0]["splits"] == [[0, -1]] and lanes[2]["splits"] == [[-1, 6]]
+    for bad in [{"row": -1, "column": 0}, {"row": 1, "column": 8}, None, {"row": 0, "column": 2}]:
+        details["blocks"][0]["position"] = bad
+        assert preset_grids.cloud_grid(details) is None
+
+
+def test_cached_grids_are_scoped_by_revision_and_device():
+    from qc_mcp import preset_grids
+    with tempfile.TemporaryDirectory() as root, patch.object(cloud_session, "default_session_path",
+                                                           return_value=Path(root) / "session"):
+        def read(device, **fields):
+            product = dict(productId="item", **fields)
+            preset_grids.attach([product], serial=device)
+            return product
+
+        cloud = preset_grids.cloud_grid({"blocks": [{"name": "Amp", "position": {"row": 1, "column": 1}}]})
+        local = preset_grids.cloud_grid({"blocks": [{"name": "EQ", "position": {"row": 2, "column": 4}}]})
+        preset_grids.save("item", cloud, "2026-01-01")
+        preset_grids.save("item", local, 123, serial="first")
+        assert read("first", deviceDate=123)["grid"] == local
+        assert read("second", deviceDate=123)["grid"] == cloud
+        assert read("first", deviceDate=124)["gridSource"] == "cloud"
+        assert "grid" not in read("", updated="2026-01-02")
+        with patch.object(preset_grids.time, "time", return_value=4102444800):
+            assert read("")["gridStale"]
+        preset_grids._path().write_bytes(b"corrupt")
+        assert "grid" not in read("")
+        preset_grids.save("item", cloud, "2026-01-01")
+
+
+def test_live_product_state_spelling_and_temporary_download_guard():
+    from unittest.mock import Mock
+    client = Mock()
+    item = {"type": "preset", "compatibility": ["quad"], "download_state": "not_downloaded"}
+    client.product.return_value = item
+    assert cloud_auth._preset_details(client, "new")["downloadState"] == "not_downloaded"
+    cloud_auth.queue_preset(client, "new", temporary=True)
+    item["download_state"] = "downloaded"
+    try:
+        cloud_auth.queue_preset(client, "old", temporary=True)
+    except CloudError:
+        pass
+    else:
+        raise AssertionError("existing download was queued")
+    client.queue_download.assert_called_once_with("new")
+
+
+def test_permanent_request_only_releases_matching_pending_claims():
+    import sqlite3
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+            cloud_session, "default_session_path", return_value=Path(tmp)/"session"):
+        for device, stamp in (("one", None), ("two", 123)):
+            db = sqlite3.connect(Path(tmp)/f"previews-{device}.sqlite")
+            try:
+                db.execute("CREATE TABLE previews (id TEXT PRIMARY KEY, stamp INTEGER)")
+                db.executemany("INSERT INTO previews VALUES (?, ?)", [("requested", stamp), ("other", None)])
+                db.commit()
+                cloud_auth._keep_pending_preview("requested")
+                remaining = {row[0] for row in db.execute("SELECT id FROM previews")}
+                assert remaining == ({"requested", "other"} if stamp else {"other"})
+            finally:
+                db.close()
+
+
+def test_sampler_browse_and_queue_only_compatible_presets():
+    calls = []
+
+    class Presets:
+        def search(self, category, query, page, size, **kwargs):
+            calls.append((category, query, kwargs))
+            return {"data": []}
+
+        def product(self, key):
+            return {"type": "capture" if key == "capture" else "preset", "compatibility": [key]}
+
+        def queue_download(self, key):
+            calls.append(key)
+
+    for query in ("", "@player"):
+        code, _, _ = invoke(["search", "--json", "--category=presets", "--query=" + query], factory=Presets)
+        assert not code
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+            cloud_auth.cloud_session, "default_session_path", return_value=Path(tmp)/"session"):
+        for key in ("capture", "nano", "quad"):
+            code, _, _ = invoke(["queue-preset", "--json", "--product-id=" + key], factory=Presets)
+            assert (code == 0) == (key == "quad")
+    assert calls == [("presets", "", {"sort": "popular"}), ("presets", "", {"username": "player"}), "quad"]
+
+
+def test_saved_password_requires_consent_and_success_and_never_leaves_backend():
+    from unittest.mock import Mock
+
+    class Missing(Client):
+        def status(self, verify=False):
+            return {"authenticated": False, "session_persisted": False}
+
+    class Wrong(Missing):
+        def login(self, *args, **kwargs):
+            raise CloudError("Sign-in rejected.")
+
+    data = {"email": "person@example.com", "password": "private-password"}
+    keys = {}
+    vault = Mock()
+    vault.get_password.side_effect = lambda service, account: keys.get(service)
+    vault.set_password.side_effect = lambda service, account, key: keys.update({service: key})
+    vault.delete_password.side_effect = lambda service, account: keys.pop(service)
+    resume = ["status", "--json", "--verify", "--auto-login"]
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(cloud_session, "default_session_path", return_value=Path(tmp) / "session.enc"), \
+            patch.object(cloud_session, "_native_backend", return_value=vault):
+        saved = cloud_session.SavedLogin()
+        assert invoke(["login", "--json"], json.dumps(data))[0] == 0
+        assert not saved.path.exists() and not keys
+        data["savePassword"] = "true"
+        assert invoke(["login", "--json"], json.dumps(data))[0] == 1
+        data["savePassword"] = True
+        assert invoke(["login", "--json"], json.dumps(data), Wrong)[0] == 1
+        assert not saved.path.exists() and not keys
+        code, output, errors = invoke(["login", "--json"], json.dumps(data))
+        assert not code and json.loads(output)["passwordSaved"] and not errors
+        assert set(keys) == {saved.service} and saved.service != cloud_session.SERVICE
+        assert "private-password" not in repr(keys) + output
+        assert all(b"private-password" not in path.read_bytes() for path in Path(tmp).iterdir())
+        assert not json.loads(invoke(["status", "--json"], factory=Missing)[1])["authenticated"]
+        assert not vault.delete_password.called
+        code, output, errors = invoke(resume, factory=Missing)
+        assert not code and json.loads(output)["authenticated"]
+        assert "private-password" not in output + errors
+        assert invoke(resume, factory=Wrong)[0] == 1
+        assert saved.path.exists()
+        session = cloud_session.SecureSessionStore()
+        session.save({"access_token": "fixture"})
+        session.clear()
+        assert saved.path.exists() and saved.service in keys
+        session.save({"access_token": "fixture"})
+        vault.get_password.side_effect = RuntimeError("private-password")
+        code, output, errors = invoke(resume, factory=Missing)
+        assert code and "private-password" not in output + errors
+        code, output, errors = invoke(["login", "--json"], json.dumps(data))
+        assert code and json.loads(output)["authenticated"] and "private-password" not in output + errors
+        vault.get_password.side_effect = lambda service, account: keys.get(service)
+        assert invoke(["forget-password", "--json"])[0] == 0
+        assert saved.service not in keys and not saved.path.exists()
+        assert session.load() == {"access_token": "fixture"}
+        assert not json.loads(invoke(resume, factory=Missing)[1])["authenticated"]
+        with patch("sys.stdin", io.StringIO()) as terminal:
+            terminal.isatty = lambda: True
+            with patch("builtins.input", return_value=data["email"]), patch("getpass.getpass", return_value=data["password"]), \
+                    patch("sys.stdout", io.StringIO()) as output:
+                assert cloud_auth.main(["login", "--save-password"], client_factory=Client) == 0
+                assert data["password"] not in output.getvalue()
+        assert "Signed in as" in invoke(["status", "--verify", "--auto-login"], factory=Missing)[1]
+        assert "removed" in invoke(["forget-password"])[1]
+        assert not saved.path.exists()
+
+
+def test_native_stores_only_and_no_password_retry_for_valid_or_offline_session():
+    from unittest.mock import Mock
+    for system, module, name in (("darwin", "macOS", "Keyring"), ("win32", "Windows", "WinVaultKeyring"),
+                                 ("linux", "SecretService", "Keyring")):
+        backend = Mock(priority=1)
+        module_stub = Mock(**{name: lambda: backend})
+        with patch.object(sys, "platform", system), patch.dict(sys.modules, {"keyring.backends." + module: module_stub}):
+            assert cloud_session._native_backend() is backend
+            backend.priority = 0
+            try:
+                cloud_session._native_backend()
+                raise AssertionError("insecure fallback")
+            except cloud_session.SessionError:
+                pass
+    with patch.object(cloud_auth, "SavedLogin") as store:
+        store.return_value.path.exists.return_value = True
+        for status in ({"authenticated": True}, {"authenticated": False, "error": "offline"}):
+            client = Mock()
+            client.status.return_value = status
+            invoke(["status", "--verify", "--json", "--auto-login"], factory=lambda: client)
+            client.login.assert_not_called()
+        store.return_value.load.assert_not_called()
 
 
 if __name__ == "__main__":

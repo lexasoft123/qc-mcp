@@ -2,22 +2,29 @@ import { spawn } from 'node:child_process'
 import type { CloudCategory, CloudPresetDetails, CloudProductPage, CloudRequestError, CloudStatus, Paths } from '../shared/types.js'
 import { exists } from './util.js'
 
-type Action = 'status' | 'login' | 'logout'
+type Action = 'resume' | 'status' | 'login' | 'logout'
 const failure = (error: string): CloudStatus => ({ authenticated: false, session_persisted: false, error })
 
 /** The Python backend owns the session; credentials never enter argv or logs. */
-export async function cloudAuth(paths: Paths, action: Action, credentials?: { email: string; password: string }): Promise<CloudStatus> {
+export async function cloudAuth(paths: Paths, action: Action, credentials?: { email: string; password: string; savePassword: boolean }): Promise<CloudStatus> {
   const input = action === 'login' && credentials ? { ...credentials, remember: true } : undefined
-  const args = action === 'status' ? [action, '--json', '--verify'] : [action, '--json']
+  const args = action === 'resume' ? ['status', '--json', '--verify', '--auto-login']
+    : action === 'status' ? [action, '--json', '--verify'] : [action, '--json']
   const value = await runCloud(paths, args, input)
   const error = typeof value.error === 'string' ? value.error.slice(0, 500) : undefined
-  if (typeof value.authenticated !== 'boolean') return failure(error ?? 'Cortex Cloud returned an unexpected sign-in response.')
+  if (typeof value.authenticated !== 'boolean') return { ...failure(error ?? 'Cortex Cloud returned an unexpected sign-in response.'), passwordSaved: value.passwordSaved === true }
   return {
     authenticated: value.authenticated,
+    passwordSaved: value.passwordSaved === true,
     session_persisted: value.session_persisted === true,
     ...(typeof value.email === 'string' ? { email: value.email.slice(0, 320) } : {}),
     ...(error ? { error } : {})
   }
+}
+
+export async function forgetCloudPassword(paths: Paths): Promise<{ error?: string }> {
+  const result = await runCloud(paths, ['forget-password', '--json'])
+  return result.forgotten === true ? {} : requestError(result, 'Could not forget the saved password.')
 }
 
 export async function searchCloud(paths: Paths, category: CloudCategory, query: string, page: number): Promise<CloudProductPage> {
@@ -30,16 +37,27 @@ export async function searchCloud(paths: Paths, category: CloudCategory, query: 
 
 export async function cloudPresetDetails(paths: Paths, productId: string): Promise<CloudPresetDetails> {
   const result = await runCloud(paths, ['preset-details', '--json', '--product-id=' + productId])
-  const { compatibility, blocks, scenes } = result
+  const { compatibility, blocks, scenes, updated, downloadState, grid } = result
   if (Array.isArray(compatibility) && Array.isArray(blocks) && Array.isArray(scenes)) {
-    return { compatibility, blocks, scenes }
+    return {
+      compatibility, blocks, scenes,
+      ...(Array.isArray(grid) && grid.length === 4 ? { grid } : {}),
+      ...(typeof updated === 'string' ? { updated } : {}),
+      ...(typeof downloadState === 'string' ? { downloadState } : {})
+    }
   }
   return requestError(result, 'Cortex Cloud returned unexpected preset details.')
+}
+
+export async function queueCloudPreset(paths: Paths, productId: string): Promise<{ queued: true } | CloudRequestError> {
+  const result = await runCloud(paths, ['queue-preset', '--json', '--product-id=' + productId])
+  return result.queued === true ? { queued: true } : requestError(result, 'Could not queue the preset.')
 }
 
 function requestError(result: Record<string, unknown>, fallback: string): CloudRequestError {
   return {
     error: typeof result.error === 'string' ? result.error.slice(0, 500) : fallback,
+    ...(result.rateLimited === true ? { rateLimited: true } : {}),
     ...(result.signInRequired === true ? { signInRequired: true } : {})
   }
 }

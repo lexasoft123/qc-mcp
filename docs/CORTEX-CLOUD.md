@@ -12,14 +12,125 @@ referenced captures and IRs on the receiver first. `cloud_queue_download`
 adds a product to your account queue. Selecting a unit in Patchbay does
 not direct that queue to a particular USB slot.
 
+## Audition a Cloud preset in Patchbay
+
+Open **Presets** in the main navigation. **On QC** lists the connected unit’s synced
+Downloads even when signed out. Sign in for **Cloud**, where you can browse,
+search by preset or `@creator`, and press Play. A green dot means the
+Cloud ID appears in this QC’s Downloads. Account history and pending downloads
+are separate. When available, **Cloud updated** compares the Cloud product’s
+update time to the QC file timestamp at second precision. Metadata edits can
+also change that date. Open the details panel to check an individual QC copy.
+
+When signed in, Patchbay reads signal chains in the background for Downloads
+and the current Cloud results page. Browsing never recalls a preset. The
+four-row diagram uses block positions and split points from Cortex Cloud.
+If the Cloud version is newer, its layout may differ from the downloaded copy.
+The details panel identifies the source. After you open or preview a preset,
+the layout read from that QC takes priority for that device and file revision.
+
+Diagrams are cached locally across restarts. A cached layout can appear in
+Downloads even while signed out. Patchbay refreshes older Cloud diagrams in
+the background after a day and discards mismatched revisions. When a layout
+is unavailable, the list shows available block names, tags or CorOS version.
+No audio, credentials or download permissions are stored in the grid cache.
+
+**Play** uses the copy on the QC or requests a temporary copy from Cloud.
+Patchbay checks the connected QC for the exact preset, then starts the DI
+automatically. You can browse while waiting. Stop cancels playback, including
+automatic playback on arrival. A submitted download can still finish.
+
+For a missing preset, Play automatically starts a QC sync. The QC processes
+**all pending presets together**, including updates to existing copies.
+If the wait times out, check QC Wi-Fi and the Cloud account, then press Play
+again to resume.
+
+**Double-click** a preset to leave it open on the QC. **Queue download** is for copies you
+want to keep.
+
+Temporary copies stay on the QC for the entire Presets session. Pause,
+change DIs or record a new one without syncing again. Choose **Keep** under
+**Preview downloads** to save one permanently or **Remove** to delete it now.
+Patchbay queues temporary copies for background cleanup. It waits at least
+30 seconds after leaving Presets, Leveling, Phasing or MIDI and processes one file at
+a time while idle. Returning to any of those views suspends cleanup.
+Cloud can still report a removed preset as downloaded. Play verifies its
+absence in the connected QC's Downloads before requesting it again.
+
+Cleanup resumes after restart and checks for transfers that arrived after Stop. It skips active
+presets, existing downloads, previously queued items and changed copies.
+Only the tracked file on the original QC is eligible. If a download takes
+over 24 hours to appear in Patchbay, its ownership is uncertain and it is
+left alone. Captures, IRs and Cloud history stay in place.
+
+For a split from one instrument directly to Out 1/2 and Send 1/2, preview
+uses the main output only. Patchbay temporarily disconnects the send,
+checks the routing before playback and restores both outputs afterward.
+
+Save edits first. **Presets** and **Leveling** share the **Reference riff**
+player. Choose a **Source** or click **+** to add a local mono
+or stereo WAV (up to 60 seconds). Press **Space** to arm the input meter.
+The first note starts the waveform. Press **Space** again to finish, or
+stop playing and let silence end the take. The Input 1 recording gain defaults
+to 0 dB. If it differs from the QC setting, you can keep the current gain or
+apply the knob setting temporarily. Patchbay restores it after recording.
+Patchbay saves each recording in a new slot on this computer.
+**Presets** and **Leveling** share the same saved takes under **Source**,
+including after restart. Select a saved take and click the pencil to rename
+it or the trash can to delete it after confirmation. Changes apply in both
+views. The original Leveling recording remains available as **Your take**.
+Imported WAVs only stay in the list until you leave Presets.
+Recordings and imports share eight slots.
+
+If only one QC input crosses the recording threshold, Patchbay plays that
+guitar in the center at its original level and sends it to both reamp channels.
+If both inputs cross the threshold, the take stays stereo. The peak and LUFS
+readouts describe the recorded signal. You can compare presets without
+adjusting the gain to hit a target.
+
+In **Presets**, the waveform always shows the original DI. **Dry DI** plays
+the source by itself. **Preset** plays it through the selected preset.
+Press **P** or use **Play** to start and stop the selected mode. Once the
+processed audio is available, you can seek on the waveform or switch modes
+at the same point in the riff.
+
+On the first **Preset** playback, Patchbay loads the selected preset and streams the
+processed stereo return from USB 5/6 to the preview player. The QC stays on
+that preset while you listen. When playback finishes or you cancel, Patchbay
+restores the original routing, preset and scene. Leave the device connected
+until restoration finishes. **Recorded** marks a cached return that plays
+locally on subsequent listens. Preview includes parallel branches that share
+the same instrument input and output destination. A single instrument split
+across Out 1/2 and Out 3/4 is mixed to USB 5/6 for preview. Each output
+returns to its own destination afterward. Independent outputs remain blocked.
+No preset is saved and no DI is uploaded.
+
+Click a preset name to open the right-hand details panel. The panel button beside
+**Play all** hides or restores it. The last four processed returns stay in memory
+until you change the DI, refresh the list or leave the sampler.
+
 ## Sign in
 
-In Patchbay, click **Cloud**, enter your email and password, and click
-**Sign in**. The session stays signed in securely on this computer. The password
-is discarded after authentication. The account screen shows the signed-in email
-and provides **Sign out**.
+In Patchbay, click **Sign in** in the top bar, enter your email and password, and click
+**Sign in**. On macOS, click **AutoFill…** by the password field and choose
+**AutoFill → Passwords** in the system menu.
 
-On macOS and Windows, you can also sign in from a terminal with Patchbay closed:
+Patchbay keeps your encrypted session between restarts even when password
+saving is off. It reuses that session and renews expired access tokens while the
+refresh credential remains valid. A temporary outage leaves the session in place.
+
+**Save password and sign in automatically** is off by default. After a successful
+sign-in, this option saves one login on this computer. Patchbay verifies your
+session first, then uses the saved password if the session is missing or expired.
+The saved password stays in the backend. A rejected login stops automatic
+attempts for this run. **Sign out** clears the session and pauses automatic
+sign-in until Patchbay restarts. **Forget password** removes the saved login
+without signing you out or changing macOS Passwords.
+
+Terminal login also works with Patchbay closed. Use `qc-mcp cloud login --save-password`
+to opt in, `qc-mcp cloud status --verify --auto-login` to recover a missing session
+and `qc-mcp cloud forget-password` to remove that login. Regular terminal login
+saves only the session.
 
 ```bash
 qc-mcp cloud login
@@ -44,9 +155,11 @@ if search or preset details detects an expired login. In a terminal, use
 `qc-mcp cloud status --verify` to check the saved session against Cortex Cloud.
 
 The renewable session is encrypted with authenticated encryption. Its encryption
-key is stored in macOS Keychain or Windows Credential Manager. The encrypted
+key is stored in macOS Keychain, Windows Credential Manager or Linux Secret
+Service. Optional credentials use a separate key and an adjacent encrypted
+`cloud-login.enc` file. The encrypted session
 file is under `~/Library/Application Support/qc-mcp/cloud-session.enc` on macOS,
-or `%LOCALAPPDATA%\qc-mcp\cloud-session.enc` on Windows. No password is saved.
+or `%LOCALAPPDATA%\qc-mcp\cloud-session.enc` on Windows.
 There is no plaintext fallback when the OS credential store is unavailable;
 unlock it and retry. The OS may ask permission for the qc-mcp Python interpreter
 to access the credential store.
@@ -57,8 +170,9 @@ to sign in privately. `cloud_status()` reports account status without credential
 
 ### Linux
 
-The terminal's remembered sign-in uses the macOS or Windows credential store.
-On Linux, supply `QC_CLOUD_EMAIL` and `QC_CLOUD_PASSWORD` to the MCP server
+Terminal login requires an unlocked Secret Service provider on the user’s
+D-Bus session. The files are in `$XDG_DATA_HOME/qc-mcp` (default
+`~/.local/share/qc-mcp`). For a headless server without Secret Service, supply `QC_CLOUD_EMAIL` and `QC_CLOUD_PASSWORD` to the MCP server
 through your client's private environment configuration, then call
 `cloud_login(persist=False)`. Sign in again after restarting the server. If you
 already have an access token, supply `QC_CLOUD_ACCESS_TOKEN` to the MCP server
@@ -67,7 +181,7 @@ and call `cloud_status()`.
 ### Automation
 
 For automation, existing `QC_CLOUD_EMAIL`, `QC_CLOUD_PASSWORD` and
-`QC_CLOUD_ACCESS_TOKEN` support remains. On macOS and Windows, environment-based
+`QC_CLOUD_ACCESS_TOKEN` support remains. With a native credential store, environment-based
 MCP login saves securely by default. `persist=False` keeps a login in that server
 process only.
 The old explicitly configured `QC_CLOUD_SESSION_FILE` format remains compatible
@@ -95,7 +209,7 @@ only inspect Cloud content and leave the device and download queue unchanged.
 
 ### Patchbay and MCP
 
-In Patchbay, open **Cloud** after signing in. Choose **Neural Captures** or **Presets**, then search by name, gear, or keyword.
+In Patchbay, choose **Captures** or **Presets → Cloud**, then search by name, gear, or keyword.
 Expand a result to view its metadata. Preset details include compatibility, blocks,
 and named scenes when Cortex Cloud provides them. Search works without
 opening Cortex Control or connecting a Quad Cortex.

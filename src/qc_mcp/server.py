@@ -127,7 +127,8 @@ mcp = _ToolServer("quad-cortex", instructions="""Controls a Neural DSP Quad Cort
    displayed program numbering or send a command just to explain it.
 10. Cortex Cloud tools work without a USB connection. On macOS and Windows, sign
     in privately through Patchbay or run `qc-mcp cloud login` in a terminal.
-    Standalone MCP can reuse that session with Patchbay closed. On Linux, use
+    Standalone MCP can reuse that session with Patchbay closed. Linux supports
+    terminal sign-in with Secret Service. Without a credential store, use
     cloud_login(persist=False) with credentials supplied privately to the server
     or configure a Cortex Cloud access token. Use cloud_search_presets/captures/users
     to discover content, cloud_get_product for product metadata, and

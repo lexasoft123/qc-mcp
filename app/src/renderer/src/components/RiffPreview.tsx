@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Button, Waveform } from '@singz/ui'
-import { guitarDIs } from '../sampler.js'
+import { PlaybackIcon } from './Icons.js'
+import { guitarDIs, maxCustomDIs } from '../sampler.js'
 import { t } from '../i18n.js'
 
 const synthetic = ['chords', 'chug', 'dynamics', 'lead', 'sweep'] as const
 const names = [...guitarDIs, ...synthetic]
 const assets = import.meta.glob<string>('../generated-riffs/*.wav', { query: '?url&no-inline', import: 'default' })
-type Track = { name: string; riff?: typeof names[number]; buffer: AudioBuffer; peaks: Float32Array }
+export type Track = { name: string; recorded?: boolean; takeId?: string; riff?: typeof names[number]; buffer: AudioBuffer; peaks: Float32Array }
 
-async function decode(bytes: ArrayBuffer, name: string, riff?: Track['riff']): Promise<Track> {
+export async function decode(bytes: ArrayBuffer, name: string, riff?: Track['riff'], maxSeconds = 60): Promise<Track> {
   const view = new DataView(bytes)
   if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645) throw Error('WAV')
   const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes)
-  if (buffer.duration > 60 || buffer.numberOfChannels > 2) throw Error('DI')
+  if (buffer.duration > maxSeconds || buffer.numberOfChannels > 2) throw Error('DI')
   const peaks = new Float32Array(800)
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
     const data = buffer.getChannelData(ch)
@@ -36,11 +37,21 @@ function detail(riff: Track['riff']): string {
   return riff.endsWith('Strat') ? t('preview.Strat') : t('preview.Les Paul')
 }
 
-async function builtIn(riff: typeof names[number]): Promise<Track> {
+export async function builtIn(riff: typeof names[number]): Promise<Track> {
   const url = await assets[`../generated-riffs/${riff}.wav`]()
   const response = await fetch(url)
   if (!response.ok) throw Error('WAV')
   return decode(await response.arrayBuffer(), riff[0].toUpperCase() + riff.slice(1), riff)
+}
+
+export async function localDIs(files: File[], existing: number): Promise<Track[]> {
+  if (files.length + existing > maxCustomDIs) throw Error('limit')
+  const added: Track[] = []
+  for (const file of files) {
+    if (file.size > 24 * 1024 * 1024) throw Error('size')
+    added.push(await decode(await file.arrayBuffer(), file.name))
+  }
+  return added
 }
 
 export function RiffPreview(): React.JSX.Element {
@@ -126,12 +137,7 @@ export function RiffPreview(): React.JSX.Element {
     setLoading(true)
     setError('')
     try {
-      if (files.length + tracks.length > names.length + 8) throw Error('limit')
-      const added: Track[] = []
-      for (const file of files) {
-        if (file.size > 24 * 1024 * 1024) throw Error('size')
-        added.push(await decode(await file.arrayBuffer(), file.name))
-      }
+      const added = await localDIs(files, tracks.length - names.length)
       setTracks([...tracks, ...added])
     } catch { setError(t('preview.invalid')) }
     finally { setLoading(false) }
@@ -145,7 +151,7 @@ export function RiffPreview(): React.JSX.Element {
                   if (queue) { pause(); setPosition(0) }
                   else play(0, 0, true)
                 }}>
-          <span aria-hidden="true">{queue ? '■' : '▶'}</span>
+          <PlaybackIcon state={queue ? 'stop' : 'play'} />
           {t(queue ? 'preview.stop' : 'preview.all')}
         </Button>
         <Button size="sm" onClick={() => input.current?.click()} disabled={!tracks.length || loading || queue}>
@@ -175,7 +181,7 @@ export function RiffPreview(): React.JSX.Element {
           return (
             <div className={'rp-row' + (active ? ' active' : '')} key={i}>
               <Button icon size="sm" aria-label={label} title={label} variant={active ? 'primary' : 'ghost'}
-                      onClick={() => active ? pause() : play(i, at)}>{active ? 'Ⅱ' : '▶'}</Button>
+                      onClick={() => active ? pause() : play(i, at)}><PlaybackIcon state={active ? 'pause' : 'play'} /></Button>
               <div className="rp-name">
                 <strong title={name}>{name}</strong>
                 <span>{detail(riff)}</span>

@@ -80,14 +80,29 @@ def measurement_rows(qc):
     both ends of one row would then either capture nothing or cut the chain in
     half, which is exactly what a fake single-lane device cannot show you.
     """
-    bp = qc.get_current_preset()
+    return measurement_rows_from_grid(qc.get_current_preset())
+
+
+def measurement_rows_from_grid(bp):
     if not bp:
         raise LevelingError("could not read the current preset")
     head = next((i for i, ch in enumerate(bp.chains) if ch.in_portid in PHYSICAL_IN_PORTS), None)
     if head is None:
         raise LevelingError("could not find an instrument input for the reamp")
+    outputs = _reachable_outputs(bp, [head])
+    if outputs:
+        return head, outputs[-1]
+    # Parallel layouts can sum unrouted amp lanes into one shared output lane.
+    mixed = [i for i, chain in enumerate(bp.chains)
+             if chain.out_portid not in INTERNAL_OUT_PORTS]
+    if bp.chains[head].out_portid == 0 and len(mixed) == 1:
+        return head, mixed[0]
+    raise LevelingError("could not find the instrument path's physical output")
+
+
+def _reachable_outputs(bp, inputs, *, follow_splits=False):
     internal = {16: (2,), 17: (3,), 18: (2, 3)}
-    reachable, outputs = [head], []
+    reachable, outputs = list(inputs), []
     seen = set()
     while reachable:
         row = reachable.pop(0)
@@ -100,22 +115,20 @@ def measurement_rows(qc):
             reachable.extend(internal[port])
         elif port not in INTERNAL_OUT_PORTS:
             outputs.append(row)
-        if row + 1 < len(bp.chains) and bp.chains[row + 1].in_portid == 7:
-            reachable.append(row + 1)
-    if outputs:
-        return head, outputs[-1]
-    # Parallel layouts can sum unrouted amp lanes into one shared output lane.
-    mixed = [i for i, chain in enumerate(bp.chains)
-             if chain.out_portid not in INTERNAL_OUT_PORTS]
-    if bp.chains[head].out_portid == 0 and len(mixed) == 1:
-        return head, mixed[0]
-    raise LevelingError("could not find the instrument path's physical output")
+        if row + 1 < len(bp.chains):
+            lower = bp.chains[row + 1]
+            # An unmerged splitter feeds the adjacent lane even when its
+            # input port is EMPTY. Do not follow a separate instrument input.
+            if lower.in_portid == 7 or (follow_splits and lower.in_portid == 0 and
+                    any(s.split >= 0 and s.mix == -1 for s in chain.split_control_points)):
+                reachable.append(row + 1)
+    return outputs
 
 
 @contextlib.contextmanager
 def reamp_routing(qc, row=0, in_port=IN_PORT_USB_5_6, out_port=OUT_PORT_USB_5_6,
                   restore=True, in_row=None, out_row=None, feed=True, tap=True, expected=None,
-                  extra_inputs=(), extra_outputs=()):
+                  extra_inputs=(), extra_outputs=(), preview=False):
     """Point a preset at the USB reamp path for the duration of a measurement.
 
     `in_row`/`out_row` default to `row`; pass both (or let `measurement_rows` find
@@ -143,18 +156,47 @@ def reamp_routing(qc, row=0, in_port=IN_PORT_USB_5_6, out_port=OUT_PORT_USB_5_6,
             raise LevelingError("could not read both original reamp routes")
         orig_in = bp.chains[ir].in_portid
         orig_out = bp.chains[orow].out_portid
+        inputs, outputs = [ir, *extra_inputs], [orow, *extra_outputs]
+        mute_send = None
+        if preview:
+            # Preserve the preset's parallel mix. A second destination may feed
+            # a monitor or an external effect, so never play into a partial route.
+            if orig_in not in PHYSICAL_IN_PORTS or orig_out in INTERNAL_OUT_PORTS:
+                raise QCError("The preset routing changed. Select the preset again.")
+            inputs = [i for i, ch in enumerate(bp.chains) if ch.in_portid == orig_in]
+            outputs = [i for i, ch in enumerate(bp.chains) if ch.out_portid not in INTERNAL_OUT_PORTS]
+            if len(outputs) > 1:
+                ports = {bp.chains[i].out_portid for i in outputs}
+                reachable = set(_reachable_outputs(bp, inputs, follow_splits=True))
+                split_pair = (len(inputs) == 1 and len(outputs) == 2
+                              and reachable != set(_reachable_outputs(bp, inputs)))
+                # A direct Out 1/2 plus an unmerged Send 1/2 is a main tone
+                # and an external feed. Disconnect the send instead of mixing it.
+                if (split_pair and outputs == [ir, ir + 1] and orig_out == 1
+                        and bp.chains[ir + 1].out_portid == 3 and feed and tap):
+                    mute_send = ir + 1
+                if reachable != set(outputs) or (len(ports) > 1 and mute_send is None
+                                                  and not (split_pair and ports == {1, 2})):
+                    raise QCError("Cannot safely preview multiple outputs on separate signal paths.")
         routes = []
         if feed:
-            for r in (ir, *extra_inputs):
-                routes.append((r, "in_portid", in_port, bp.chains[r].in_portid))
+            routes.extend((i, "in_portid", in_port, bp.chains[i].in_portid) for i in inputs)
         if tap:
-            for r in (orow, *extra_outputs):
-                routes.append((r, "out_portid", out_port, bp.chains[r].out_portid))
+            routes.extend((i, "out_portid", 0 if i == mute_send else out_port, bp.chains[i].out_portid)
+                          for i in outputs)
 
         qc._reamp_incomplete = True
 
     def verify(original):
         current = qc.get_current_preset()
+        if preview and current is not None:
+            if len(current.chains) != len(bp.chains):
+                return False
+            for i, ch in enumerate(current.chains):
+                if i not in outputs and ch.out_portid != bp.chains[i].out_portid:
+                    return False
+                if i not in inputs and ch.in_portid != bp.chains[i].in_portid:
+                    return False
         return current is not None and all(
             r < len(current.chains) and getattr(current.chains[r], field) == (old if original else new)
             for r, field, new, old in routes)

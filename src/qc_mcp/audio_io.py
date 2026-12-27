@@ -146,7 +146,7 @@ def record(seconds, channels=DEFAULT_MEASURE_CHANNELS, name_hint=QC_NAME_HINT, *
 
 def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
                     in_channels=DEFAULT_MEASURE_CHANNELS, tail_s=1.0,
-                    name_hint=QC_NAME_HINT, *, device_id=None, reject_dropouts=False):
+                    name_hint=QC_NAME_HINT, *, device_id=None, cancel=None, monitor=None, reject_dropouts=False):
     """Play `stimulus` into The Grid while capturing the processed result.
 
     `tail_s` of extra recording catches reverb/delay tails that outlast the stimulus.
@@ -167,13 +167,72 @@ def play_and_record(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
     pad = np.zeros((int(tail_s * rate), a.shape[1]), dtype="float32")
     a = np.vstack([a, pad])
 
+    if monitor is not None:
+        return _monitor_grid(sd, dev, a, in_channels, out_channels, cancel, monitor), rate
+
     rec = sd.playrec(a, samplerate=rate, device=(dev["index"], dev["index"]),
                      input_mapping=list(in_channels),
                      output_mapping=list(out_channels), dtype="float32")
-    status = sd.wait()
-    if reject_dropouts and status:
-        raise RuntimeError("USB audio dropped samples. Retry the measurement.")
+    if cancel is not None:
+        try:
+            while sd.get_stream().active:
+                if cancel.wait(0.05):
+                    break
+        finally:
+            sd.stop()
+    else:
+        status = sd.wait()
+        if reject_dropouts and status:
+            raise RuntimeError("USB audio dropped samples. Retry the measurement.")
     return rec, rate
+
+
+def _monitor_grid(sd, dev, stimulus, inputs, outputs, cancel, monitor):
+    """Publish completed USB frames off the audio thread, keeping a copy for replay."""
+    import time
+    np = _np()
+    wet = np.empty((len(stimulus), len(inputs)), dtype="float32")
+    written = 0
+    failed = False
+
+    def duplex(indata, outdata, frames, timing, status):
+        nonlocal written, failed
+        outdata.fill(0)
+        if cancel.is_set():
+            raise sd.CallbackAbort()
+        if written and (status.input_overflow or status.output_underflow):
+            failed = True
+            raise sd.CallbackAbort()
+        end = min(written + frames, len(stimulus))
+        n = end - written
+        for i, channel in enumerate(outputs):
+            outdata[:n, channel - 1] = stimulus[written:end, i]
+        for i, channel in enumerate(inputs):
+            wet[written:end, i] = indata[:n, channel - 1]
+        written = end
+        if end == len(stimulus):
+            raise sd.CallbackStop()
+
+    sent = 0
+    deadline = time.monotonic() + len(stimulus) / QC_RATE + 10
+    with sd.Stream(device=dev["index"], samplerate=QC_RATE, dtype="float32",
+                   channels=(max(inputs), max(outputs)), callback=duplex) as stream:
+        while not cancel.is_set():
+            end = written
+            if failed or time.monotonic() > deadline:
+                raise RuntimeError("The QC audio stream was interrupted. Try the preview again.")
+            if end - sent >= 4096 or end == len(wet):
+                block = wet[sent:end]
+                if not np.isfinite(block).all():
+                    raise RuntimeError("Invalid USB audio from the QC.")
+                monitor(block, end == len(wet))
+                sent = end
+                if end == len(wet):
+                    break
+            if not stream.active and written < len(wet) and not cancel.is_set():
+                raise RuntimeError("The QC audio stream ended early.")
+            cancel.wait(0.01)
+    return wet
 
 
 def play(stimulus, rate=QC_RATE, out_channels=DEFAULT_REAMP_CHANNELS,
@@ -235,6 +294,17 @@ def save_wav(path, data, rate=QC_RATE):
 
 
 # --------------------------------------------------------------- the sampler ----
+def encoded_wav(data, rate):
+    """Return a transient take to Patchbay without replacing the Leveling reference."""
+    import base64
+    import io
+    import soundfile as sf
+
+    output = io.BytesIO()
+    sf.write(output, data, rate, format="WAV", subtype="PCM_24")
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 class Sampler:
     """A looper pedal for the reference riff: arm, auto-start on the first note,
     auto-stop after silence, trim, save.
@@ -320,7 +390,7 @@ class Sampler:
         if self.state == self.RECORDING:
             self.state = self.DONE
 
-    def stop(self, path=None, trim=True):
+    def stop(self, path=None, trim=True, *, preview=False):
         """End the take (the pedal's second press), trim it, and save."""
         from . import loudness
         np = _np()
@@ -336,10 +406,18 @@ class Sampler:
                           "louder, or lower the threshold." % self.threshold_dbfs)
             return {"state": self.state, "error": self.error}
         data = np.concatenate(self._blocks, axis=0)
+        if preview and data.shape[1] == 2:
+            # One guitar on either QC input is mono. Keep its level for playback and reamping.
+            active = np.max(np.abs(data), axis=0) > 10.0 ** (self.threshold_dbfs / 20.0)
+            if active.sum() == 1:
+                data = data[:, active]
         if trim:
             data, lead, tail = loudness.trim_silence(data, QC_RATE)
         else:
             lead = tail = 0.0
+        if preview:
+            self.discard()
+            return {"state": self.DONE, "audio": encoded_wav(data, QC_RATE)}
         self.state = self.DONE
         path = path or DEFAULT_SAMPLE_PATH
         save_wav(path, data, QC_RATE)
@@ -410,12 +488,18 @@ def sample_info(path=None, buckets=None):
     with a riff already saved would otherwise show "Ready" over a blank waveform and
     zeroed facts, so the stored file has to be readable back.
     """
-    from . import loudness
-    np = _np()
     path = path or DEFAULT_SAMPLE_PATH
     if not os.path.exists(path):
         return None
     data, rate = load_wav(path)
+    return {**sample_facts(data, rate, buckets), "path": path}
+
+
+def sample_facts(data, rate, buckets=None):
+    """The same loudness and waveform for file-backed and in-memory references."""
+    from . import loudness
+    np = _np()
+    data = np.asarray(data).reshape(len(data), -1)
     info = loudness.analyze(data, rate, trim=False)
     n = buckets or Sampler.ENVELOPE
     mono = np.abs(np.asarray(data, dtype="float64")).max(axis=1)
@@ -426,7 +510,7 @@ def sample_info(path=None, buckets=None):
     else:
         env = mono
     return {
-        "state": "done", "path": path,
+        "state": "done",
         "seconds_recorded": round(data.shape[0] / float(rate), 2),
         "duration_s": round(data.shape[0] / float(rate), 3),
         "peak_dbfs": info.get("sample_peak_dbfs"),

@@ -42,9 +42,12 @@ def _native_backend():
         elif sys.platform == "win32":
             from keyring.backends.Windows import WinVaultKeyring
             backend = WinVaultKeyring()
+        elif sys.platform == "linux":
+            from keyring.backends.SecretService import Keyring
+            backend = Keyring()
         else:
             raise SessionError(
-                "Remembering Cortex Cloud sign-in requires macOS Keychain or Windows Credential Manager. "
+                "Remembering Cortex Cloud sign-in requires Keychain, Windows Credential Manager or Linux Secret Service. "
                 "For a process-only MCP login, set QC_CLOUD_EMAIL and QC_CLOUD_PASSWORD in the server "
                 "environment and call cloud_login(persist=False), or set QC_CLOUD_ACCESS_TOKEN."
             )
@@ -58,6 +61,12 @@ def _native_backend():
 
 
 class SecureSessionStore:
+    @property
+    def service(self):
+        return SERVICE
+
+    required_fields = ("access_token",)
+
     def __init__(self, path=None, *, keyring_backend=None, lock_timeout=30):
         self.path = Path(path) if path is not None else default_session_path()
         self._backend = keyring_backend
@@ -65,7 +74,8 @@ class SecureSessionStore:
 
     @property
     def storage_name(self):
-        return "keychain" if sys.platform == "darwin" else "windows-credential-manager" if sys.platform == "win32" else "os-credential-store"
+        return {"darwin": "keychain", "win32": "windows-credential-manager",
+                "linux": "secret-service"}.get(sys.platform, "os-credential-store")
 
     def _vault(self):
         if self._backend is None:
@@ -76,10 +86,10 @@ class SecureSessionStore:
         try:
             from cryptography.fernet import Fernet
             vault = self._vault()
-            key = vault.get_password(SERVICE, KEY_ACCOUNT)
+            key = vault.get_password(self.service, KEY_ACCOUNT)
             if key is None and create:
                 key = Fernet.generate_key().decode("ascii")
-                vault.set_password(SERVICE, KEY_ACCOUNT, key)
+                vault.set_password(self.service, KEY_ACCOUNT, key)
             if key is None:
                 raise SessionError("The saved Cortex Cloud session key is missing; sign in again")
             return Fernet(key.encode("ascii"))
@@ -160,7 +170,7 @@ class SecureSessionStore:
         try:
             raw = self._cipher().decrypt(self.path.read_bytes())
             data = json.loads(raw)
-            if not isinstance(data, dict) or not isinstance(data.get("access_token"), str):
+            if not isinstance(data, dict) or any(not isinstance(data.get(k), str) for k in self.required_fields):
                 raise ValueError
             return data
         except SessionError:
@@ -199,9 +209,21 @@ class SecureSessionStore:
             except FileNotFoundError:
                 return
             vault = self._vault()
-            if vault.get_password(SERVICE, KEY_ACCOUNT) is not None:
-                vault.delete_password(SERVICE, KEY_ACCOUNT)
+            if vault.get_password(self.service, KEY_ACCOUNT) is not None:
+                vault.delete_password(self.service, KEY_ACCOUNT)
         except SessionError:
             raise
         except Exception:
             raise SessionError("Could not remove the saved Cortex Cloud sign-in from the OS credential store") from None
+
+
+class SavedLogin(SecureSessionStore):
+    # Separate key and ciphertext so signing out cannot revive or erase a saved login.
+    @property
+    def service(self):
+        return SERVICE + ".saved-login"
+
+    required_fields = ("email", "password")
+
+    def __init__(self):
+        super().__init__(default_session_path().with_name("cloud-login.enc"))

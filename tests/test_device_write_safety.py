@@ -819,6 +819,36 @@ class OtherSafetyTests(unittest.TestCase):
         self.assertEqual(block["scene_bypass"], [True, False])
         self.assertEqual(info["scene_colors"], [5])
 
+    def test_playback_ack_only_releases_its_own_preview(self):
+        requests = [
+            {"id": 1, "op": "cloud_reamp", "monitor": True},
+            {"id": 2, "op": "cloud_played", "request": 1},
+            {"id": 3, "op": "cloud_reamp", "monitor": True},
+            {"id": 4, "op": "cloud_played", "request": 1},
+        ]
+        pending = queue.Queue()
+        emitted = []
+        with patch("qc_mcp.leveling.sys.stdin", io.StringIO("\n".join(map(json.dumps, requests)))):
+            leveling._stdin_reader(pending, emitted.append)
+        first, second = pending.get_nowait(), pending.get_nowait()
+        self.assertTrue(first["_played"].is_set())
+        self.assertFalse(second["_played"].is_set())
+        self.assertTrue(second["_cancel"].is_set())  # EOF restores on renderer loss
+        self.assertEqual([e["id"] for e in emitted], [2, 4])
+
+    def test_cancel_and_eof_stop_cloud_preparation(self):
+        requests = [
+            {"id": 1, "op": "cloud_manage", "action": "prepare", "product_id": "first"},
+            {"id": 3, "op": "cancel"},
+            {"id": 4, "op": "cloud_manage", "action": "prepare", "product_id": "second"},
+        ]
+        pending = queue.Queue()
+        with patch("qc_mcp.leveling.sys.stdin", io.StringIO("\n".join(map(json.dumps, requests)))):
+            leveling._stdin_reader(pending, lambda _: None)
+        first, second = pending.get_nowait(), pending.get_nowait()
+        self.assertTrue(first["_cancel"].is_set())
+        self.assertTrue(second["_cancel"].is_set())
+
     def test_cancel_uses_the_queued_batch_token_before_dispatch(self):
         requests = [
             {"id": 1, "op": "measure_many", "presets": [{"position": 2}]},

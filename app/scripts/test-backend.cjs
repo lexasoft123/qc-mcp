@@ -44,17 +44,40 @@ async function main() {
   assert.equal(pathsFor('/test', '/custom').cortex, '/custom')
   console.log('PASS editor discovery before and after the 4.2 rename')
 
+  const pipe = new EventEmitter()
+  pipe.stdout = new EventEmitter()
+  pipe.stdout.setEncoding = () => {}
   const { Leveling } = await load('leveling', {
     './util.js': { exists: () => true },
     '../shared/i18n/index.js': { t: key => key },
     'node:child_process': { spawn(_bin, _args, opts) {
       assert.equal(opts.env.PYTHONIOENCODING, 'utf-8')
-      return new EventEmitter()
+      return pipe
     } }
-  })
+  }, { Buffer })
   const bench = new Leveling(paths)
   bench.start()
   assert.ok(bench.running, 'Windows must read UTF-8 riff names from the JSON pipe')
+
+  const events = []
+  bench.onEvent(event => events.push(event.phase))
+  const audio = Buffer.alloc(260000, 42)
+  pipe.stdin = { write(line) {
+    const { id, op, channels, product_id, monitor } = JSON.parse(line)
+    assert.equal(monitor, true)
+    assert.equal(op, 'cloud_reamp')
+    assert.equal(product_id, 'abc')
+    assert.equal(Buffer.from(channels[0], 'base64').readFloatLE(), 0.25)
+    const reply = JSON.stringify({ id, audio: audio.toString('base64'), grid: [[], [], [], []] })
+    pipe.stdout.emit('data', '{"event":"reamp","phase":"record"}\n' + reply.slice(0, 100))
+    pipe.stdout.emit('data', reply.slice(100, 160000))
+    pipe.stdout.emit('data', reply.slice(160000) + '\n')
+  } }
+  const take = await bench.cloudReamp('abc', [new Float32Array([1, 0.25]).subarray(1)])
+  assert.deepEqual(events, ['record'])
+  assert.deepEqual(Buffer.from(take.audio), audio)
+  assert.equal(take.grid.length, 4)
+  console.log('PASS Cloud DI and multi-chunk return on the Leveling pipe')
 
   let installed = true
   let exitCode = 1
@@ -75,6 +98,8 @@ async function main() {
   assert.equal(calls[0][1][0], '-c')
   assert.match(calls[0][1][1], /import certifi/)
   assert.match(calls[0][1][1], /pyloudnorm/)
+  assert.match(calls[0][1][1], /qc_mcp.cloud_sampler/)
+  assert.match(calls[0][1][1], /SavedLogin/)
   platform.IS_MAC = false
   assert.match(calls[0][1][1], /'verify' in inspect.signature\(CloudClient.status\).parameters/)
   exitCode = 0

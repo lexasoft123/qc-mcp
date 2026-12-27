@@ -49,6 +49,8 @@ def _file_dict(f, position):
         "instrument": getattr(f, "instrument", 0),
         "is_readonly": getattr(f, "is_readonly", False),
         "date_ms": getattr(f, "date_ms_since_epoch", 0),
+        **({"tags": list(getattr(f, "tags", [])), "description": getattr(f, "description", "")}
+           if getattr(f, "cloud_id", "") else {}),
     }
 
 

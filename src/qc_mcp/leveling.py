@@ -330,14 +330,14 @@ def measure_ops(bench, emit):
     except Exception as exc:                       # noqa: BLE001 - reported, not raised
         stub = lambda m: _audio_unavailable(exc)   # noqa: E731
         return {k: stub for k in ("audio", "sample_arm", "sample_status",
-                                  "sample_info", "sample_stop", "sample_discard",
+                                  "sample_info", "sample_stop", "sample_discard", "cloud_take",
                                   "sample_play", "sample_stop_play", "measure",
                                   "autolevel", "apply_trim", "riffs", "use_riff",
                                   "revert_levels", "measure_many",
                                   "measure_scenes", "level_scenes")}
 
     device_id = getattr(bench.qc, "device_id", None)
-    # A built-in is a session selection, never a replacement for the user's DI.
+    # Selecting a riff or a managed recording preserves the original reference.
     loaded = selected_path = None
 
     def audio(m):
@@ -567,18 +567,34 @@ def measure_ops(bench, emit):
                 "recorded": os.path.isfile(audio_io.DEFAULT_SAMPLE_PATH)}
 
     def do_use_riff(m):
-        """Select a cached built-in by name, or the user's take by empty name."""
+        """Select a built-in, a managed recording, or the original take (empty name)."""
         from . import riffs
         nonlocal loaded, selected_path
         name = m.get("name")
         if not isinstance(name, str):
             return {"error": "which riff?"}
-        try:
-            # Validate before resolving any cache path, including existing files.
-            why = riffs.describe(name) if name else None
-            path = riffs.ensure(name) if name else None
-        except KeyError:
-            return {"error": "no riff called %r" % name}
+        if name.startswith("di:"):
+            import os
+            import re
+            # Main resolves the ID inside Patchbay's private recording directory.
+            path, why = m.get("path"), None
+            if m.get("if_loaded"):
+                if loaded != name:
+                    return {"loaded": loaded}
+                if path is None:
+                    loaded = selected_path = None
+                    return {"loaded": None}
+            if (not isinstance(path, str) or not re.fullmatch(r"[a-f0-9-]{36}", name[3:])
+                    or not os.path.basename(path).startswith(name[3:] + ".")
+                    or not path.endswith(".wav") or os.path.islink(path) or not os.path.isfile(path)):
+                return {"error": "no such recording"}
+        else:
+            try:
+                # Validate before resolving any cache path, including existing files.
+                why = riffs.describe(name) if name else None
+                path = riffs.ensure(name) if name else None
+            except KeyError:
+                return {"error": "no riff called %r" % name}
         info = audio_io.sample_info(path)
         if not info:
             return {"error": "no reference riff yet"}
@@ -684,18 +700,74 @@ def measure_ops(bench, emit):
             dry_run=dry, trim=knob,
             on_step=lambda step: emit({"event": "autolevel", "row": row, "step": step}))
 
+    # Only the serialized bench thread may change or restore the hardware trim.
+    temporary_gain = None
+
+    def restore_gain():
+        nonlocal temporary_gain
+        if temporary_gain is None:
+            return
+        previous, target = temporary_gain
+        try:
+            current = read_input_level(bench.qc)["db"]
+            if abs(current - target) <= 0.05:
+                write_input_level(bench.qc, previous, expected_db=current)
+            # A change made on the hardware while armed belongs to the player.
+            temporary_gain = None
+        except Exception as exc:
+            raise RuntimeError(f"Check QC Input 1 gain. Could not confirm restoration to {previous:g} dB.") from exc
+
+    def finish(fn):
+        def run(m):
+            try:
+                result = fn(m)
+            except Exception:
+                restore_gain()
+                raise
+            try:
+                restore_gain()
+            except RuntimeError as exc:
+                # Preserve the recorded audio even if the device disconnected.
+                result["gain_warning"] = str(exc)
+            return result
+        return guard(run)
+
+    def do_arm(m):
+        nonlocal temporary_gain
+        recorder = sampler()
+        if m.get("preview") and recorder.state != recorder.IDLE and recorder.result is None:
+            return {"error": "Finish the recording in Leveling first."}
+        restore_gain()
+        db = m.get("gain_db")
+        try:
+            if db is not None:
+                lo, hi = catalog.io_level_range(_in_level_param(1))
+                if not m.get("preview") or type(db) not in (int, float) or not lo <= db <= hi:
+                    raise ValueError("Invalid QC Input 1 recording gain")
+                current = read_input_level(bench.qc)["db"]
+                if abs(current - db) > 0.05:
+                    if m.get("confirmed_db") != current:
+                        return {"state": "idle", "confirm_gain_db": current}
+                    temporary_gain = current, db
+                    write_input_level(bench.qc, db, expected_db=current)
+            return recorder.arm(
+                threshold_dbfs=float(m.get("threshold_dbfs", -40.0)),
+                max_seconds=float(m.get("max_seconds", 30.0)),
+                silence_seconds=float(m.get("silence_seconds", 1.5)), device_id=device_id)
+        except Exception:
+            restore_gain()
+            raise
+
     sampler = audio_io.sampler
     return {
         "audio": audio,
-        "sample_arm": guard(lambda m: sampler().arm(
-            threshold_dbfs=float(m.get("threshold_dbfs", -40.0)),
-            max_seconds=float(m.get("max_seconds", 30.0)),
-            silence_seconds=float(m.get("silence_seconds", 1.5)), device_id=device_id)),
+        "sample_arm": guard(do_arm),
         "sample_status": guard(do_status),
         "sample_info": guard(lambda m: audio_io.sample_info(m.get("path") or selected_path)
                              or {"state": "idle", "error": "no reference riff yet"}),
-        "sample_stop": guard(do_stop),
-        "sample_discard": guard(lambda m: sampler().discard()),
+        "sample_stop": finish(do_stop),
+        "cloud_take": finish(lambda m: sampler().stop(preview=True)),
+        "sample_discard": finish(lambda m: sampler().discard()),
         "sample_play": guard(do_play),
         "sample_stop_play": guard(do_stop_play),
         "measure": guard(do_measure),
@@ -736,7 +808,7 @@ def _save_snapshot(cat, device_id=None):
 def _stdin_reader(q, emit):
     # Stop changes only the batch's Event, so it can bypass the serialized
     # device queue. Give each queued batch its own Event to retain early Stops.
-    cancel = None
+    cancel = preview = playback = None
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -745,14 +817,27 @@ def _stdin_reader(q, emit):
         if not isinstance(message, dict):
             continue
         op = message.get("op")
+        if op == "cloud_played":
+            if playback and playback[0] == message.get("request"):
+                playback[1].set()
+            emit({"id": message.get("id"), "ok": True})
+            continue
         if op == "cancel":
             if cancel is not None:
                 cancel.set()
             emit({"id": message.get("id"), "ok": True, "cancelling": cancel is not None})
             continue
-        if op in ("measure_many", "measure_scenes"):
+        preparing = op == "cloud_manage" and message.get("action") == "prepare"
+        if preparing or op in ("measure_many", "measure_scenes", "cloud_reamp"):
             cancel = message["_cancel"] = threading.Event()
+            if preparing or op == "cloud_reamp":
+                preview = cancel
+            if op == "cloud_reamp" and message.get("monitor"):
+                message["_played"] = threading.Event()
+                playback = (message.get("id"), message["_played"])
         q.put(message)
+    if preview is not None:
+        preview.set()
     q.put(None)
 
 
@@ -788,7 +873,7 @@ def read_input_level(qc, port=1):
     raise RuntimeError(f"input port {port} is not in the I/O settings the device sent")
 
 
-def write_input_level(qc, db, port=1):
+def write_input_level(qc, db, port=1, *, expected_db=None):
     """Set the port's trim to `db` (clamped to the range) and read back what landed.
 
     Sends only the level field. A new correlated READ verifies the actual port.
@@ -797,6 +882,8 @@ def write_input_level(qc, db, port=1):
     lo, hi = catalog.io_level_range(idx)
     want = max(lo, min(hi, float(db)))
     before = read_input_level(qc, port)
+    if expected_db is not None and before["db"] != expected_db:
+        raise RuntimeError("Input gain changed. Check the QC before recording.")
     try:
         qc.set_io_port("in", int(port), level=catalog.io_level_from_db(idx, want))
         got = read_input_level(qc, port)
@@ -859,6 +946,10 @@ def serve(socket_path):
     from .phasing import Phasing
     phase = Phasing(qc, emit)
     ops.update(phase_scan=phase.scan, phase_apply=phase.apply, phase_undo=phase.undo)
+    from .cloud_sampler import Sampler, di_info
+    sampler = Sampler(qc, emit)
+    ops.update(cloud_cleanup=sampler.cleanup, cloud_downloads=sampler.downloads, cloud_open=sampler.open, cloud_di_info=di_info,
+               cloud_manage=sampler.manage, cloud_reamp=sampler.reamp)
     ops.update(measure_ops(bench, emit))
     ops.update(io_ops(bench))
     ops.update(patchbay_ops(qc))
@@ -873,8 +964,13 @@ def serve(socket_path):
             msg = q.get(timeout=PUMP)
         except queue.Empty:
             bench.pump(emit)
+            try:
+                sampler.collect_idle()
+            except Exception as exc:
+                print(f"Preview cleanup deferred ({type(exc).__name__})", file=sys.stderr)
             continue
         if msg is None:
+            ops["sample_discard"]({})
             break
         rid = msg.get("id")
         op = msg.get("op")

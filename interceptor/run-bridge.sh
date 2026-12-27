@@ -26,6 +26,11 @@ for _ in $(seq 1 40); do
 done
 sleep 1   # and a moment more for the USB endpoint to come free
 
+# Packaged upgrades refresh the source but preserve an existing bridge build.
+if [[ ! -f "$DYLIB" || "$HERE/interpose.c" -nt "$DYLIB" ]]; then
+  "$HERE/build.sh" --dylib-only
+fi
+
 echo "Launching instrumented Cortex Control (bridge FIFOs: /tmp/qc_inject, /tmp/qc_in)"
 echo "Frame log: $HERE/hid_log.txt (QC_VERBOSE=1 — needed by tools/gui correlation)"
 QC_INJECT=/tmp/qc_inject QC_OUT=/tmp/qc_in \

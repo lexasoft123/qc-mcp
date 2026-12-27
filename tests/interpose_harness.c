@@ -7,6 +7,9 @@ static IOReturn record_set_report(IOHIDDeviceRef, IOHIDReportType, CFIndex,
                                   const uint8_t *, CFIndex);
 static void record_registration(IOHIDDeviceRef, uint8_t *, CFIndex,
                                  IOHIDReportCallback, void *);
+static int retained;
+#define CFRetain(device) (++retained)
+#define CFRelease(device) (--retained)
 #define IOHIDDeviceSetReport record_set_report
 #define IOHIDDeviceRegisterInputReportCallback record_registration
 #define QC_INTERPOSE_TEST
@@ -24,6 +27,7 @@ static int registration_count, writes, callbacks_a, callbacks_b;
 static IOHIDDeviceRef written_devices[1024];
 static uint8_t written_values[1024];
 static void *expected_a = (void *)101, *expected_b = (void *)202;
+static IOReturn write_result = kIOReturnSuccess;
 
 static IOReturn record_set_report(IOHIDDeviceRef device, IOHIDReportType type,
                                   CFIndex id, const uint8_t *report, CFIndex length) {
@@ -32,7 +36,7 @@ static IOReturn record_set_report(IOHIDDeviceRef device, IOHIDReportType type,
     assert(writes < 1024);
     written_values[writes] = report[3];
     written_devices[writes++] = device;
-    return kIOReturnSuccess;
+    return write_result;
 }
 static void record_registration(IOHIDDeviceRef device, uint8_t *buffer, CFIndex length,
                                  IOHIDReportCallback callback, void *context) {
@@ -52,6 +56,19 @@ static void callback_b(void *context, IOReturn result, void *sender,
     callbacks_b++;
 }
 static int mirror_read_fd;
+
+static void *send_pairs(void *sender) {
+    uint8_t frame[129] = {2, 1};
+    for (int i = 0; i < 96; ++i) {
+        frame[2] = (i % 2) ? 0x80 : 0x40;
+        frame[3] = (sender ? 128 : 0) + i;
+        if (sender) my_SetReport(sender, kIOHIDReportTypeOutput, 2, frame, sizeof(frame));
+        else iq_receive(frame);
+        sched_yield();
+    }
+    return NULL;
+}
+
 static void callback_before_diagnostics(void *context, IOReturn result, void *sender,
         IOHIDReportType type, uint32_t id, uint8_t *report, CFIndex length) {
     assert(context == expected_a && length == 129);
@@ -63,6 +80,12 @@ static void callback_before_diagnostics(void *context, IOReturn result, void *se
 }
 
 int main(void) {
+    char directory[] = "/tmp/qc-identity-test-XXXXXX";
+    assert(mkdtemp(directory));
+    char out[PATH_MAX], identity[PATH_MAX];
+    snprintf(out, sizeof(out), "%s/out", directory);
+    setenv("QC_OUT", out, 1);
+    assert(identity_path(identity, sizeof(identity)));
     uint8_t a[129] = {1}, b[129] = {1};
     IOHIDDeviceRef device_a = (IOHIDDeviceRef)11, device_b = (IOHIDDeviceRef)22;
     my_RegisterInputReportCallback(device_a, a, sizeof(a), callback_a, expected_a);
@@ -152,7 +175,58 @@ int main(void) {
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, meter, sizeof(meter));
     iq_push(meter); iq_flush(device_a);
     assert(writes == 4 && !g_app_meters);
-    g_identity_device = NULL;
+
+    // The idle writer must not need a heartbeat. It still waits for both
+    // complete messages, the mirror and the correct device.
+    writes = 0;
+    assert(retained == 1);
+    injected[2] = 0xc0; injected[3] = 51;
+    iq_receive(injected);
+    assert(writes == 0); // mirror not up yet
+    g_out_fd = 10;
+    app[2] = 0x40;
+    my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
+    injected[3] = 52; iq_receive(injected);
+    app[2] = 0xc0;
+    my_SetReport(device_b, kIOHIDReportTypeOutput, 2, app, sizeof(app));
+    assert(writes == 2);
+    app[2] = 0x80;
+    write_result = (IOReturn)0xe0005000;
+    my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
+    assert(writes == 5 && written_values[3] == 51 && written_values[4] == 52);
+    injected[2] = 0x40; injected[3] = 53; iq_receive(injected);
+    assert(writes == 5);
+    injected[2] = 0x80; injected[3] = 54; iq_receive(injected);
+    assert(writes == 7 && written_values[5] == 53 && written_values[6] == 54);
+    injected[2] = 0xc0; injected[3] = 55; iq_receive(injected);
+    assert(writes == 8 && written_values[7] == 55 && written_devices[7] == device_a);
+
+    // Both producers yield between chunks. Whichever wins, every pair
+    // must arrive together, in order, and only on the current device.
+    writes = 0;
+    pthread_t writer;
+    assert(!pthread_create(&writer, NULL, send_pairs, NULL));
+    send_pairs(device_a);
+    assert(!pthread_join(writer, NULL));
+    assert(writes == 192);
+    int next[] = {0, 128};
+    for (int i = 0; i < writes; ++i) {
+        assert(written_devices[i] == device_a);
+        assert(written_values[i] == next[written_values[i] >> 7]++);
+        if (i % 2) assert(written_values[i] == written_values[i-1] + 1);
+    }
+
+    writes = 0;
+    write_result = kIOReturnError;
+    my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
+    write_result = kIOReturnSuccess;
+    iq_receive(injected);
+    assert(writes == 1 && g_iq_head != g_iq_tail);
+    identity_clear(device_a);
+    assert(!retained && !g_tx_device && g_iq_head == g_iq_tail);
+    iq_receive(injected);
+    assert(writes == 1 && g_iq_head == g_iq_tail);
+    g_out_fd = -1;
 
     // Optional capture/mirroring must run AFTER the host callback, using a copy
     // made before it can mutate its IOHID buffer. Preserve the callback's errno.
@@ -192,12 +266,6 @@ int main(void) {
     assert(read(mirror[0], mirrored, sizeof(mirrored)) == 131 && !g_out_resync);
     close(mirror[0]); close(mirror[1]); g_out_fd = -1;
     // Version metadata cache never persists comms_version session bytes.
-    char directory[] = "/tmp/qc-identity-test-XXXXXX";
-    assert(mkdtemp(directory));
-    char out[PATH_MAX], identity[PATH_MAX];
-    snprintf(out, sizeof(out), "%s/out", directory);
-    setenv("QC_OUT", out, 1);
-    assert(identity_path(identity, sizeof(identity)));
     uint8_t version[] = {8,1,34,5,'4','.','1','.','1',82,4,0x11,0x22,0x33,0x44};
     uint8_t metadata[] = {8,1,34,5,'4','.','1','.','1'};
     g_identity_device = device_a;  // simulate a successful device open

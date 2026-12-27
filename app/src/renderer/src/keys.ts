@@ -8,6 +8,7 @@
  * read cannot say one thing and do another.
  */
 
+import { modalCoversApp } from '@singz/ui'
 import type { Key } from '@shared/i18n'
 
 export type Scope = 'app' | 'leveling'
@@ -36,7 +37,7 @@ export const MOD = IS_MAC ? '⌘' : 'Ctrl'
 
 export const SHORTCUTS: Shortcut[] = [
   // ── getting around ────────────────────────────────────────────────────
-  { keys: ['1', '2', '3', '4', '5', '6', '7'], mod: true, cap: `${MOD}1–${MOD}7`,
+  { keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9'], mod: true, cap: `${MOD}1–${MOD}9`,
     does: 'keys.views', short: 'keys.views.short', scope: 'app', group: 'keys.group.around' },
   { keys: ['?', '/'], cap: '?', does: 'keys.thisList', short: 'keys.thisList', scope: 'app', group: 'keys.group.around' },
   { keys: [','], mod: true, cap: `${MOD},`, does: 'prefs.open', short: 'prefs.open', scope: 'app', group: 'keys.group.around' },
@@ -111,6 +112,14 @@ export function typing(e: KeyboardEvent): boolean {
   if (el.isContentEditable) return true
   if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'radio') return false
   return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
+}
+
+export function shortcutBlocked(e: KeyboardEvent): boolean {
+  if (modalCoversApp() || typing(e) || e.repeat || e.defaultPrevented || e.isComposing) return true
+  if (!(e.target instanceof Element)) return false
+  if (e.target.closest('[data-sz-popover], [aria-expanded="true"], [role="slider"], [role="listbox"]')) return true
+  const activate = e.key === ' ' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)
+  return activate && !!e.target.closest('button, a[href], [role="button"], input')
 }
 
 /** The sheet's shape: groups in declaration order, each with its rows. */

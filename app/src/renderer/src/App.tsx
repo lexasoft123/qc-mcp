@@ -12,6 +12,7 @@ import { Home } from './views/Home.js'
 import { Console } from './views/Console.js'
 import { Setup } from './views/Setup.js'
 import { Logs } from './views/Logs.js'
+import { Phasing } from './views/Phasing.js'
 import { Leveling } from './views/Leveling.js'
 import { Midi } from './views/Midi.js'
 import { Prefs } from './modals/Prefs.js'
@@ -21,7 +22,7 @@ import { matches, shortcut, typing } from './keys.js'
 import { Cloud } from './modals/Cloud.js'
 import { DeviceSelector } from './components/DeviceSelector.js'
 
-type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs' | 'midi'
+type View = 'home' | 'console' | 'leveling' | 'setup' | 'logs' | 'midi' | 'phasing'
 
 /** Built per render: the labels follow the language. */
 const views = (): { value: View; label: string }[] => [
@@ -30,7 +31,8 @@ const views = (): { value: View; label: string }[] => [
   { value: 'leveling', label: t('view.leveling') },
   { value: 'setup', label: t('view.setup') },
   { value: 'logs', label: t('view.logs') },
-  { value: 'midi', label: 'MIDI' }
+  { value: 'midi', label: 'MIDI' },
+  { value: 'phasing', label: t('view.phasing') }
 ]
 
 export function App(): React.JSX.Element {
@@ -38,6 +40,9 @@ export function App(): React.JSX.Element {
   const toast = useToast()
   const update = useUpdate()
   const [view, setView] = useState<View>('home')
+  const [phaseBusy, setPhaseBusy] = useState(false)
+  const [phaseOpened, setPhaseOpened] = useState(false)
+  useEffect(() => { if (view === 'phasing') setPhaseOpened(true) }, [view])
   const [prefs, setPrefs] = useState(false)
   const [cloud, setCloud] = useState(false)
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null)
@@ -72,7 +77,7 @@ export function App(): React.JSX.Element {
     const settings = shortcut('prefs.open')
 
     const onKey = (e: KeyboardEvent): void => {
-      if (modalCoversApp() || typing(e)) return
+      if (phaseBusy || modalCoversApp() || typing(e)) return
       if (matches(e, jump)) {
         e.preventDefault()
         setView(views()[Number(e.key) - 1].value)
@@ -86,12 +91,12 @@ export function App(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [phaseBusy])
 
   /* A view change should move the caret to the new view, not leave it in the
      titlebar so the next Tab starts the tour again. */
   useEffect(() => {
-    const main = document.querySelector<HTMLElement>('.view')
+    const main = document.querySelector<HTMLElement>('.view:not([hidden] *)')
     if (!main || main.closest('[inert]')) return
     // -1 so it takes focus programmatically without joining the tab order
     main.tabIndex = -1
@@ -122,7 +127,7 @@ export function App(): React.JSX.Element {
   return (
     <div className="app">
       <div className="app-content">
-        <div className="titlebar">
+        <div className="titlebar" inert={phaseBusy}>
           <span className="logo">Patch<span>bay</span></span>
           <SegmentedControl options={views()} value={view} onChange={setView} aria-label={t('aria.view')} />
           <span className="grow" />
@@ -158,6 +163,12 @@ export function App(): React.JSX.Element {
         {view === 'home' && <Home snap={snap} goto={(v) => setView(v as View)} />}
         {view === 'console' && <Console snap={snap} />}
         {view === 'leveling' && <Leveling key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
+        {(phaseOpened || view === 'phasing') && (
+          <div hidden={view !== 'phasing'} style={view === 'phasing' ? { display: 'contents' } : undefined}>
+            <Phasing key={[snap.prefs.deviceId, snap.daemon.deviceId, snap.daemon.startedAt].join('/')}
+              snap={snap} active={view === 'phasing'} onBusy={setPhaseBusy} />
+          </div>
+        )}
         {view === 'setup' && <Setup snap={snap} />}
         {view === 'logs' && <Logs snap={snap} />}
         {view === 'midi' && <Midi snap={snap} key={[snap.prefs.deviceId, snap.daemon.deviceId,

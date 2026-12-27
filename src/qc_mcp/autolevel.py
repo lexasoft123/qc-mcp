@@ -114,7 +114,8 @@ def measurement_rows(qc):
 
 @contextlib.contextmanager
 def reamp_routing(qc, row=0, in_port=IN_PORT_USB_5_6, out_port=OUT_PORT_USB_5_6,
-                  restore=True, in_row=None, out_row=None, feed=True, tap=True, expected=None):
+                  restore=True, in_row=None, out_row=None, feed=True, tap=True, expected=None,
+                  extra_inputs=(), extra_outputs=()):
     """Point a preset at the USB reamp path for the duration of a measurement.
 
     `in_row`/`out_row` default to `row`; pass both (or let `measurement_rows` find
@@ -144,9 +145,11 @@ def reamp_routing(qc, row=0, in_port=IN_PORT_USB_5_6, out_port=OUT_PORT_USB_5_6,
         orig_out = bp.chains[orow].out_portid
         routes = []
         if feed:
-            routes.append((ir, "in_portid", in_port, orig_in))
+            for r in (ir, *extra_inputs):
+                routes.append((r, "in_portid", in_port, bp.chains[r].in_portid))
         if tap:
-            routes.append((orow, "out_portid", out_port, orig_out))
+            for r in (orow, *extra_outputs):
+                routes.append((r, "out_portid", out_port, bp.chains[r].out_portid))
 
         qc._reamp_incomplete = True
 

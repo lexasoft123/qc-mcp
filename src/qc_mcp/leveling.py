@@ -856,6 +856,9 @@ def serve(socket_path):
         "dsp": lambda m: telemetry.sample(qc, meters=True, hold_s=1.5, emit=emit),
         "meter": lambda m: {"metering": _set_metering(bench, qc, m.get("on", True))},
     }
+    from .phasing import Phasing
+    phase = Phasing(qc, emit)
+    ops.update(phase_scan=phase.scan, phase_apply=phase.apply, phase_undo=phase.undo)
     ops.update(measure_ops(bench, emit))
     ops.update(io_ops(bench))
     ops.update(patchbay_ops(qc))

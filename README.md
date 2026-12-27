@@ -24,8 +24,16 @@ clients, runs the daemon that owns the device, and can share a single unit with 
 Download it from [Releases](https://github.com/lexasoft123/qc-mcp/releases)
 (`.dmg` / `.exe`), or read **[app/README.md](app/README.md)**. It speaks
 English and Simplified Chinese — 中文用户请看
-**[app/README.zh-CN.md](app/README.zh-CN.md)**. Everything below is the
-server itself, and still works standalone.
+**[app/README.zh-CN.md](app/README.zh-CN.md)**.
+
+**Do your parallel amps sound thinner together?** Open **Phasing** in
+Patchbay (⌘7 on macOS or Ctrl+7 on Windows). The first visit opens an
+offline tour that highlights the controls and walks through a real measurement.
+Connect a QC over USB to check each cab, hear Phase Doctor in the final
+stereo mix and undo the change before saving.
+[Phasing walkthrough](docs/PHASING.md) · [相位图文指南](docs/PHASING.zh-CN.md)
+
+The MCP server also works standalone. Setup and tools are covered below.
 
 ---
 

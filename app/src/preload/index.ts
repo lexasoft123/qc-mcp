@@ -79,6 +79,9 @@ const api: Api = {
   },
 
   leveling: {
+    phaseScan: (riff) => ipcRenderer.invoke('leveling:phaseScan', riff),
+    phaseApply: (token) => ipcRenderer.invoke('leveling:phaseApply', token),
+    phaseUndo: (token) => ipcRenderer.invoke('leveling:phaseUndo', token),
     start: () => ipcRenderer.invoke('leveling:start') as Promise<void>,
     stop: () => ipcRenderer.invoke('leveling:stop') as Promise<void>,
     state: () => ipcRenderer.invoke('leveling:state') as Promise<PresetState>,

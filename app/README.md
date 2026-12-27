@@ -88,6 +88,28 @@ the [MCP tool list](../README.md#mcp-tools).
 - **Your installed Cortex Control is never touched.** The instrumented build is
   a *local copy*, re-signed ad-hoc with the app's own entitlements carried over.
 
+### Phasing
+
+Use **Phasing** to check whether parallel amps cancel in the mix. Open it
+with **⌘7** on macOS or **Ctrl+7** on Windows. On your first visit, a guided
+demo highlights each control using a **Squid Vs Vixen** measurement. It works
+offline and plays no audio. Click **Guide** to replay it.
+
+1. Connect one Quad Cortex over USB. Try **Squid Vs Vixen**, scene **H**,
+   or use a preset with two parallel amp and cab paths from Input 1.
+   Keep Send 1 and row 4, column 8 free. Turn down your monitors.
+2. Pick a reference riff and click **Measure phase**. Leave the preset and
+   scene untouched. The dials show where the cab signals oppose each other.
+3. If there’s room, **Test & apply** compares Phase Doctor settings through
+   the final stereo mix. Listen to **Before** and **After**. A setting that
+   passes stays on the device unsaved and affects all scenes.
+4. To remove the change, click **Undo changes** before editing the grid or
+   closing the comparison. **Finish comparison** closes the results and
+   gives up Undo. Phasing never saves the preset.
+
+[Read the illustrated Phasing guide](../docs/PHASING.md) for grid requirements,
+spectrum controls, stereo thresholds and troubleshooting.
+
 ### MIDI setup and help
 
 Open **MIDI** with ⌘6 on macOS or Ctrl+6 on Windows. The DAW guide covers

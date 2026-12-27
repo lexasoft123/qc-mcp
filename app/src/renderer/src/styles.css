@@ -159,7 +159,7 @@ body::after {
   .titlebar .mode-seg button { padding-inline: 9px; }
   .tb-session-label { display: none; }
 }
-@media (max-width: 970px) {
+@media (max-width: 1060px) {
   .titlebar { height: auto; min-height: 52px; flex-wrap: wrap; padding-block: 8px; }
   .titlebar > .mode-seg { flex: 1 0 100%; order: 1; }
   .titlebar > .mode-seg button { flex: 1; }
@@ -167,7 +167,7 @@ body::after {
   body.mac .titlebar > .mode-seg { margin-left: -76px; }
   body.win .titlebar > .mode-seg { margin-right: -134px; margin-top: 6px; }
 }
-@media (min-width: 971px) and (max-width: 1000px) {
+@media (min-width: 1061px) and (max-width: 1100px) {
   body.win .titlebar .mode-seg button { padding-inline: 7px; }
 }
 

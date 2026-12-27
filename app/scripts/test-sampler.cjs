@@ -14,7 +14,7 @@ const remote = '10000000-0000-0000-0000-000000000002'
 async function bundle(root) {
   const snapshot = {
     platform: 'mac', locale: 'en', version: '0.7.0', unseenReleases: [],
-    prefs: { mode: 'direct', language: 'en', updates: false, bench: [] },
+    prefs: { mode: 'direct', language: 'en', updates: false, bench: [], presetsGuideSeen: true },
     device: { model: 'Quad Cortex', present: true }, checks: [], clients: [],
     daemon: { state: 'running', session: 'direct', clients: [] }, cortex: { running: false }
   }
@@ -472,12 +472,62 @@ async function check(app, root) {
     assert.equal((events().match(/remove /g) || []).length, 1)
     await button('Home').click()
     await page.waitForFunction(() => document.querySelector('.cs-reference') === null)
-    const deadline = Date.now() + 15000
-    while ((events().match(/remove /g) || []).length < 2 && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 100))
+    const waitForRemoval = async count => {
+      const deadline = Date.now() + 15000
+      while ((events().match(/remove /g) || []).length < count && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      assert.equal((events().match(/remove /g) || []).length, count)
+      assert.ok(events().endsWith('remove ' + remote + '\n'))
     }
-    assert.ok(events().endsWith('remove ' + remote + '\n'))
+    await waitForRemoval(2)
     console.log('PASS pause, recorded DI switch, reamp without resync and deferred removal after leaving Presets')
+    await sampler()
+    await page.locator('.cs-tools').getByText('Cloud', { exact: true }).click()
+    const liveMode = button('Live')
+    const beforeLive = events()
+    assert.equal(await liveMode.getAttribute('aria-pressed'), 'false')
+    await liveMode.click()
+    assert.equal(await liveMode.getAttribute('aria-pressed'), 'true')
+    assert.equal(events(), beforeLive)
+    await button('Stage drive').click()
+    await page.getByText('Opened Stage drive on QC').waitFor()
+    await row('Stage drive').getByText('Temporary').waitFor()
+    assert.equal(await page.locator('[role=dialog]').count(), 0)
+    await button('Guide').click()
+    await page.locator('#tour-title').waitFor()
+    await page.keyboard.press('Space')
+    await page.keyboard.press('p')
+    const tourNext = page.locator('.tour-actions').getByRole('button', { name: 'Next', exact: true })
+    for (let i = 0; i < 8; i++) await tourNext.click()
+    await page.getByRole('dialog', { name: 'Keep a Cloud preset' }).waitFor()
+    assert.ok(await page.evaluate(() => {
+      const ring = document.querySelector('.tour-spotlight').getBoundingClientRect()
+      const clock = document.querySelector('.cs-previews').getBoundingClientRect()
+      return ring.left <= clock.left && ring.right >= clock.right && ring.top <= clock.top && ring.bottom >= clock.bottom
+    }))
+    await button('Skip tour').click()
+    assert.equal(await liveMode.getAttribute('aria-pressed'), 'true')
+    const liveEvents = beforeLive + 'queue ' + remote + '\nsync ' + remote + '\nrecall ' + remote + '\n'
+    assert.equal(events(), liveEvents)
+    if (process.env.PATCHBAY_TEST_SHOTS) {
+      await page.screenshot({path:join(process.env.PATCHBAY_TEST_SHOTS, 'live-mode.png')})
+    }
+    await button('Home').click()
+    await page.waitForTimeout(2000) // The fixture uses a one-second cleanup grace period.
+    await sampler()
+    await row('Stage drive').getByText('Temporary').waitFor()
+    assert.equal(await liveMode.getAttribute('aria-pressed'), 'false')
+    await button('Studio clean').click()
+    assert.equal(events(), liveEvents)
+    await liveMode.click()
+    await row('Studio clean').locator('.cs-chain').click()
+    await page.getByText('Opened Studio clean on QC').waitFor()
+    await liveMode.click()
+    assert.equal(events(), liveEvents + 'recall ' + local + '\n')
+    await button('Home').click()
+    await waitForRemoval(3)
+    console.log('PASS Live single-click Cloud and QC recall, no DI, protection while active and deferred cleanup')
     await sampler()
     await page.locator('.cs-tools').getByText('Cloud', { exact: true }).click()
     await play('Stage drive')
@@ -488,7 +538,7 @@ async function check(app, root) {
     await sampler()
     await row('Stage drive').getByText('On QC').waitFor()
     assert.equal(await page.locator('.cs-tools [aria-label="Preview downloads"]').count(), 0)
-    assert.equal((events().match(/remove /g) || []).length, 2)
+    assert.equal((events().match(/remove /g) || []).length, 3)
     await picker.click()
     assert.ok(await menu.getByText('Take 1', { exact: true }).isVisible())
     assert.equal(await menu.getByText('chords.wav').count(), 0)

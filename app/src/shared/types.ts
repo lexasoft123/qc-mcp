@@ -162,6 +162,7 @@ export interface Prefs {
   /** Write each level change straight into the preset file. */
   benchAutoSave: boolean
   phasingGuideSeen: boolean
+  presetsGuideSeen: boolean
   /** Ask GitHub every few hours whether a newer Patchbay is out. */
   updates: boolean
   /** The UI language: a locale, or `system` to follow the machine. */
@@ -585,7 +586,7 @@ export interface Api {
   cloudQueue(productId: string): Promise<{ queued: true } | CloudRequestError>
   cloudCleanup(enabled: boolean): Promise<void>
   cloudDownloads(refresh: boolean | 'snapshot'): Promise<CloudProduct[]>
-  cloudManage(productId: string, action: 'prepare' | 'keep' | 'remove', confirm: boolean): Promise<CloudProduct[]>
+  cloudManage(productId: string, action: 'prepare' | 'prepareOpen' | 'keep' | 'remove', confirm: boolean): Promise<CloudProduct[]>
   cloudOpen(productId: string): Promise<CloudLane[]>
   cloudDIInfo(di: string | Float32Array[]): Promise<SampleState>
   cloudTake(): Promise<RecordedDI>

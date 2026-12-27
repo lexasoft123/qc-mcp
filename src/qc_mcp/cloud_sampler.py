@@ -273,7 +273,8 @@ class Sampler:
         if key in self.entries:
             autolevel.require_active(qc, original)
             return result
-        audio_io.find_device(device_id=qc.device_id)
+        if message["action"] == "prepare":
+            audio_io.find_device(device_id=qc.device_id)
         transfer._require_clean_destination(qc)
         phase("requesting")
         client = cloud_auth._client(timeout=6)
@@ -317,7 +318,7 @@ class Sampler:
     def manage(self, message):
         key = message["product_id"]
         action = message["action"]
-        if (str(uuid.UUID(key)) != key or action not in {"prepare", "keep", "remove"}
+        if (str(uuid.UUID(key)) != key or action not in {"prepare", "prepareOpen", "keep", "remove"}
                 or message.get("confirm") is not True):
             raise QCError("Invalid preview request.")
         if action == "keep":
@@ -328,7 +329,7 @@ class Sampler:
             self.protected_until.pop(key, None)
             return self.downloads({})
 
-        if action == "prepare":
+        if action in ("prepare", "prepareOpen"):
             result = self._prepare(key, message)
             if self.entries.get(key, {}).get("temporary"):
                 self.protected_until[key] = time.monotonic() + PREVIEW_GRACE

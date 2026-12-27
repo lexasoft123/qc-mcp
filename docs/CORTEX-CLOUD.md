@@ -14,7 +14,11 @@ not direct that queue to a particular USB slot.
 
 ## Audition a Cloud preset in Patchbay
 
-Open **Presets** in the main navigation. **On QC** lists the connected unit’s synced
+Open **Presets** in the main navigation. The first visit highlights the controls.
+Choose **Guide** to replay the tour at any time while idle. The tour never
+starts playback, downloads a preset or switches your QC.
+
+**On QC** lists the connected unit’s synced
 Downloads even when signed out. Sign in for **Cloud**, where you can browse,
 search by preset or `@creator`, and press Play. A green dot means the
 Cloud ID appears in this QC’s Downloads. Account history and pending downloads
@@ -45,7 +49,14 @@ For a missing preset, Play automatically starts a QC sync. The QC processes
 If the wait times out, check QC Wi-Fi and the Cloud account, then press Play
 again to resume.
 
-**Double-click** a preset to leave it open on the QC. **Queue download** is for copies you
+Turn on **Live** to play your guitar. Click a preset name, signal chain or row
+to open it on the QC with its own routing. Missing Cloud presets download
+temporarily without a prompt and sync all pending presets, including updates.
+The preset stays active until you switch away. The Play button still auditions
+the DI.
+
+Live starts off each time you enter Presets. With Live off, click to inspect
+or **double-click** to open on the QC. Use **Queue download** for copies you
 want to keep.
 
 Temporary copies stay on the QC for the entire Presets session. Pause,

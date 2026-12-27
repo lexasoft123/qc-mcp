@@ -6,9 +6,10 @@ import { Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icon
 import { RiffTransport } from '../components/RiffTransport.js'
 import { builtIn, decode, localDIs, type Track } from '../components/RiffPreview.js'
 import { cleanError, isLinked } from '../derive.js'
-import { t } from '../i18n.js'
+import { StartupTour } from '../components/StartupTour.js'
+import { T, t } from '../i18n.js'
 import { guitarDIs, maxCustomDIs, useSampler } from '../sampler.js'
-import { say } from '../store.js'
+import { act, say } from '../store.js'
 
 const api = window.patchbay
 type Product = CloudProduct
@@ -349,10 +350,33 @@ function useAudition(selectPreset: (id: string) => void) {
 }
 
 
+function PresetsGuide({ onClose }: { onClose: () => void }) {
+  const [index, setIndex] = useState(0)
+  const steps = [
+    ['browse', '.cs-tools .mode-seg'],
+    ['search', '.cloud-form'],
+    ['details', '.cs-details-toggle'],
+    ['live', '.cs-live'],
+    ['riff', '.cs-reference .xport-facts'],
+    ['record', '.cs-reference .rec'],
+    ['play', '.cs-reference .play'],
+    ['compare', '.riff-head .mode-seg'],
+    ['keep', '.cs-previews']
+  ] as const
+  const [id, target] = steps[index]
+  return <StartupTour index={index} total={steps.length} target={'.cs-view ' + target}
+    title={t(`cs.help.${id}`)} onStep={setIndex} onFinish={onClose}>
+    <T k={`cs.help.${id}.body`} />
+  </StartupTour>
+}
+
 export function CloudSampler({ snap, status, signIn, expired }: {
   snap: Snapshot; status: CloudStatus | null; signIn: (afterLogin?: () => void) => void; expired: (message: string) => void
 }): React.JSX.Element {
   const live = isLinked(snap)
+  const [guide, setGuide] = useState(!snap.prefs.presetsGuideSeen)
+  const guideButton = useRef<HTMLButtonElement>(null)
+  const [liveMode, setLiveMode] = useState(false)
   const [cloudSource, setCloudSource] = useState(!live)
   const online = cloudSource && !!status?.authenticated
   const [downloads, setDownloads] = useState<Product[]>([])
@@ -543,7 +567,19 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     return () => { closed = true; clearTimeout(timer) }
   }, [requests, details?.productId, query, tag, starred])
 
-  function inspect(p: Product): void {
+  function closeGuide(): void {
+    setGuide(false)
+    requestAnimationFrame(() => guideButton.current?.focus())
+    if (!snap.prefs.presetsGuideSeen) {
+      void act(() => api.setPrefs({ presetsGuideSeen: true })).catch(e => player.setError(message(e)))
+    }
+  }
+
+  function selectPreset(p: Product): void {
+    if (liveMode) {
+      void openOnQC(p)
+      return
+    }
     setSelected(p.productId)
     setShowDetails(true)
     if (!busy && !reading) player.cue(p)
@@ -552,7 +588,8 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   async function openOnQC(p: Product): Promise<void> {
     if (busy || reading || failure || !live) return
     if (!synced.has(p.productId)) {
-      setRequest({ p, action: 'prepare' })
+      if (liveMode) await prepare(p, true)
+      else setRequest({ p, action: 'prepare' })
       return
     }
     player.stop()
@@ -599,7 +636,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       void api.cloudCancel().catch(e => say(message(e), true))
     }
     try {
-      const rows = await api.cloudManage(p.productId, 'prepare', true)
+      const rows = await api.cloudManage(p.productId, open ? 'prepareOpen' : 'prepare', true)
       if (!mounted.current || signal.aborted) return
       updateDownloads(rows)
       const copy = rows.find(row => row.productId === p.productId)
@@ -705,8 +742,12 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const error = player.error || failure || (online ? searchError : '')
   const revisionInfo = details && revision(details)
   return <section className="view cs-view">
+    {guide && <PresetsGuide onClose={closeGuide} />}
     <div className="cs-tools">
       <h2>{t('cs.title')}</h2>
+      <Button ref={guideButton} className="cs-guide" size="sm" aria-haspopup="dialog"
+        disabled={browsingLocked || !!transfer || !!player.phase || player.playing}
+        onClick={() => setGuide(true)}>{t('tour.guide')}</Button>
       <SegmentedControl aria-label={t('cs.source')} value={online ? 'cloud' : 'device'} disabled={browsingLocked || player.all}
         options={[{ value: 'device', label: t('cs.device') }, { value: 'cloud', label: t('cloud.button') }]}
         onChange={v => {
@@ -714,6 +755,8 @@ export function CloudSampler({ snap, status, signIn, expired }: {
           if (v === 'cloud' && !status?.authenticated) signIn(changeSource)
           else changeSource()
         }}/>
+      <Button className="cs-live" size="sm" active={liveMode} title={t('cs.liveHint')} disabled={!live || busy || reading || !!failure}
+        onClick={() => { player.stop(); setLiveMode(!liveMode) }}>{t('cs.liveMode')}</Button>
       <form className="cloud-form" onSubmit={e => e.preventDefault()}>
         <input type="search" maxLength={120} value={query} disabled={browsingLocked} onChange={e => search(e.target.value)}
           aria-label={t('cs.search')} placeholder={t('cs.search')}/>
@@ -722,13 +765,13 @@ export function CloudSampler({ snap, status, signIn, expired }: {
         value={tag} disabled={browsingLocked || player.all}
         options={[{ value: '', label: t('cs.tags') }, ...tags.map(value => ({ value, label: value }))]}
         onChange={value => { if (!busy) player.cue(undefined); setTag(value) }}/>}
-      {!!previews.length && <Button size="sm" disabled={busy || reading} title={t('cs.previews')}
+      {(guide || !!previews.length) && <Button className="cs-previews" size="sm" disabled={guide || busy || reading} title={t('cs.previews')}
         aria-label={t('cs.previews')} onClick={() => setReview(true)}>◷ {previews.length}</Button>}
       <Button icon size="sm" active={starred} aria-label={t('cs.stars')} title={t('cs.stars')} disabled={browsingLocked || player.all}
         onClick={() => { if (!busy) player.cue(undefined); setStarred(!starred) }}>★</Button>
       <Button icon size="sm" aria-label={t('cs.refresh')} title={t('cs.refresh')} disabled={!live || busy || reading || player.all}
         onClick={() => { player.stop(); player.cue(undefined); player.cache.current.clear(); player.setGrids({}); setDescriptions({}); player.setError(''); setRefresh(v => v + 1) }}><Refresh/></Button>
-      <Button icon size="sm" active={showDetails} aria-label={t('cs.details')} aria-expanded={showDetails}
+      <Button className="cs-details-toggle" icon size="sm" active={showDetails} aria-label={t('cs.details')} aria-expanded={showDetails}
         title={t('cs.details')} onClick={() => setShowDetails(!showDetails)}>
         <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
           <rect x="1.5" y="3" width="17" height="14" rx="2.5"/><path d="M12 3v14"/><path d="M14 5h3v10h-3z" fill="currentColor" stroke="none"/>
@@ -744,7 +787,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     {!live && <p className="cs-note">{t('cs.connect')}</p>}
     {online && <div className="cs-pages">
       <span>{reading ? t('cs.reading') : transfer?.phase === 'cancelling'
-        ? t('cs.cancelHint') : transfer ? t(transfer.open ? 'cs.autoOpen' : 'cs.autoPlay') : t('cs.playHint')}</span>
+        ? t('cs.cancelHint') : transfer ? t(transfer.open ? 'cs.autoOpen' : 'cs.autoPlay') : t(liveMode ? 'cs.liveCloud' : 'cs.playHint')}</span>
       <Button size="sm" disabled={!page || waiting || browsingLocked || player.all} onClick={() => { setTag(''); setPage(page - 1) }}>{t('cloud.previous')}</Button>
       {t('cloud.page', { page: page + 1 })}
       <Button size="sm" disabled={!more || waiting || browsingLocked || player.all} onClick={() => { setTag(''); setPage(page + 1) }}>{t('cloud.next')}</Button>
@@ -770,10 +813,11 @@ export function CloudSampler({ snap, status, signIn, expired }: {
           const label = rendering ? t('cloud.cancel')
             : t(playing ? 'preview.pause' : 'preview.play', { name: p.name })
           return <div key={id} className={'cs-row' + (selectedProduct === p ? ' chosen' : '')}
-            onDoubleClick={e => {
-              if (!(e.target as Element).closest('.cs-actions, .cs-author, .pill')) void openOnQC(p)
-            }}
-            onClick={e => { if (!(e.target as Element).closest('button')) inspect(p) }}>
+            onClick={e => {
+              if ((e.target as Element).closest('button:not(.cs-name, .cs-chain)')) return
+              if (e.detail <= 1) selectPreset(p)
+              else if (e.detail === 2 && !liveMode) void openOnQC(p)
+            }}>
             <Button icon size="sm" className="round-ghost" aria-label={label} title={local || rendering ? label : t('cs.playHint')} variant={playing || rendering ? 'primary' : 'ghost'}
               disabled={rendering ? disabled : (!local && !online) || !canPlay || busy} onClick={() => {
                 if (preparingRow) preparing.current?.abort()
@@ -784,11 +828,11 @@ export function CloudSampler({ snap, status, signIn, expired }: {
               <PlaybackIcon state={rendering ? 'stop' : playing ? 'pause' : 'play'} />
             </Button>
             <div className="rp-name">
-              <button className="cs-name" title={local ? p.name + ' · ' + t('cs.dbl') : p.name} aria-pressed={selectedProduct === p} onClick={() => inspect(p)}>{p.name}</button>
+              <button className="cs-name" title={p.name + ' · ' + t(liveMode ? 'cs.liveHint' : 'cs.dbl')} aria-pressed={selectedProduct === p}>{p.name}</button>
               {p.authorUsername && <button className="cs-author" disabled={browsingLocked} title={'@' + p.authorUsername}
                 onClick={() => search('@' + p.authorUsername)}>@{p.authorUsername}</button>}
             </div>
-            <button className="cs-chain" onClick={() => inspect(p)} title={blocks.join(' → ') || p.name}>
+            <button className="cs-chain" title={blocks.join(' → ') || p.name}>
               {lanes ? <Grid lanes={lanes}/> : blocks.length ? <em>{blocks.join(' → ')}</em>
                 : <em>{p.tags?.join(' · ') || (p.creatorVersion ? 'CorOS ' + p.creatorVersion : t('cloud.presetBlocks'))}</em>}
             </button>
@@ -825,7 +869,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
         <span>{revisionInfo.label}</span>
         {revisionInfo.copy && !status?.authenticated && <button className="cs-author" onClick={() => signIn()}>{t('cs.signInUpdates')}</button>}
         {!reading && revisionInfo.copy && status?.authenticated && <span>{t(revisionInfo.newer === undefined ? 'cs.unknown' : revisionInfo.newer ? 'cs.newer' : 'cs.latest')}</span>}
-        {live && <Button size="sm" disabled={busy || reading || !!failure} title={t('cs.dbl')}
+        {live && <Button size="sm" disabled={busy || reading || !!failure} title={t(liveMode ? 'cs.liveHint' : 'cs.dbl')}
           onClick={() => void openOnQC(details)}>{t(revisionInfo.copy ? 'cs.openQC' : 'cs.prepareOpen')}</Button>}
         {revisionInfo.copy?.temporary && <Button size="sm" disabled={busy} onClick={() => setReview(true)}>{t('cs.previews')}</Button>}
       </div>}
@@ -840,7 +884,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
         </div>)}
       </> : <>
         {info?.blocks.length ? <p><b>{t('cloud.presetBlocks')}</b><br/>{info.blocks.join(' · ')}</p> : null}
-        <p className="cs-meta">{t(synced.has(details.productId) ? 'cs.explain' : 'cs.playHint')}</p>
+        <p className="cs-meta">{t(liveMode ? 'cs.liveHint' : synced.has(details.productId) ? 'cs.explain' : 'cs.playHint')}</p>
       </>}
       {details.description && <p>{details.description}</p>}
       {details.tags?.length ? <p>{details.tags.join(' · ')}</p> : null}

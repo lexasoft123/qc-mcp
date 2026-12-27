@@ -827,7 +827,7 @@ def _stdin_reader(q, emit):
                 cancel.set()
             emit({"id": message.get("id"), "ok": True, "cancelling": cancel is not None})
             continue
-        preparing = op == "cloud_manage" and message.get("action") == "prepare"
+        preparing = op == "cloud_manage" and message.get("action") in ("prepare", "prepareOpen")
         if preparing or op in ("measure_many", "measure_scenes", "cloud_reamp"):
             cancel = message["_cancel"] = threading.Event()
             if preparing or op == "cloud_reamp":

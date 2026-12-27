@@ -1759,7 +1759,8 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 }
 .cs-tools, .cs-pages { padding: 10px var(--cs-pad); flex: none; }
 .cs-tools { padding-block: 14px; flex-wrap: wrap; }
-.cs-tools h2 { font-size: 22px; letter-spacing: -.03em; margin-right: auto; }
+.cs-tools h2 { font-size: 22px; letter-spacing: -.03em; }
+.cs-tools .cs-guide { margin-right: auto; }
 .cs-tools .cloud-form { flex: 1 1 120px; max-width: 340px; min-width: 90px; }
 .cs-tools input { border-radius: 20px; padding: 7px 12px; }
 /* SingZ's listbox without the language-specific globe and code column. */
@@ -1858,6 +1859,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 }
 @media (max-width: 870px) {
   .cs-tools { gap: 6px; }
+  .cs-tools .cloud-form { flex-basis: 90px; }
   .cs-row { gap: 10px; }
   .cs-tools h2 { font-size: 18px; }
   .cs-tools .cs-picker { max-width: 90px; }

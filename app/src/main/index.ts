@@ -216,7 +216,7 @@ function handlers(): void {
   })
   ipcMain.handle('cloud:manage', async (event, id: unknown, action: unknown, confirm: unknown) => {
     if (!trustedSender(event) || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || confirm !== true ||
-        (action !== 'prepare' && action !== 'keep' && action !== 'remove')) throw new Error(denied.error)
+        (action !== 'prepare' && action !== 'prepareOpen' && action !== 'keep' && action !== 'remove')) throw new Error(denied.error)
     const service = bench()
     if (rendering || service.busy) throw new Error(t('device.switchBusy'))
     const request = service.call('cloud_manage', { product_id: id, action, confirm }, 150000)

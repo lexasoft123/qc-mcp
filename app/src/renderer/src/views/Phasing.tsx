@@ -512,7 +512,7 @@ export function Phasing({ snap, active = true, onBusy }: {
       <header>
         <h1>{t('view.phasing')}</h1>
         <Button ref={guideButton} size="sm" variant="ghost" aria-haspopup="dialog" disabled={!!run}
-          onClick={() => setGuide(true)}>{t('ph.help')}</Button>
+          onClick={() => setGuide(true)}>{t('tour.guide')}</Button>
         {before && <span className="mono">{before.preset} · {t('midi.scene')} {'ABCDEFGH'[before.scene]}</span>}
         <span className="grow" />
         {live && <>

@@ -148,7 +148,12 @@ class CloudSamplerTests(unittest.TestCase):
             self.s.downloads({"refresh": True})
             cloud.product.return_value = {"type": "preset", "downloadState": "not_downloaded"}
             cloud.queue_download.side_effect = lambda _: folder["files"].append(item)
-            self.assertTrue(self.s.manage(prepare)["products"][0]["temporary"])
+            with patch.object(audio_io, "find_device", side_effect=QCError("USB audio unavailable")):
+                with self.assertRaisesRegex(QCError, "USB audio unavailable"):
+                    self.s.manage(prepare)
+                cloud.queue_download.assert_not_called()
+                live = self.s.manage(dict(prepare, action="prepareOpen"))
+                self.assertTrue(live["products"][0]["temporary"])
             restarted = cloud_sampler.Sampler(qc, self.events.append)
             self.assertTrue(restarted.downloads({})["products"][0]["temporary"])
             with self.assertRaises(QCError):

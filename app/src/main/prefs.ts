@@ -29,6 +29,7 @@ export const DEFAULTS: Prefs = {
   // is always a deliberate one.
   benchAutoSave: false,
   phasingGuideSeen: false,
+  presetsGuideSeen: false,
   // On: the check is one request to GitHub every six hours and it never
   // installs anything on its own — macOS opens a page, Windows waits for a
   // quit. Turning it off silences the chip in the rail as well.

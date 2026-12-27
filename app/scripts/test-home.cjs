@@ -180,18 +180,22 @@ async function check(page, app) {
   await page.keyboard.press('Enter')
   await button('Back').click()
   await guide.waitFor()
-  for (const selector of ['.ph-scope', '.lvl-target', 'header button', '.ph-report', '.ph-field',
-    '.ph-plan button', '.ph-summary', '.ph-plan button']) {
+  const tourStep = async selector => {
     await page.waitForFunction(selector => {
       const bounds = s => document.querySelector(s)?.getBoundingClientRect()
-      const target = bounds('.ph-demo ' + selector)
+      const target = bounds(selector)
       const ring = bounds('.tour-spotlight'), card = bounds('.tour-card')
       return target && ring && card && ring.width > 0 && ring.height > 0 &&
         ring.top <= target.top && ring.bottom >= target.bottom &&
         ring.left <= target.left && ring.right >= target.right &&
         (ring.bottom <= card.top || ring.top >= card.bottom || ring.right <= card.left || ring.left >= card.right)
     }, selector)
-    if (await button('Next').count()) await button('Next').click()
+    const next = page.locator('.tour-actions').getByRole('button', { name: 'Next', exact: true })
+    if (await next.count()) await next.click()
+  }
+  for (const selector of ['.ph-scope', '.lvl-target', 'header button', '.ph-report', '.ph-field',
+    '.ph-plan button', '.ph-summary', '.ph-plan button']) {
+    await tourStep('.ph-demo ' + selector)
   }
   assert.ok(await page.locator('.ph-demo').evaluate(demo => demo.inert))
   await button('Got it').click()
@@ -200,6 +204,29 @@ async function check(page, app) {
   await button('Guide').click()
   await button('Skip tour').click()
   await focused('.phasing header button[aria-haspopup=dialog]')
+  await page.evaluate(() => {
+    window.patchbay.recordedDIs = async () => []
+    window.patchbay.leveling.onEvent = () => () => {}
+  })
+  await button('Presets').click()
+  await page.getByRole('dialog', { name: 'Find a preset' }).waitFor()
+  await focused('#tour-title')
+  for (const selector of ['.cs-tools .mode-seg', '.cloud-form', '.cs-details-toggle', '.cs-live',
+    '.cs-reference .xport-facts', '.cs-reference .rec', '.cs-reference .play', '.riff-head .mode-seg',
+    '.cs-previews']) {
+    if (selector === '.cs-live' && process.env.PATCHBAY_TEST_SHOTS) {
+      await page.screenshot({path:join(process.env.PATCHBAY_TEST_SHOTS, 'tour-live.png')})
+    }
+    await tourStep('.cs-view ' + selector)
+  }
+  await button('Got it').click()
+  await focused('.cs-guide')
+  assert.equal(await page.evaluate(async () => (await window.patchbay.snapshot()).prefs.presetsGuideSeen), true)
+  await button('Guide').click()
+  await focused('#tour-title')
+  await page.keyboard.press('Escape')
+  await focused('.cs-guide')
+  console.log('PASS offline Presets tour, control highlights, replay and keyboard dismissal')
   await button('Leveling').click()
   const rows = page.locator('.rp-row')
   await rows.nth(12).waitFor()
@@ -288,6 +315,7 @@ async function check(page, app) {
   const transport = async view => {
     await button(view).click()
     const presets = view === 'Presets'
+    assert.equal(await page.locator('.startup-tour').count(), 0)
     await page.locator('.xport-btn.rec:enabled').waitFor()
     const panel = page.locator(presets ? '.cs-reference' : '.lvl-reference')
     for (const selector of ['.xport-facts', '.xport-gain', '.cs-picker', '.xport-btn.rec', '.xport-btn.play', '.xport-tape', '.wave', '.inmeter', '.playhead']) {

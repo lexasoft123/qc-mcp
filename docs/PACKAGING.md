@@ -194,10 +194,21 @@ up inside a signed bundle. Bump both together.
 For each stable tag, prepend the version and highlight IDs to
 `app/src/shared/releases.ts`. Add the titles and descriptions to both
 `app/src/shared/i18n` dictionaries and choose icons in `modals/WhatsNew.tsx`.
-Patchbay bundles those highlights for offline reading. Set the app version
-and run `npm run check:changelog` and `npm run build` in `app/`, then click
-the version in the bottom bar to preview. The release workflow checks again
-after applying the tag and stops before packaging if stable notes are missing.
+Patchbay bundles those highlights for offline reading.
+
+Order the highlights by how much they change what users can do. Lead the
+GitHub title, opening paragraph and **What’s new** list with the biggest new
+features and major updates. Give each one a short, recognizable headline and
+describe its benefit. Group related controls under their parent feature or
+cover them later. For example, introduce Phasing and Presets before listing
+the individual Presets controls. Put routine fixes and credits last.
+
+Set the app version and run `npm run check:changelog` and `npm run build` in `app/`, then click
+the version in the bottom bar to preview. Check the smallest supported window
+in English and Simplified Chinese. If a major headline is below the fold,
+shorten or combine the preceding entries and preview again before tagging.
+The release workflow checks again after applying the tag and stops before
+packaging if stable notes are missing.
 
 `latest.yml` is not optional decoration: it is the feed Patchbay's in-app
 updater reads on Windows, and a release published without it leaves every

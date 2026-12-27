@@ -9,6 +9,7 @@ Lead both **What’s new** and the GitHub release notes with the biggest
 user-facing features and updates. Give each major change a headline before
 listing smaller additions to the same module, routine fixes or credits.
 Keep the main headlines visible without scrolling in both languages.
+Changelog edits alone do not warrant a version bump or a new tag.
 
 After setting the version in `app/package.json`, run `npm run check:changelog`
 and `npm run build` from `app/`. Preview **What’s new** from the version button

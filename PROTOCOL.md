@@ -189,6 +189,13 @@ verified wire value through `set_parameter` without `device_hash`. Preset
 readback includes the wire value and names the affected parameter in
 `raw_params`.
 
+`set_parameter` checks the live block and parameter before sending, then reads
+the active value back. For example, requesting 100 ms on Analog Delay (6010)
+reports the 200 ms minimum after verification. A mismatched block, scene or
+value after a write means the edit is unconfirmed. Inspect the grid before
+retrying. For batch edits, `add_block`, `build_preset` and
+`set_parameter_scenes` report catalog limits applied during conversion.
+
 Cabinet HPF and LPF inherit `skew=0.3`. The fixed test vectors are 75 Hz →
 `0.5220792537061181` for HPF and 9 kHz → `0.779498518844052` for LPF. The old
 range-based taper wrote values that Cortex Control displayed as 26 Hz and

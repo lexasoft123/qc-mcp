@@ -809,7 +809,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
         onChange={value => setSort(value as CloudSort)}/>}
     </div>}
     <div className="cs-browser">
-    <div className="cs-list" ref={viewport.ref} tabIndex={0} aria-label={t('cs.title')}>
+    <div className="cs-list" ref={viewport.ref} tabIndex={-1} aria-label={t('cs.title')}>
       {waiting ? <p role="status">{t(online ? 'cloud.searching' : 'cs.reading')}</p>
         : !products.length ? !catalog.error && <p>{t(starred ? 'cs.noStars' : !online && !downloads.length ? 'cs.empty' : 'cloud.searchEmpty')}</p> : <>
         <div className="cs-row cs-head"><span/><span>{t('cloud.presets')} · {total.toLocaleString()}</span>

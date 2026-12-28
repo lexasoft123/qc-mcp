@@ -160,7 +160,7 @@ class Device:
                 assert time.monotonic() < deadline, "Downloads refresh was never released"
                 time.sleep(.025)
             products[local]["name"] = "Updated clean"
-        files = [dict(key=k, cloud_id=k, date_ms=1700000000000 if k == local else 1769947200000, name=p["name"], author="guitarist", tags=["Clean"])
+        files = [dict(key=k, cloud_id=k, date_ms=1700000000000 if k == local else 1769860800000, name=p["name"], author="guitarist", tags=["Clean"])
                  for k, p in products.items() if k == local or (root / k).exists()]
         return {"presets": [dict(key="cloud-0-1", is_downloads=True, files=files)]}
 

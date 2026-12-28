@@ -86,8 +86,10 @@ mcp = _ToolServer("quad-cortex", instructions="""Controls a Neural DSP Quad Cort
    set_preset_meta and read back the scene values and bypass state.
    Pitch in semitones (a transpose, a whammy's shift): set_semitones on a Gojira
    WOW — its PEDAL is a % whose span follows MODE; never guess the %.
-5. Stereo multi-amp: pan branch lanes with set_lane_output (~0.3/0.7), drop lane
-   volumes ~0.5 so the parallel sum doesn't clip.
+5. Stereo multi-amp: when the branches merge (mix_col >= 0), pan them at
+   the merge with set_mixer(row, pan_a=0.3, pan_b=0.7). Keep the final output
+   centered. For independent lane outputs, pan each with set_lane_output.
+   Check headroom while playing and trim levels if the sum clips.
    In a four-row serial path, use set_splitter_balance(balance=1) on the
    no-merge handoffs to rows 2 and 4. A centered split attenuates the B feed.
    Set the amp's response first. On US TWN Normal and US DLX Normal, VOLUME
@@ -2043,9 +2045,9 @@ def set_input_gate(row: int, enabled: bool | None = None,
 def set_lane_output(row: int, pan: float | None = None, volume: float | None = None,
                     mute: bool | None = None, solo: bool | None = None) -> str:
     """WRITE: set a grid lane's output (Lane Output Control): pan (0.0=hard L, 0.5=
-    center, 1.0=hard R), volume (0.0-1.0), mute, solo. For a STEREO multi-amp blend,
-    pan the parallel BRANCH amp lanes (e.g. one ~0.3 left, one ~0.7 right) and leave
-    the main/output row centered — panning the output row pans the whole mix.
+    center, 1.0=hard R), volume (0.0-1.0), mute, solo. Pan independent lane
+    outputs here. If the branches merge, use set_mixer for their individual
+    pans. Panning the output row moves the whole mix.
     A scene-assigned control takes the value on the active scene. For explicit scene
     Volume edits in dB, use set_lane_output_scenes."""
     qc = _conn()
@@ -2093,11 +2095,9 @@ def set_mixer(row: int, level_a: float | None = None, pan_a: float | None = None
     A = the main lane, B = the branch that merges in. Levels are 0.0-1.0.
     PAN SCALE (verified on-device): the QC displays pan as 0-50 per side, so the
     reading is (0.5 - value) * 100 — pan_a=0.25 shows "25 L", 0.375 shows "13 L",
-    and 0.0/1.0 are hard L/R shown as "50". Halve the number you want, then offset
-    from 0.5.
-    NOTE the mixer is a lane SUB-BLOCK, not a grid block: it has no row/column cell and
-    does NOT appear in get_current_preset's `blocks`, so set_parameter(row, col, ...)
-    silently does nothing to it — use this tool."""
+    and 0.0/1.0 are hard L/R shown as "50". For 20 L and 20 R, use 0.3 and 0.7.
+    The mixer belongs to the lane and has no grid cell in get_current_preset's
+    `blocks`. Use the row containing the split. set_parameter targets grid cells."""
     qc = _conn()
     import time
     # Mixer param order: LEVEL A=0, PAN A=1, LEVEL B=2, PAN B=3, PHASE=4, MIXER LEVEL=5
@@ -2237,6 +2237,7 @@ def set_parameter(row: int, column: int, param_index: int, display_value: float,
     """WRITE and verify a block parameter on the active scene. Supply device_hash for a display value
     such as Hz or ms; the catalog applies the model's unit and taper mapping.
     Without the hash, pass the wire value directly, usually normalized 0–1.
+    Only float values are supported. Cabinet mic selectors (1 and 9) require strings.
     Reports the stored value and any limiting applied by the catalog."""
     import time
     from ctypes import c_float

@@ -255,11 +255,20 @@ key and param[22] `IR NAME` = display name (two separate string params).
 **Cabinet parameters** — a Cab block (12xxx mono / 32xxx stereo) is a **dual-mic** model.
 Params repeat for **Mic A** (positions 0–7) and **Mic B** (8–15), then shared (16–18):
 `bypass, ir selector (mic/IR, string), LEVEL, PAN|BALANCE, DISTANCE, POSITION, phi
-(angle), GRID MODE` ×2, then `HPF, LPF, OUTPUT VOLUME`. So mic **position** (idx 5/13),
-**distance** (4/12), **angle/phi** (6/14) and **type** (`ir selector` 1/9) are set with
-`set_parameter(row, column, param_index, display_value, device_hash=hash)`
-for display units, or omit the hash when supplying a wire value. Set the mic
-type using its typed string binding. Cabinet variants inherit the full schema
+(angle), GRID MODE` ×2, then `HPF, LPF, OUTPUT VOLUME`.
+
+- **Position** (5/13), **distance** (4/12) and **angle/phi** (6/14) use
+  `set_parameter(row, column, param_index, display_value, device_hash=hash)`
+  for display units. Omit the hash for wire values.
+- **Mic type** (`ir selector` 1/9) is a string. The MCP tool `set_parameter`
+  accepts only floats. Python callers can preserve the string with
+  [`QuadCortex.set_param_typed`](../src/qc_mcp/transport.py), passing
+  `valspecs=[[None, None, selector]]` for a single value. The separate
+  `IR NAME` strings at 19/20 are distinct from these selectors.
+- **Mic bypass** (0/8) controls each mic independently of the block bypass.
+  A value of 0 enables the mic and 1 bypasses it.
+
+Cabinet variants inherit the full schema
 from model 12000 (mono) or 32000 (stereo). HPF (16, 20–500 Hz) and LPF
 (17, 500–20000 Hz) inherit a skew of 0.3. See the [conversion
 vectors](../PROTOCOL.md#parameter-values-and-display-conversion).

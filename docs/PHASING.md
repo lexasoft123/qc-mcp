@@ -8,7 +8,7 @@ to decide whether the change helps.
 
 ## Explore Phasing offline
 
-Open **Phasing** with **⌘7** on macOS or **Ctrl+7** on Windows. On your
+Open **Phasing** with **⌘5** on macOS or **Ctrl+5** on Windows. On your
 first visit, an eight-step tour highlights the controls, dials and spectrum
 using measurements from **Squid Vs Vixen**, scene **H**. The tour plays
 no audio, starts no recording and leaves your preset untouched.
@@ -26,11 +26,17 @@ to exit early. Click **Guide** beside the page title to replay it.
 2. **Turn down your monitors.** The test temporarily redirects audio and
    monitoring can go quiet. Stop other recordings and reamping. Leave the USB
    cable connected and the preset and scene untouched until the test finishes.
-3. In **Phasing**, choose a **Reference riff**. A built-in riff works without a guitar.
-   **Your take** uses the dry recording from Leveling. Patchbay uses the
-   same two-second excerpt for every pass.
+3. In **Phasing**, choose a built-in riff or saved recording under **Source**.
+   **Rec** adds a take to the same library as Presets and Leveling. **＋** opens
+   a local WAV for this session. Choose **Dry DI** to listen to the original
+   or **Preset** to preview it through the current working grid. Stop playback
+   before measuring.
 4. Click **Measure phase**. Listen to **Before** and inspect the dials.
    You can stop here. The scan removes its temporary taps and checks the grid.
+
+Patchbay uses the strongest two-second excerpt for every pass. For stereo
+files, Phasing measures the left channel. Changing the source clears the
+previous scan. Finish or undo a comparison to choose another source.
 
 ## Read the results
 

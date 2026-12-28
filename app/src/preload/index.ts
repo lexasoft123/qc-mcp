@@ -125,7 +125,7 @@ const api: Api = {
     measure: (perceived?: boolean) =>
       ipcRenderer.invoke('leveling:measure', perceived) as Promise<Measurement>,
     cancel: () => ipcRenderer.invoke('leveling:cancel') as Promise<{ cancelling: boolean }>,
-    riffs: () => ipcRenderer.invoke('leveling:riffs') as Promise<RiffList>,
+    riffs: includeLegacy => ipcRenderer.invoke('leveling:riffs', includeLegacy) as Promise<RiffList>,
     useRiff: (name: string) => ipcRenderer.invoke('leveling:useRiff', name),
     applyTrim: (o: {
       folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string

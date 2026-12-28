@@ -193,7 +193,7 @@ async function check(page, app) {
     const next = page.locator('.tour-actions').getByRole('button', { name: 'Next', exact: true })
     if (await next.count()) await next.click()
   }
-  for (const selector of ['.ph-scope', '.lvl-target', 'header button', '.ph-report', '.ph-field',
+  for (const selector of ['.ph-scope', '.cs-reference .xport', 'header button', '.ph-report', '.ph-field',
     '.ph-plan button', '.ph-summary', '.ph-plan button']) {
     await tourStep('.ph-demo ' + selector)
   }
@@ -314,10 +314,10 @@ async function check(page, app) {
   await resize(980, 716)
   const transport = async view => {
     await button(view).click()
-    const presets = view === 'Presets'
     assert.equal(await page.locator('.startup-tour').count(), 0)
     await page.locator('.xport-btn.rec:enabled').waitFor()
-    const panel = page.locator(presets ? '.cs-reference' : '.lvl-reference')
+    if (view === 'Phasing') await page.locator('.phasing .xport-facts').filter({ hasText: '-19.7 dBFS' }).waitFor()
+    const panel = page.locator(view === 'Leveling' ? '.lvl-reference' : '.cs-reference')
     for (const selector of ['.xport-facts', '.xport-gain', '.cs-picker', '.xport-btn.rec', '.xport-btn.play', '.xport-tape', '.wave', '.inmeter', '.playhead']) {
       assert.equal(await panel.locator(selector).count(), 1, view + ' missing ' + selector)
     }
@@ -327,8 +327,9 @@ async function check(page, app) {
     if (process.env.PATCHBAY_TEST_SHOTS) {
       await panel.screenshot({ path: join(process.env.PATCHBAY_TEST_SHOTS, view + '.png'), animations: 'disabled' })
     }
-    return panel.evaluate(el => {
+    return panel.evaluate(async el => {
       const rec = el.querySelector('.rec'), knob = el.querySelector('.knob')
+      await Promise.all(rec.getAnimations().map(animation => animation.finished))
       const a = rec.getBoundingClientRect(), b = knob.getBoundingClientRect()
       const style = getComputedStyle(rec)
       return {
@@ -420,7 +421,8 @@ async function check(page, app) {
       pairs: [{ a: 0, b: 1, correlation: -0.5, degrees: [170, 95, null, 30, -15] }]
     }
     Object.assign(window.patchbay.leveling, {
-      phaseScan: () => new Promise(resolve => {
+      phaseScan: di => new Promise(resolve => {
+        window.scanFrames = di[0]?.length
         window.finishScan = () => {
           window.patchbay.leveling.phaseScan = async () => take
           resolve(take)
@@ -438,20 +440,39 @@ async function check(page, app) {
       }
     })
   }, require('node:fs').readFileSync(join(__dirname, '../src/renderer/src/generated-riffs/lead.wav')).toString('base64'))
-  await button('Phasing').click()
-  await button('Measure phase').waitFor()
+  await resize(980, 716)
+  assert.deepEqual(await transport('Phasing'), presets, 'Match the Presets transport in Phasing')
   assert.equal(await guide.count(), 0, 'Reconnecting should not repeat the guide')
+  assert.match(await source.innerText(), /Dynamics · Les Paul/)
+  await resize(655, 473)
+  await source.click()
+  await page.getByRole('option').filter({ hasText: 'Chords · Strat' }).click()
+  await page.locator('.riff-head').getByText('Dry DI').click()
+  await page.keyboard.press('p')
+  await page.locator('.xport.is-playing').waitFor()
+  assert.ok(await button('Measure phase').isDisabled())
+  await page.keyboard.press('p')
+  await page.locator('.phasing input[type=file]').setInputFiles(join(__dirname, '../src/renderer/src/generated-riffs/lead.wav'))
+  await source.filter({ hasText: 'lead.wav' }).waitFor()
+  assert.ok(await page.locator('.phasing .xport').evaluate(el => el.scrollWidth <= el.clientWidth))
+  if (process.env.PATCHBAY_TEST_SHOTS) {
+    await page.screenshot({ path: join(process.env.PATCHBAY_TEST_SHOTS, 'phasing-compact.png') })
+  }
   await button('Measure phase').click()
   await page.locator('.titlebar[inert]').waitFor()
   assert.ok(await button('Guide').isDisabled())
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+1' : 'Control+1')
   assert.ok(await page.locator('.ph-process').isVisible())
+  assert.ok(await source.isDisabled())
+  assert.ok(await page.locator('.phasing .rec').isDisabled())
+  assert.ok(await page.evaluate(() => window.scanFrames > 48000), 'Scan receives the decoded WAV')
   await page.evaluate(() => window.finishScan())
   await page.getByText('Post-cab phase').waitFor()
   await page.getByText(/Temporary taps removed/).waitFor()
   await page.getByText(/USB 7\/8 · Before the mixer/).waitFor()
   await button('Test & apply').click()
   await page.getByText('Normal L + R', { exact: false }).waitFor()
+  assert.equal(await page.locator('.phasing .xport').count(), 0)
   await page.getByText('Stereo change').waitFor()
   await page.getByText('Stereo tests vs original').click()
   await page.getByText('-3.20 dB').waitFor()
@@ -498,6 +519,10 @@ async function check(page, app) {
   await button('Measure phase').click()
   await page.getByText(/Measurement only/).waitFor()
   assert.equal(await button('Test & apply').count(), 0)
+  await source.click()
+  await page.getByRole('option').filter({ hasText: 'Chords · Strat' }).click()
+  await button('Measure phase').waitFor()
+  assert.equal(await page.locator('.ph-report').count(), 0, 'Changing reference invalidates the previous scan')
   console.log('PASS Phasing scan, verified polarity, stereo A/B and undo after navigation')
   assert.deepEqual(errors, [])
   console.log('PASS changelog and preferences focus, Mini MIDI Thru guard, adopted session and compact layout')

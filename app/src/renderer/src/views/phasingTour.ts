@@ -2,7 +2,7 @@ import type { PhaseTake } from '@shared/types'
 
 export const steps = [
   { id: 'setup', target: '.ph-scope', stage: 'start' },
-  { id: 'riff', target: '.lvl-target', stage: 'start' },
+  { id: 'riff', target: '.cs-reference .xport', stage: 'start' },
   { id: 'measure', target: 'header button', stage: 'start' },
   { id: 'angles', target: '.ph-report', stage: 'scan' },
   { id: 'spectrum', target: '.ph-field', stage: 'scan' },

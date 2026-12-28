@@ -16,7 +16,7 @@ import * as session from './session.js'
 import * as state from './state.js'
 import * as updater from './updater.js'
 import { recordings } from './recordings.js'
-import { JsonService, Leveling } from './leveling.js'
+import { diPayload, JsonService, Leveling } from './leveling.js'
 import { IS_MAC } from './paths.js'
 import { findPython } from './system.js'
 import { t } from '../shared/i18n/index.js'
@@ -305,7 +305,8 @@ function handlers(): void {
     return bench().cloudDIInfo(di)
   })
   ipcMain.handle('cloud:reamp', async (event, id: unknown, di: unknown) => {
-    if (!trustedSender(event) || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id) || !validDI(di)) {
+    if (!trustedSender(event) || !validDI(di) ||
+        (id !== null && (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id)))) {
       throw new Error(t('preview.invalid'))
     }
     const service = bench()
@@ -635,7 +636,7 @@ function handlers(): void {
   // ── the leveling bench ────────────────────────────────────────────────
   ipcMain.handle('leveling:start', () => { bench().start() })
   ipcMain.handle('leveling:stop', async () => { if (phasing) return; await cancelPreview(); await stopBench() })
-  const phase = async (op: string, args: Record<string, string>) => {
+  const phase = async (op: string, args: Record<string, unknown>) => {
     const service = bench()
     if (phasing || service.busy || session.busy()) throw new Error(t('device.switchBusy'))
     phasing = true
@@ -645,7 +646,10 @@ function handlers(): void {
       phasing = false
     }
   }
-  ipcMain.handle('leveling:phaseScan', (_, riff: string) => phase('phase_scan', { riff }))
+  ipcMain.handle('leveling:phaseScan', (event, di: unknown) => {
+    if (!trustedSender(event) || !validDI(di)) throw new Error(t('preview.invalid'))
+    return phase('phase_scan', diPayload(di))
+  })
   ipcMain.handle('leveling:phaseApply', (_, token: string) => phase('phase_apply', { token }))
   ipcMain.handle('leveling:phaseUndo', (_, token: string) => phase('phase_undo', { token }))
   ipcMain.handle('leveling:state', () => bench().state())
@@ -687,9 +691,9 @@ function handlers(): void {
   ipcMain.handle('leveling:autolevel', (_e, o) => bench().autolevel(o ?? {}))
   ipcMain.handle('leveling:applyTrim', (_e, o) => bench().applyTrim(o))
   ipcMain.handle('leveling:cancel', () => bench().cancel())
-  ipcMain.handle('leveling:riffs', async event => {
+  ipcMain.handle('leveling:riffs', async (event, includeLegacy) => {
     if (!trustedSender(event)) throw new Error(denied.error)
-    return { ...await bench().riffs(), takes: await takes.names() }
+    return { ...await bench().riffs(includeLegacy === true), takes: await takes.names() }
   })
   ipcMain.handle('leveling:useRiff', async (event, name: unknown) => {
     if (!trustedSender(event) || typeof name !== 'string') throw new Error(denied.error)

@@ -83,13 +83,16 @@ def measurement_rows(qc):
     return measurement_rows_from_grid(qc.get_current_preset())
 
 
-def measurement_rows_from_grid(bp):
+def measurement_rows_from_grid(bp, *, preview=False):
     if not bp:
         raise LevelingError("could not read the current preset")
     head = next((i for i, ch in enumerate(bp.chains) if ch.in_portid in PHYSICAL_IN_PORTS), None)
     if head is None:
         raise LevelingError("could not find an instrument input for the reamp")
     outputs = _reachable_outputs(bp, [head])
+    if preview and not outputs:
+        # A split can be the only way out. Keep a direct main output ahead of any send.
+        outputs = _reachable_outputs(bp, [head], follow_splits=True)
     if outputs:
         return head, outputs[-1]
     # Parallel layouts can sum unrouted amp lanes into one shared output lane.

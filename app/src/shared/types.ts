@@ -340,6 +340,7 @@ export interface RiffList {
   loaded: string | null
   /** The original single-file Leveling reference exists. */
   recorded: boolean
+  legacyAudio?: string
   error?: string
 }
 
@@ -595,7 +596,8 @@ export interface Api {
   renameDI(id: string, name: string): Promise<string>
   deleteDI(id: string, confirm: true): Promise<void>
   cloudPlayed(request: number): void
-  cloudReamp(productId: string, di: string | Float32Array[]): Promise<{ audio: ArrayBuffer; grid: CloudLane[] } | null>
+  /** A null ID auditions the working grid without recalling a preset. */
+  cloudReamp(productId: string | null, di: string | Float32Array[]): Promise<{ audio: ArrayBuffer; grid: CloudLane[] } | null>
   cloudCancel(): Promise<void>
   cloudPresetDetails(productId: string): Promise<CloudPresetDetails>
   cloudStatus(): Promise<CloudStatus>
@@ -655,7 +657,7 @@ export interface Api {
 
   /** The preset-leveling bench. Every call rides the daemon's live session. */
   leveling: {
-    phaseScan(riff: string): Promise<PhaseTake>
+    phaseScan(riff: string | Float32Array[]): Promise<PhaseTake>
     phaseApply(token: string): Promise<PhaseTake>
     phaseUndo(token: string): Promise<{ layoutChanged: boolean }>
     start(): Promise<void>
@@ -685,7 +687,7 @@ export interface Api {
     /** Ask the running measurement to stop after the preset it is on. */
     cancel(): Promise<{ cancelling: boolean }>
     /** The riffs the bench ships, and which is loaded. */
-    riffs(): Promise<RiffList>
+    riffs(includeLegacy?: boolean): Promise<RiffList>
     /** Make one of them the reference every measurement plays. */
     useRiff(name: string): Promise<SampleState & { loaded?: string; why?: string }>
     applyTrim(o: {

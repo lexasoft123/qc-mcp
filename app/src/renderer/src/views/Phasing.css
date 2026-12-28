@@ -7,9 +7,7 @@
 .phasing h1 { font-size: 24px; letter-spacing: -.035em; }
 .phasing h2 { font-size: 17px; letter-spacing: -.02em; }
 .phasing header > .mono { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.phasing select { max-width: 230px; }
-.phasing select:disabled { color: var(--sz-dim); cursor: default; }
-.phasing select:focus-visible { outline: 2px solid var(--sz-accent); }
+.phasing .cs-reference { padding: 0; min-width: 0; }
 .phasing [role=alert] { color: var(--sz-danger-strong); overflow-wrap: anywhere; font-size: 13px; }
 .ph-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(276px, 30%, 355px); gap: 12px; align-items: start; }
 .ph-panel {

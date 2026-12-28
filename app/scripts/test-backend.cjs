@@ -99,6 +99,7 @@ async function main() {
   assert.match(calls[0][1][1], /import certifi/)
   assert.match(calls[0][1][1], /pyloudnorm/)
   assert.match(calls[0][1][1], /qc_mcp.cloud_sampler/)
+  assert.match(calls[0][1][1], /from qc_mcp.audio_io import decode_di/)
   assert.match(calls[0][1][1], /SavedLogin/)
   platform.IS_MAC = false
   assert.match(calls[0][1][1], /'verify' in inspect.signature\(CloudClient.status\).parameters/)

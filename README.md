@@ -27,7 +27,7 @@ English and Simplified Chinese — 中文用户请看
 **[app/README.zh-CN.md](app/README.zh-CN.md)**.
 
 **Do your parallel amps sound thinner together?** Open **Phasing** in
-Patchbay (⌘7 on macOS or Ctrl+7 on Windows). The first visit opens an
+Patchbay (⌘5 on macOS or Ctrl+5 on Windows). The first visit opens an
 offline tour that highlights the controls and walks through a real measurement.
 Connect a QC over USB to check each cab, hear Phase Doctor in the final
 stereo mix and undo the change before saving.

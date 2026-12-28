@@ -5,9 +5,9 @@ import { guitarDIs, maxCustomDIs } from '../sampler.js'
 import { t } from '../i18n.js'
 
 const synthetic = ['chords', 'chug', 'dynamics', 'lead', 'sweep'] as const
-const names = [...guitarDIs, ...synthetic]
+export const names = [...guitarDIs, ...synthetic]
 const assets = import.meta.glob<string>('../generated-riffs/*.wav', { query: '?url&no-inline', import: 'default' })
-export type Track = { name: string; recorded?: boolean; takeId?: string; riff?: typeof names[number]; buffer: AudioBuffer; peaks: Float32Array }
+export type Track = { name: string; legacy?: boolean; recorded?: boolean; takeId?: string; riff?: typeof names[number]; buffer: AudioBuffer; peaks: Float32Array }
 
 export async function decode(bytes: ArrayBuffer, name: string, riff?: Track['riff'], maxSeconds = 60): Promise<Track> {
   const view = new DataView(bytes)

@@ -70,6 +70,7 @@ export async function backendReady(paths: Paths): Promise<boolean> {
       'from qc_mcp.backend import list_devices',
       'from qc_mcp.cloud_auth import CloudClient, SavedLogin',
       'from qc_mcp.cloud_sampler import Sampler',
+      'from qc_mcp.audio_io import decode_di',
       "assert 'verify' in inspect.signature(CloudClient.status).parameters"
     ].join('; ')
   ], { cwd: paths.repo, timeout: 8000 })

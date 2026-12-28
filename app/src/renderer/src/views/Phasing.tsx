@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { Button, ModalActions, SegmentedControl, Waveform, tokens } from '@singz/ui'
-import type { LevelEvent, PhaseTake, RiffList, Snapshot } from '@shared/types'
+import type { LevelEvent, PhaseTake, Snapshot } from '@shared/types'
 import { cleanError, isLinked } from '../derive.js'
+import { ReferenceRiff, referenceKey, stimulus, useReference } from '../components/ReferenceRiff.js'
+import { builtIn, type Track as Riff } from '../components/RiffPreview.js'
 import { Dialog } from '../components/Dialog.js'
 import { StartupTour } from '../components/StartupTour.js'
 import { example, result, steps } from './phasingTour.js'
@@ -16,6 +18,14 @@ const signed = (n: number, precision = 1) => (n > 0 ? '+' : '') + n.toFixed(prec
 const freq = (n: number) => n >= 1000 ? n / 1000 + 'k' : n
 const message = (e: Error) => cleanError(e.message) || e.message
 
+function DemoRiff() {
+  const player = useReference(false)
+  const [tracks, setTracks] = useState<Riff[]>([])
+  useEffect(() => { void builtIn('Chords · Strat').then(take => setTracks([take])).catch(() => {}) }, [])
+  return <ReferenceRiff player={{ ...player, track: tracks[0], tracks, presetName: example.preset }}
+    busy={false} running={false} disabled onPlay={() => {}} />
+}
+
 function PhasingGuide({ onClose }: { onClose: () => void }) {
   const [index, setIndex] = useState(0)
   const { id, target, stage } = steps[index]
@@ -26,11 +36,9 @@ function PhasingGuide({ onClose }: { onClose: () => void }) {
         <h1>{t('view.phasing')}</h1>
         <span className="mono">{example.preset} · {t('midi.scene')} H</span>
         <span className="grow" />
-        <label className="lvl-target"><span className="eyebrow">{t('msd.riff')}</span>
-          <select><option>{t('lvl.tp.yourTake')}</option></select>
-        </label>
         <Button variant="primary">{t(after ? 'ph.finish' : stage === 'start' ? 'ph.scan' : 'ph.rescan')}</Button>
       </header>
+      {id === 'riff' && <DemoRiff />}
       {stage === 'start' ? <Process run={null} progress={null} live /> :
         <div className="ph-grid">
           <Matrix before={example} after={after} />
@@ -272,7 +280,7 @@ function Spectrum({ before, after }: Take) {
   </section>
 }
 
-function Plan({ before, after, onRun }: Take & { onRun?: (run: Run) => void }) {
+function Plan({ before, after, onRun, disabled }: Take & { disabled?: boolean; onRun?: (run: Run) => void }) {
   const available = !before.measurementOnly
   const kept = after?.kept
   return <section className="ph-panel ph-plan">
@@ -309,7 +317,7 @@ function Plan({ before, after, onRun }: Take & { onRun?: (run: Run) => void }) {
     })}
     <p className="fine">{t(after ? (kept ? 'ph.unsaved' : 'ph.reverted') :
       available ? 'ph.scope' : 'ph.measurementOnly')}</p>
-    {available && (!after || kept) && <Button variant={after ? 'ghost' : 'primary'} onClick={() => onRun?.(after ? 'undo' : 'apply')}>
+    {available && (!after || kept) && <Button disabled={disabled} variant={after ? 'ghost' : 'primary'} onClick={() => onRun?.(after ? 'undo' : 'apply')}>
       {t(after ? 'ph.undo' : 'ph.apply')}</Button>}
   </section>
 }
@@ -424,7 +432,7 @@ function Recordings({ before, after, active }: Take & { active: boolean }) {
       const name = t(i ? (after?.kept ? 'ph.after' : 'ph.trial') : 'ph.before')
       const current = playing === i
       return <div className={`ph-track ${i ? 'ph-b' : 'ph-a'}`} key={i}>
-        <Button size="sm" active={current} aria-label={t(current ? 'preview.pause' : 'preview.play', { name })}
+        <Button size="sm" disabled={!active} active={current} aria-label={t(current ? 'preview.pause' : 'preview.play', { name })}
                 onClick={() => current ? pause() : play(i, source.current ? source.current.context.currentTime - started.current : position)}>
           <span aria-hidden="true">{current ? 'Ⅱ' : '▶'}</span>{name}
         </Button>
@@ -447,17 +455,23 @@ export function Phasing({ snap, active = true, onBusy }: {
   snap: Snapshot; active?: boolean; onBusy?: (busy: boolean) => void
 }) {
   const live = isLinked(snap)
-  const [riffs, setRiffs] = useState<RiffList | null>(null)
-  const [riff, setRiff] = useState('')
   const [before, setBefore] = useState<PhaseTake | null>(null)
   const [after, setAfter] = useState<PhaseTake | null>(null)
   const [run, setRun] = useState<Run | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
   const [finishing, setFinishing] = useState(false)
   const [guide, setGuide] = useState(!snap.prefs.phasingGuideSeen)
   const bench = window.patchbay.leveling
+  const player = useReference(live && active && !guide && !after)
+  const { track, tracking, playing, phase, loading, analyzing, adding } = player
+  const busy = !!run || tracking || !!phase || adding
+  const listening = busy || playing
+  const unavailable = !after && (loading || analyzing || !track)
+  const source = track && referenceKey(track)
+  useEffect(() => {
+    if (!after) { setBefore(null); setError('') }
+  }, [source])
 
   const guideButton = useRef<HTMLButtonElement>(null)
 
@@ -472,20 +486,11 @@ export function Phasing({ snap, active = true, onBusy }: {
 
   useEffect(() => {
     if (!live || !active || guide) return
-    let gone = false
-    void bench.riffs().then(list => {
-      if (gone) return
-      if (list.error || (!list.recorded && !list.riffs.length)) throw Error(list.error || t('ph.noRiffs'))
-      setRiffs(list)
-      setRiff(current => list.riffs.some(r => r.name === current) ? current :
-        list.recorded ? '' : list.loaded ?? list.riffs.find(r => r.name === 'chords')?.name ?? list.riffs[0].name)
-    }).catch((e: Error) => { if (!gone) { setRiffs(null); setError(message(e)) } })
-    const off = bench.onEvent(e => { if (e.event === 'phase') setProgress(e) })
-    return () => { gone = true; off() }
-  }, [live, active, retry, guide])
+    return bench.onEvent(e => { if (e.event === 'phase') setProgress(e) })
+  }, [live, active, guide])
 
   async function perform(action: Run) {
-    if (run || !live) return
+    if (listening || !live || unavailable) return
     setError('')
     setProgress(null)
     setRun(action)
@@ -493,7 +498,9 @@ export function Phasing({ snap, active = true, onBusy }: {
     try {
       if (action === 'scan') {
         setBefore(null)
-        setBefore(await bench.phaseScan(riff))
+        player.cache.current.clear()
+        player.setPosition(0)
+        setBefore(await bench.phaseScan(stimulus(track)))
       } else if (action === 'apply' && before) {
         setAfter(await bench.phaseApply(before.token))
       } else if (action === 'undo' && after) {
@@ -511,38 +518,33 @@ export function Phasing({ snap, active = true, onBusy }: {
     <div className="ph-wrap" hidden={guide}>
       <header>
         <h1>{t('view.phasing')}</h1>
-        <Button ref={guideButton} size="sm" variant="ghost" aria-haspopup="dialog" disabled={!!run}
+        <Button ref={guideButton} size="sm" variant="ghost" aria-haspopup="dialog" disabled={busy}
           onClick={() => setGuide(true)}>{t('tour.guide')}</Button>
         {before && <span className="mono">{before.preset} · {t('midi.scene')} {'ABCDEFGH'[before.scene]}</span>}
         <span className="grow" />
         {live && <>
-          <label className="lvl-target"><span className="eyebrow">{t('msd.riff')}</span>
-            <select value={riff} disabled={!!run || !!after || !riffs} onChange={e => {
-              setRiff(e.target.value)
-              setBefore(null)
-              setError('')
-            }}>
-              {riffs?.recorded && <option value="">{t('lvl.tp.yourTake')}</option>}
-              {riffs?.riffs.map(r => <option value={r.name} key={r.name}>{r.name} · {r.seconds.toFixed(1)}s</option>)}
-            </select>
-          </label>
           {after ? <Button disabled={!!run} onClick={() => {
             if (after.kept) setFinishing(true)
             else { setBefore(null); setAfter(null) }
           }}>{t('ph.finish')}</Button> :
-            error && !riffs ? <Button onClick={() => { setError(''); setRetry(i => i + 1) }}>{t('midi.refresh')}</Button> :
-            <Button disabled={!!run || !riffs} variant={before && !before.measurementOnly ? 'ghost' : 'primary'}
+            <Button disabled={listening || unavailable} variant={before && !before.measurementOnly ? 'ghost' : 'primary'}
                     onClick={() => void perform('scan')}>{t(before ? 'ph.rescan' : 'ph.scan')}</Button>}
         </>}
       </header>
+      {live && active && !guide && !after && <>
+        <ReferenceRiff player={player} busy={busy || analyzing || loading} running={!!run || adding}
+          disabled={!!run || adding || tracking || unavailable || phase === 'stopping' || phase === 'restore'}
+          onPlay={() => playing || phase ? player.stop() : void player.play(undefined, player.position, player.dry)} />
+        {player.error && <p className="ph-error" role="alert">{player.error}</p>}
+      </>}
       {error && <p className="ph-error" role="alert">{error}</p>}
       {run || !live || !before ? <Process run={run} progress={progress} live={live} /> : <>
         {(before.layoutChanged || after?.layoutChanged) && <p className="ph-error" role="status">{t('ph.cores')}</p>}
         <div className="ph-grid">
           <Matrix before={before} after={after} />
           <div className="ph-side">
-            <Plan before={before} after={after} onRun={perform} />
-            <Recordings before={before} after={after} active={active && !finishing && !guide} />
+            <Plan before={before} after={after} onRun={perform} disabled={listening || unavailable} />
+            <Recordings before={before} after={after} active={active && !finishing && !guide && !listening} />
           </div>
         </div>
       </>}

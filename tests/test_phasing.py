@@ -1,4 +1,5 @@
 """Offline measurements and working-grid safety for Patchbay Phasing."""
+import base64
 import os
 import sys
 import threading
@@ -78,6 +79,19 @@ class Device:
                 m.ClearField('sidechain_source_flag')
             if value:
                 models[round(value * (len(models)+13))-14].sidechain_source_flag = True
+
+
+@unittest.skipIf(np is None, "Install the audio extra for signal tests")
+class ReferenceTests(unittest.TestCase):
+    def test_wav_uses_strongest_two_seconds_on_input_one(self):
+        left = np.zeros(3 * phasing.RATE, dtype="<f4")
+        left[phasing.RATE:] = .08
+        channels = [base64.b64encode(x).decode() for x in (left, -left)]
+        sample = phasing._stimulus({"channels": channels})
+        self.assertEqual(sample.shape, (2 * phasing.RATE,))
+        np.testing.assert_allclose(sample[240:-240], .08)
+        with self.assertRaises(ValueError):
+            phasing._stimulus({"channels": [base64.b64encode(np.array([np.nan], "<f4")).decode()]})
 
 
 @unittest.skipIf(np is None, "Install the audio extra for signal tests")

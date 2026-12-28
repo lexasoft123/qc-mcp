@@ -220,10 +220,14 @@ def _default_mixer(ch):
                     for p, value in zip(mixer.params, defaults)))
 
 
-def _stimulus(riff):
+def _stimulus(message):
     import numpy as np
 
-    data = riffs.render(riff) if riff else audio_io.load_wav(audio_io.DEFAULT_SAMPLE_PATH)[0][:, 0]
+    if "channels" in message:
+        data = audio_io.decode_di(message["channels"])[:, 0]
+    else:
+        riff = message["riff"]
+        data = riffs.render(riff) if riff else audio_io.load_wav(audio_io.DEFAULT_SAMPLE_PATH)[0][:, 0]
     # Use the same strongest two seconds on every pass, including after adjustment.
     size = 2 * RATE
     if len(data) < size:
@@ -544,7 +548,7 @@ class Phasing:
     def scan(self, message):
         self.token = None
         self.inserted = []
-        self.di = _stimulus(message['riff'])
+        self.di = _stimulus(message)
         self.pointer = require_active(self.qc)
         self.scene = self.qc._active_scene()
         bp = self._read()

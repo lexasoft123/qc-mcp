@@ -114,6 +114,34 @@ class CloudSamplerTests(unittest.TestCase):
             mock.start()
         self.audio = audio_io.play_and_record
 
+    def test_working_grid_preview_never_recalls_or_saves(self):
+        self.qc.read_message.return_value.is_dirty = True
+        self.grid.name = "Unsaved"
+        # Row 3's unmerged split is the only path to Out.
+        first, second, third, _ = self.grid.chains
+        first.out_portid = 16
+        second.in_portid = 1
+        third.split_control_points[0].mix = -1
+        before = deepcopy(self.grid)
+        self.audio.return_value = self.di, 48000
+        self.assertIn("audio", self.s.reamp(dict(self.msg, product_id=None)))
+        self.audio.return_value = self.di * 1e-5, 48000
+        with self.assertRaisesRegex(QCError, "No usable USB"):
+            self.s.reamp(dict(self.msg, product_id=None))
+        self.audio.side_effect = RuntimeError("interrupted")
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.s.reamp(dict(self.msg, product_id=None))
+        self.assertEqual(self.grid, before)
+        self.qc.recall_verified.assert_not_called()
+        self.qc.save_preset.assert_not_called()
+
+    def test_working_grid_preview_respects_leveling_recording(self):
+        recorder = audio_io.sampler()
+        with patch.object(recorder, "state", recorder.ARMED):
+            with self.assertRaisesRegex(QCError, "Stop recording"):
+                self.s.reamp(dict(self.msg, product_id=None))
+        self.qc.set_routing.assert_not_called()
+
     def test_di_facts_match_leveling_without_replacing_its_take(self):
         message = {"riff": "Chords · Strat"}
         di = cloud_sampler._stimulus(message)

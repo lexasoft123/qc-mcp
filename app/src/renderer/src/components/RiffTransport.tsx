@@ -33,6 +33,7 @@ const pos = (dbfs: number | null): number =>
 
 /** Presets decodes the same saved DIs for dry playback and also accepts temporary WAVs. */
 interface Reference {
+  placement: 'top' | 'bottom'
   tracks: Track[]
   index: number
   select: (index: number) => void
@@ -120,7 +121,7 @@ export function RiffTransport({
 
   const source = <>
     <span>{t('lvl.tp.source')}</span>
-    <LanguageSwitcher className="cs-picker" placement={reference ? 'top' : 'bottom'}
+    <LanguageSwitcher className="cs-picker" placement={reference?.placement ?? 'bottom'}
       aria-label={t('lvl.tp.source')} disabled={locked || input || (reference ? !track : !riffs)}
       value={reference ? String(reference.index) : riffs?.loaded ?? ''}
       options={reference

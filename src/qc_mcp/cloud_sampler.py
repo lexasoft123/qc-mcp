@@ -11,6 +11,7 @@ import time
 import uuid
 
 from . import audio_io, autolevel, catalog, directory, preset_grids, riffs, telemetry, transfer
+from .backend import BridgeError
 from .transport import QCError
 from . import cloud_auth, cloud_session, protocol as P
 
@@ -110,13 +111,18 @@ def _restore(qc, original, scene, target_id, baseline):
 def _grid(preset):
     # Full readbacks use array positions. Model.column is for incremental edits.
     lanes = []
-    for chain in preset.chains:
+    scene = preset.default_scene
+    for row, chain in enumerate(preset.chains):
         blocks = []
         for slot, model in enumerate(chain.models):
             if model.hash:
                 info = catalog.lookup(model.hash) or {}
                 block = {"slot": slot, "category": info.get("category_id"),
                          "name": telemetry.capture_name(model) or info.get("name") or str(model.hash)}
+                if row < len(preset.bypass) and slot < len(preset.bypass[row].colBypass):
+                    flags = preset.bypass[row].colBypass[slot].sceneBypass
+                    if 0 <= scene < 8 and len(flags) in (1, 8):
+                        block["bypassed"] = flags[0 if len(flags) == 1 else scene].bypass
                 capture = telemetry._capture_file(model)
                 if capture:
                     block["captureKey"] = capture[:64]
@@ -124,19 +130,9 @@ def _grid(preset):
         lanes.append({"input": chain.in_portid, "output": chain.out_portid, "blocks": blocks,
                       "splits": [[s.split, s.mix] for s in chain.split_control_points
                                  if (s.split, s.mix) != (-1, -1)]})
+    if any("bypassed" in b for lane in lanes for b in lane["blocks"]):
+        lanes[0]["scene"] = scene
     return lanes
-
-
-def _check_captures(grids, live):
-    # The capture library can change without a preset revision. Never cache the warning.
-    keys = {f["key"] for _, f in directory.iter_files(live or {}, "captures")}
-    for grid in grids:
-        for lane in grid:
-            for block in lane["blocks"]:
-                block.pop("unlistedCapture", None)  # Older cached layouts have no file key.
-                key = block.pop("captureKey", None)
-                if live and live.get("captures") and key and key not in keys:
-                    block["unlistedCapture"] = True
 
 
 def _downloads_snapshot(serial, entries=None):
@@ -180,9 +176,51 @@ class Sampler:
         self.live = None
         self.live_until = 0
         self.live_serial = None
+        self.factory_captures = None
         self.collect_at = float("inf")
         self.protected_until = {}
         self.audition = None
+
+    def _check_captures(self, grids, live):
+        # The fast Downloads scan omits factory files. Only look them up on a miss.
+        references = []
+        for grid in grids:
+            for lane in grid:
+                for block in lane["blocks"]:
+                    block.pop("unlistedCapture", None)
+                    key = block.pop("captureKey", None)
+                    if live and live.get("captures") and key:
+                        references.append((block, key))
+        if not references:
+            return
+
+        def devices(catalog):
+            # Folder entries can be key-only. Metadata lives in the library entry.
+            result = {}
+            for _, f in directory.iter_files(catalog, "captures"):
+                result[f["key"]] = f.get("device") or result.get(f["key"])
+            return result
+
+        known = devices(live)
+        if self.factory_captures is None and any(key not in known for _, key in references):
+            try:
+                catalog = self.qc.list_directory(strict=True, captures_only=True, quiet_ms=500, timeout_ms=12000)
+            except (QCError, BridgeError):
+                return  # An incomplete directory cannot prove a capture is missing.
+            factory = {f["key"] for folder, f in directory.iter_files(catalog, "captures") if folder.get("is_factory")}
+            if not factory or not any(f.get("is_downloads") for f in catalog["captures"]):
+                return
+            known = devices(catalog)
+            self.factory_captures = {key: known[key] for key in factory}
+            live["captures"] = [f for f in catalog["captures"] if not f.get("is_factory")]
+        factory = self.factory_captures or {}
+        for block, key in references:
+            if key not in factory and key not in known:
+                block["unlistedCapture"] = True
+            else:
+                device = known.get(key) or factory.get(key)
+                block["captureType"] = {1: "amp_head", 2: "amp_and_cab", 3: "amp_combo", 4: "cab",
+                                        5: "pedal", 6: "fuzz", 7: "compressor", 8: "overdrive"}.get(device, "default")
 
     def cleanup(self, message):
         # Pausing or changing DIs leaves the device queue idle, but the audition is still open.
@@ -261,10 +299,12 @@ class Sampler:
         if message.get("snapshot"):
             products = _downloads_snapshot(serial)
             preset_grids.attach(products, serial=serial)
-            _check_captures((p["grid"] for p in products if p.get("gridSource") == "qc"), None)
+            self._check_captures((p["grid"] for p in products if p.get("gridSource") == "qc"), None)
             return {"products": products}
         if (self.live is None or message.get("refresh") or serial != self.live_serial
                 or time.monotonic() >= self.live_until):
+            if serial != self.live_serial:
+                self.factory_captures = None
             previous = self.live if serial == self.live_serial else None
             self.live = None
             self.entries = {}
@@ -293,7 +333,7 @@ class Sampler:
             self.live_until = time.monotonic() + 60
         products = [dict(p) for p in self.entries.values()]
         preset_grids.attach(products, serial=serial)
-        _check_captures((p["grid"] for p in products if p.get("gridSource") == "qc"), self.live)
+        self._check_captures((p["grid"] for p in products if p.get("gridSource") == "qc"), self.live)
         return {"products": products}
 
     def _readback(self, key, preset):
@@ -301,7 +341,7 @@ class Sampler:
         serial = self.qc._cached_version().device_serial_number
         if serial:
             preset_grids.save(key, grid, self.entries[key].get("deviceDate"), serial=serial)
-        _check_captures([grid], self.live)
+        self._check_captures([grid], self.live)
         return grid
 
     def _prepare(self, key, message):

@@ -184,6 +184,24 @@ def test_preset_grid_preserves_positions_and_partial_splits():
         assert preset_grids.cloud_grid(details) is None
 
 
+def test_cloud_grid_uses_original_block_indices_for_the_default_scene():
+    from qc_mcp import preset_grids
+    details = {
+        "default_scene": 1, "scenes": [{"bypassed": [1]}, {"bypassed": [0]}],
+        "blocks": [{"name": "Tube", "model_id": "14000", "metadata": {"device_type": "pedal"},
+                    "position": {"row": 2, "column": 3}},
+                   {"name": "Gate", "model_id": "16001", "position": {"row": 0, "column": 0}}],
+    }
+    lanes = preset_grids.cloud_grid(details)
+    assert lanes[0]["scene"] == 1 and not lanes[0]["blocks"][0]["bypassed"]
+    tube = lanes[2]["blocks"][0]
+    assert tube["bypassed"] and tube["captureType"] == "pedal"
+    for bad in ([True], [2], [-1], None):
+        details["scenes"][1]["bypassed"] = bad
+        lanes = preset_grids.cloud_grid(details)
+        assert "scene" not in lanes[0] and "bypassed" not in lanes[2]["blocks"][0]
+
+
 def test_cached_grids_are_scoped_by_revision_and_device():
     from qc_mcp import preset_grids
     with tempfile.TemporaryDirectory() as root, patch.object(cloud_session, "default_session_path",

@@ -1805,7 +1805,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-chain { display: flex; gap: 6px; align-items: center; height: 32px; }
 .cs-chain em { font-style: normal; text-overflow: ellipsis; overflow: hidden; }
 .cs-chain:has(.cs-grid) { width: 100%; height: 100%; justify-content: flex-start; }
-.cs-grid { display: block; width: min(100%, 75px); height: 44px; }
+.cs-grid { display: block; width: min(100%, 84px); height: 44px; }
 .cs-details .cs-grid { width: 100%; height: auto; color: var(--sz-dim); margin: 10px 0; }
 .cs-name:hover, .cs-author:hover, .cs-chain:hover, .chosen .cs-name, .cs-actions .on { color: var(--sz-accent); }
 .cs-state { white-space: nowrap; line-height: 16px; }
@@ -1848,7 +1848,11 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; }
 .cs-panel h3 { font-size: 19px; line-height: 1.15; }
 .cs-meta { color: var(--sz-dim); margin-top: 4px; }
-.cs-panel .cs-grid { background: #101010; padding: 7px; border-radius: 9px; }
+.cs-diagram-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+.cs-diagram-heading > span + span { font-size: 11px; font-weight: 600; color: var(--sz-text); }
+.cs-panel .cs-grid { background: #000; padding: 6px; border-radius: 9px; }
+.cs-block small { color: var(--sz-dim); font-size: 11px; }
+.cs-block:has([data-bypassed]) span { color: var(--sz-dim); }
 .cs-lane { display: flex; gap: 12px; align-items: baseline; padding-block: 6px; border-top: 1px solid var(--sz-line); }
 .cs-lane > span { font: 11px var(--sz-font-mono); color: var(--sz-dim); }
 .cs-block { display: flex; align-items: center; gap: 9px; padding-block: 2px; line-height: 1.3; }

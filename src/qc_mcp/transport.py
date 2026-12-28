@@ -1608,7 +1608,7 @@ class QuadCortex:
 
     @_serialized
     def list_directory(self, timeout_ms=30000, quiet_ms=1500, *, strict=False, omit_factory_content=False,
-                       downloads_only=False):
+                       downloads_only=False, captures_only=False):
         """Send a File READ and collect the full stream of File UPDATE folder
         messages the device emits (presets, IRs, captures). Returns the structured
         catalog from directory.structure_directory(). Read-only. Works in BRIDGE
@@ -1619,8 +1619,10 @@ class QuadCortex:
         m = cls(action=P.ACTION["READ"])
         if omit_factory_content and "omit_factory_content" in cls.DESCRIPTOR.fields_by_name:
             m.omit_factory_content = True
-        if downloads_only:
-            m.type = 0
+        if downloads_only and captures_only:
+            raise ValueError("Choose one directory filter")
+        if downloads_only or captures_only:
+            m.type = 2 if captures_only else 0
         if "request_id" in [f.name for f in cls.DESCRIPTOR.fields]:
             m.request_id = self.next_request_id()
         # A buffered editor response can coincidentally use our next request ID.

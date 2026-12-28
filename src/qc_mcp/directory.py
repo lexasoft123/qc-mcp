@@ -47,6 +47,7 @@ def _file_dict(f, position):
         # i.e. which block plays it - V1 (14000) or V2 (14001). See capture_version().
         "file_version": getattr(f, "version", "") or "",
         "instrument": getattr(f, "instrument", 0),
+        **({"device": f.device} if getattr(f, "device", 0) else {}),
         "is_readonly": getattr(f, "is_readonly", False),
         "date_ms": getattr(f, "date_ms_since_epoch", 0),
         **({"tags": list(getattr(f, "tags", [])), "description": getattr(f, "description", "")}

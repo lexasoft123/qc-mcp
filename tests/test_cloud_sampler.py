@@ -406,7 +406,8 @@ class CloudSamplerTests(unittest.TestCase):
         for _ in range(QuadCortex.CAPTURE_FILE_NAME_PARAM + 1):
             capture.params.add()
         capture.params[-1].param_values.add(string_value="a" * 64 + "Studio amp")
-        self.s.live["captures"] = [{"files": []}]
+        self.s.live["captures"] = [{"is_downloads": True, "files": []},
+                                   {"is_factory": True, "files": [{"key": "b" * 64}]}]
         self.audio.return_value = self.di, 48000
         preview = self.s.reamp(self.msg)
         self.assert_restored()
@@ -557,6 +558,22 @@ class CloudSamplerTests(unittest.TestCase):
         with self.assertRaisesRegex(QCError, "unsaved"):
             self.s.open(self.msg)
         self.qc.recall_verified.assert_not_called()
+
+    def test_readback_uses_default_scene_and_preserves_unknown_bypass(self):
+        for _ in range(4):
+            lane = self.grid.bypass.add()
+            for _ in range(8):
+                lane.colBypass.add()
+        flags = self.grid.bypass[3].colBypass[7].sceneBypass
+        self.grid.default_scene = 6
+        self.assertNotIn("bypassed", cloud_sampler._grid(self.grid)[3]["blocks"][0])
+        for i in range(8):
+            flags.add(bypass=i == 6)
+        lanes = cloud_sampler._grid(self.grid)
+        self.assertEqual(lanes[0]["scene"], 6)
+        self.assertTrue(lanes[3]["blocks"][0]["bypassed"])
+        self.grid.default_scene = 0
+        self.assertFalse(cloud_sampler._grid(self.grid)[3]["blocks"][0]["bypassed"])
 
     def test_four_rows_and_usb_return(self):
         import soundfile as sf

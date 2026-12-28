@@ -32,8 +32,9 @@ local, remote = (f"10000000-0000-0000-0000-{i:012}" for i in (1, 2))
 products = {
     key: dict(name=name, productId=key, type="preset", authorUsername="guitarist",
               compatibility=["quad"], updated="2026-02-01T12:00:00Z", downloadState=state,
-              details={"scenes": [{"name": "Chorus"}],
-                       "blocks": [{"name": "Drive", "model_id": "6", "position": {"row": 2, "column": 4}}],
+              details={"default_scene": 0, "scenes": [{"name": "Chorus", "bypassed": [0]}],
+                       "blocks": [{"name": "Drive", "model_id": "14000", "metadata": {"device_type": "pedal"},
+                                   "position": {"row": 2, "column": 4}}],
                        "inputs": [{"text": "Input 1"}, {}, {"text": "Previous Row"}],
                        "outputs": [{"text": "Row 3"}] + [{"text": "Multiple Outputs"}] * 3,
                        "split_control_points": [{"chain": 0, "split": 7}, {"chain": 2, "split": 3, "mix": 4}]
@@ -150,7 +151,12 @@ class Device:
             self.grid.name = "Edited audition"
         return P.message_class(name)(action=P.ACTION["UPDATE"], is_dirty=edited or (root / "dirty").exists())
 
-    def list_directory(self, strict, omit_factory_content=False, downloads_only=False, timeout_ms=None):
+    def list_directory(self, strict, omit_factory_content=False, downloads_only=False, timeout_ms=None,
+                       captures_only=False, quiet_ms=None):
+        if captures_only:
+            assert strict and not omit_factory_content
+            return {"captures": [{"is_factory": True, "files": [{"key": "a" * 64}]},
+                                 {"is_downloads": True, "files": []}]}
         assert strict and omit_factory_content
         if (root / "transfer-started").exists() and not (root / "hold-transfer").exists():
             (root / "pending-transfer").unlink()

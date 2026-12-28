@@ -734,7 +734,16 @@ export interface CloudLane {
   input: number | string
   output: number | string
   splits: [number, number][]
-  blocks: { slot: number; category: number | null; name: string; unlistedCapture?: boolean }[]
+  /** Default scene for this diagram, stored on the first lane. */
+  scene?: number
+  blocks: {
+    slot: number
+    category: number | null
+    name: string
+    captureType?: string
+    bypassed?: boolean
+    unlistedCapture?: boolean
+  }[]
 }
 
 export interface CloudRevision {

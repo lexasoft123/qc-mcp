@@ -124,7 +124,7 @@ async function check(app, root) {
     const reads = () => fs.readFileSync(join(root, 'detail-reads'), 'utf8').trim().split('\n')
     for (const name of ['Studio clean', 'Stage drive']) {
       const lanes = row(name).locator('.cs-grid > g')
-      await lanes.nth(2).locator('svg[x="163"]').waitFor()
+      await lanes.nth(2).locator('svg[data-slot="4"]').waitFor()
       assert.equal(await lanes.count(), 4)
     }
     const routing = grid => grid.evaluate(svg => Array.from(svg.children, lane =>
@@ -136,10 +136,10 @@ async function check(app, root) {
         })
       })))
     // Pink Floyd Lead: tap after the amp, then split before slot 3 and mix after slot 4.
-    const lead = [[[[267, 0], [20, 44]]], [], [[[123, 0], [20, 44]], [[195, 0], [298, 44]]], []]
+    const lead = [[[[267, 0], [19, 40]]], [], [[[123, 0], [19, 40]], [[195, 0], [299, 40]]], []]
     assert.deepEqual(await routing(row('Studio clean').locator('.cs-grid')), lead)
     assert.deepEqual(await routing(row('Stage drive').locator('.cs-grid')),
-      [[[[15, 0], [20, 44]]], [], [[[303, 0], [298, 44]]], []])
+      [[[[15, 0], [19, 40]]], [], [[[303, 0], [299, 40]]], []])
     assert.deepEqual(reads().sort(), [local, remote])
     assert.equal(events(), '')
     console.log('PASS background Cloud diagrams with four rows and no recall, playback or queue')
@@ -230,14 +230,19 @@ async function check(app, root) {
     await button('Done').click()
     await sampler()
     assert.equal(await page.locator('.cs-row:not(.cs-head)').count(), 1)
-    await row('Studio clean').locator('.cs-grid > g').nth(2).locator('svg[x="163"]').waitFor()
+    await row('Studio clean').locator('.cs-grid > g').nth(2).locator('svg[data-slot="4"]').waitFor()
     assert.equal(reads().length, 2)
     await button('Studio clean').click()
     await row('Studio clean').getByText('Cloud updated').waitFor()
     assert.equal(events(), '')
     const diagram = page.locator('.cs-panel .cs-grid')
     assert.deepEqual(await routing(diagram), lead)
-    assert.deepEqual(await diagram.locator('text').allTextContents(), ['In 1', 'Row 3', 'Multi', 'Prev', 'Multi'])
+    const labels = await diagram.locator('text').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')))
+    assert.deepEqual(labels, ['In 1', 'Row 3', 'Multi Out', 'Prev. row', 'Multi Out', 'Multi Out'])
+    await page.locator('.cs-diagram-heading').getByText('Scene A').waitFor()
+    for (const g of [diagram, row('Studio clean').locator('.cs-grid')]) {
+      assert.equal(await g.locator('[data-capture="pedal"][data-bypassed]').count(), 1)
+    }
     console.log('PASS split and mixer routing, edge junctions and row handoff in both preset grids')
     console.log('PASS sign-in, discovery, selection and update date')
 
@@ -284,8 +289,8 @@ async function check(app, root) {
     assert.match(events(), new RegExp('recall ' + local + '\\nrecord [0-9]+\\nrecall Songs\\nscene 1'))
     assert.equal(await page.locator('.cs-panel .cs-grid > g').count(), 4)
     await page.getByText('Signal chain from this QC').waitFor()
-    assert.equal(await diagram.locator('text').filter({ hasText: 'Row 4' }).count(), 1)
-    assert.equal(await diagram.locator('g').nth(3).locator('text').first().textContent(), 'Prev')
+    assert.equal(await diagram.locator('text[aria-label="Row 4"]').count(), 1)
+    assert.equal(await diagram.locator('text[aria-label="Prev. row"]').count(), 1)
     assert.equal(await row('Studio clean').locator('.cs-grid > g').nth(2).locator('svg').count(), 0)
     assert.equal(await page.locator('.cs-lane').last().locator('.cs-block').count(), 1)
     assert.equal(await mainPlay.getAttribute('title'), 'Replay')
@@ -531,7 +536,7 @@ async function check(app, root) {
     await page.reload()
     await sampler()
     await row('Stage drive').getByText('Temporary').waitFor()
-    await row('Stage drive').locator('.cs-grid > g').last().locator('svg[x="271"]').waitFor()
+    await row('Stage drive').locator('.cs-grid > g').last().locator('svg[data-slot="7"]').waitFor()
     console.log('PASS QC readback supersedes Cloud diagram and survives reload')
     await review()
     await button('Remove').click()

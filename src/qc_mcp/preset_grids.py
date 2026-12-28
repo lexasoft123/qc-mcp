@@ -24,8 +24,18 @@ def cloud_grid(details):
 
     lanes = [{"input": port("inputs", i), "output": port("outputs", i),
               "blocks": [], "splits": []} for i in range(4)]
+    scene = details.get("default_scene")
+    scenes = details.get("scenes")
+    bypassed = None
+    if (type(scene) is int and isinstance(scenes, list) and 0 <= scene < min(8, len(scenes))
+            and isinstance(scenes[scene], dict)):
+        flags = scenes[scene].get("bypassed")
+        if isinstance(flags, list) and all(type(i) is int and 0 <= i < len(blocks) for i in flags):
+            bypassed = set(flags)
+            lanes[0]["scene"] = scene
     seen = set()
-    for block in blocks:
+    # Cloud indexes bypass by the original block order, before sorting into lanes.
+    for index, block in enumerate(blocks):
         if not isinstance(block, dict) or not isinstance(block.get("position"), dict):
             return None
         row, col = (block["position"].get(k) for k in ("row", "column"))
@@ -40,8 +50,16 @@ def cloud_grid(details):
             name = (info or {}).get("name")
         if not name:
             return None
-        lanes[row]["blocks"].append({"slot": col, "name": name[:150],
-                                    "category": (info or {}).get("category_id")})
+        item = {"slot": col, "name": name[:150], "category": (info or {}).get("category_id")}
+        if bypassed is not None:
+            item["bypassed"] = index in bypassed
+        if item["category"] in (14, 20) or block.get("category") == "neural_capture":
+            meta = block.get("metadata")
+            kind = meta.get("device_type") if isinstance(meta, dict) else None
+            if not isinstance(kind, str):
+                kind = str(block.get("glyph", "")).removeprefix("neural_capture_")
+            item["captureType"] = kind[:40]
+        lanes[row]["blocks"].append(item)
     for lane in lanes:
         lane["blocks"].sort(key=lambda block: block["slot"])
     splits = details.get("split_control_points") or []
@@ -118,7 +136,7 @@ def attach(products, *, serial=""):
                     if not local:
                         if revision:
                             p.setdefault("updated", revision)
-                        if time.time() - fetched >= 86400:
+                        if "scene" not in grid[0] or time.time() - fetched >= 86400:
                             p["gridStale"] = True
                     break
     except (OSError, sqlite3.Error):

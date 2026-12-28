@@ -90,7 +90,8 @@ export type Goal = 'connect' | 'disconnect' | 'show-app' | 'take-over'
 export function deviceIssue(s: Snapshot): Facts['deviceIssue'] {
   if (s.devices === null && s.checks.some((c) => c.id === 'venv' && c.status === 'ok')) return 'unavailable'
   if (s.prefs.deviceId && !s.device.present) return 'missing'
-  if (!s.prefs.deviceId && (s.devices?.length ?? 0) > 1 && !s.daemon.deviceId) return 'choose'
+  if (!s.prefs.deviceId && (s.devices?.length ?? 0) > 1 &&
+      (!s.daemon.deviceId || s.daemon.session === 'bridge')) return 'choose'
   return undefined
 }
 

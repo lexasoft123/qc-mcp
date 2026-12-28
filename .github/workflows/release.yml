@@ -279,12 +279,24 @@ jobs:
           # only someone handed the link installs one.
           PRE=(); case "$TAG" in *-*) PRE=(--prerelease);; esac
           NOTES="docs/release-notes/$TAG.md"
-          if [ -f "$NOTES" ]; then
-            tail -n +2 "$NOTES" > /tmp/relnotes-body.md
-            gh release create "$TAG" "${PRE[@]}" --title "$(head -n 1 "$NOTES")" --notes-file /tmp/relnotes-body.md 2>/dev/null || true
-          else
-            gh release create "$TAG" "${PRE[@]}" --title "$TAG" --notes "" 2>/dev/null || true
+          tail -n +2 "$NOTES" > /tmp/relnotes-body.md
+          gh release create "$TAG" "${PRE[@]}" --title "$(head -n 1 "$NOTES")" --notes-file /tmp/relnotes-body.md 2>/dev/null || gh release view "$TAG" --json id
+
+          # A duplicate upload can fail while the other job's PNG is still in flight.
+          POSTER="docs/release-notes/$TAG-poster.png"
+          if ! gh release upload "$TAG" "$POSTER" 2>/dev/null; then
+            for attempt in 1 2 3; do
+              if gh release download "$TAG" --pattern "$TAG-poster.png" --output - | git diff --no-index --quiet "$POSTER" -; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "::error::Release poster missing or different from $POSTER"
+                exit 1
+              fi
+              sleep 3
+            done
           fi
+
           # nullglob: each job only has its own platform's files
           shopt -s nullglob
           FILES=(app/dist/*.dmg app/dist/*.exe app/dist/*.blockmap)

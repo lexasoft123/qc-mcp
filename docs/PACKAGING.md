@@ -186,10 +186,24 @@ up inside a signed bundle. Bump both together.
    the same title, so they collide on `/Volumes/Patchbay` and `hdiutil detach`
    fails every retry. Do not merge them back into one command.
 3. Upload artifacts on every run.
-4. On a `v*` tag only, create the release and attach the dmg/exe, the
-   blockmaps, and `latest.yml`. A hyphenated tag (`v0.2.0-rc1`) is marked
-   prerelease. `docs/release-notes/<tag>.md` supplies the title (first line)
-   and body. This file is optional for prereleases.
+4. On a `v*` tag only, create the release and attach the poster, dmg/exe,
+   blockmaps and `latest.yml`. A hyphenated tag (`v0.2.0-rc1`) is marked
+   prerelease.
+
+Every GitHub release, including prereleases, needs a title on the first line
+of `docs/release-notes/<tag>.md`, an opening paragraph and the approved
+`docs/release-notes/<tag>-poster.png`. Explain the problem a player faces
+and what they can do about it before describing individual controls.
+Embed the poster once between that paragraph and the first section.
+Use the full tag including `v` in both URLs and describe the actual artwork.
+
+```html
+<a href="https://github.com/lexasoft123/qc-mcp/releases/download/TAG/TAG-poster.png"><img width="560" alt="Describe the release poster" src="https://github.com/lexasoft123/qc-mcp/releases/download/TAG/TAG-poster.png"></a>
+```
+
+After publication, open the public release page signed out. Check that the
+poster loads inline and opens at full resolution. Fix missing artwork or
+copy on the existing release without creating or moving a tag.
 
 For each stable tag, prepend the version and highlight IDs to
 `app/src/shared/releases.ts`. Add the titles and descriptions to both
@@ -208,7 +222,7 @@ the version in the bottom bar to preview. Check the smallest supported window
 in English and Simplified Chinese. If a major headline is below the fold,
 shorten or combine the preceding entries and preview again before tagging.
 The release workflow checks again after applying the tag and stops before
-packaging if stable notes are missing.
+packaging if the release notes, inline poster or matching PNG are missing.
 
 `latest.yml` is not optional decoration: it is the feed Patchbay's in-app
 updater reads on Windows, and a release published without it leaves every

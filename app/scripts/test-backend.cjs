@@ -223,6 +223,17 @@ async function main() {
   console.log('PASS backend compatibility probe and cached upgrade checks')
 
   assert.equal((await state.refresh()).device.model, null, 'do not choose the first of two units')
+  const { deviceIssue } = await load('../shared/session', { './i18n/index.js': { t: key => key } })
+  const bridge = state.getDaemon()
+  bridge.info = () => ({ state: 'running', session: 'bridge', deviceId: full.id })
+  assert.equal(deviceIssue(await state.refresh()), 'choose', 'a bridge cannot select between two QCs')
+  devices = [full]
+  assert.equal((await state.refresh()).device.present, true)
+  devices = [{ ...full, id: 'new-usb-entry' }]
+  assert.equal((await state.refresh()).device.present, false, 'retire a stale bridge even if USB never polled empty')
+  delete bridge.info
+  assert.equal((await state.refresh()).device.present, true, 'the new connection is visible after retirement')
+  devices = [full, mini]
   state.updatePrefs({ deviceId: 'mini' })
   assert.equal((await state.refresh()).device.model, mini.model)
   assert.equal(state.getDaemon().target, 'mini')

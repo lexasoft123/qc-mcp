@@ -130,13 +130,14 @@ lane. Params (display): `SOURCE` (0–44 — picks the tap), `BLEND` 0–100 %, 
 
 ## 3. I/O and stereo
 - Output "Multi Out" (`out_port=19`) is this device's main out — leave it unless told.
-- **Stereo comes from panning the lanes**, not from the output alone. Two places to pan:
-  - **Lane Output Control** — params `VOLUME=0, PAN=1, MUTE=2, SOLO=3` (PAN 0.0=hard L,
-    0.5=center, 1.0=hard R). Use `set_lane_output(row, pan=…, volume=…)`.
-  - **Splitter / mixer blocks** — these also carry a pan/balance param, so you can
-    position the branches at the split/merge instead of (or with) the lane output.
-  Pan the **branch** amp lanes (e.g. one left, one right) and leave the **main/output
-  row centered** — panning the output row pans the whole mix. "Not 100%" → ~0.3 / 0.7.
+- **Merged branches** (`mix_col >= 0`). For two amps sharing one input, put the
+  gate before the split, an amp and cab on each path, then shared stereo effects
+  after the merge. For a split on row 0, `set_mixer(row=0, pan_a=0.3, pan_b=0.7)`
+  pans the main path left and the branch right. Keep the final output centered.
+  Splitter balance controls how much signal enters each path.
+- **Independent lane outputs**. Pan each with `set_lane_output(row, pan=…, volume=…)`.
+  Lane Output Control uses `VOLUME=0, PAN=1, MUTE=2, SOLO=3`. Both mixer and
+  lane pans use 0.0 for hard left, 0.5 for center and 1.0 for hard right.
 - Mono (M) cabs + a stereo (ST) reverb is a cheap way to get width; ST cabs cost ~2×.
 - **Gain-staging — don't clip the sum.** Parallel lanes **add** at the mixer, so N amps
   each at unity overloads the output. **Reduce each parallel lane's output volume** (Lane
@@ -224,8 +225,8 @@ ad-hoc scripts for device control. The full toolbox:
   `param_indices`. `build_preset` block parameters use display units.
 - **Routing / stereo:** `set_lane_routing(row, in_portid, out_portid)`,
   `set_lane_output(row, pan, volume, mute, solo)`, `set_lane_output_scenes(row, values_db)`,
-  `set_splitter_balance(row, balance)`, `add_split` (splits are also set via
-  `build_preset`'s `splitter`).
+  `set_mixer(row, pan_a=…, pan_b=…)`, `set_splitter_balance(row, balance)`,
+  `add_split` (splits are also set via `build_preset`'s `splitter`).
 - **Scenes:** `set_parameter_scenes(row, column, param_index, values, device_hash=hash)`
   uses display units with the hash and wire values without it. It confirms each
   scene switch before writing. `set_block_bypass(row, column, bypassed, scenes=[…])`

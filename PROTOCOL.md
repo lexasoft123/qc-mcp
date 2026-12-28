@@ -463,6 +463,9 @@ MCP `get_io_settings`.
   the IOKit transport) + `QuadCortex(bridge=True)` (no handshake/heartbeat — the app
   provides them). Launch with `interceptor/run-bridge.sh`; enable in the server with
   `QC_BRIDGE=1`.
+- **Keep the app's session intact.** A second Version READ can break Downloads.
+  Use the cached startup identity and check the connection with a preset position
+  read. See the [macOS Downloads crash investigation](docs/BRIDGE-CRASHES.md).
 - Use one reader for the macOS output FIFO. Additional clients should attach to
   the daemon. A second raw reader can take individual reports from the first.
   The bridge checks for an existing reader at open time. This check cannot

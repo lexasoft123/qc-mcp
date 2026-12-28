@@ -14,12 +14,13 @@ line falls where it does.
 | Private CoreAudio backend (macOS, universal) | ✅ | |
 | Native Windows MIDI helper (x64) | ✅ | Built during Windows packaging |
 | **Python interpreter** | ❌ | uv downloads CPython 3.12 x64 on Windows and 3.15 on macOS |
-| **`.venv` + dependencies** | ❌ | `uv venv` and an editable install with `[audio,midi]` on macOS or `[midi]` on Windows |
+| **`.venv` + dependencies** | ❌ | `uv venv` and an editable install with `[audio,midi]` on macOS and Windows |
 | `interpose.dylib` + the instrumented Cortex Control | ❌ | `interceptor/build.sh` (macOS) |
 
 Roughly: **~110 MB installer**, of which Electron is the bulk and uv is ~40 MB.
-First run adds the interpreter and a virtual environment. The macOS environment
-includes the numerical and audio libraries used by Leveling.
+First run adds the interpreter and a virtual environment including the numerical
+and audio libraries used by Leveling. Windows USB audio also requires the
+[Neural DSP ASIO driver](WINDOWS.md#patchbay-usb-audio).
 
 Windows packaging requires Visual Studio C++ Build Tools and Windows SDK
 26100 or newer. The packaging hook checks the Microsoft SDK archive and WinMD

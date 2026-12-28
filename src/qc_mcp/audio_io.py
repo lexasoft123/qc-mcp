@@ -1,4 +1,4 @@
-"""CoreAudio capture/playback for the Quad Cortex, plus the looper-style sampler.
+"""USB audio capture/playback for the Quad Cortex, plus the looper-style sampler.
 
 Everything here is device-facing; the maths lives in `loudness.py`. Imports of
 `sounddevice` are lazy so the MCP server still runs without the audio extra.
@@ -29,6 +29,8 @@ import sys
 from .loudness import AudioDepsMissing
 
 QC_NAME_HINT = "Quad Cortex"
+WINDOWS_AUDIO_HINT = ("Quad Cortex ASIO audio is unavailable. Connect the QC over USB, "
+                      "install the Neural DSP driver for your model and restart the app.")
 QC_RATE = 48000                    # fixed; the QC runs at 48 kHz only
 DEFAULT_MEASURE_CHANNELS = (5, 6)  # grid USB output blocks, free of the output stage
 DEFAULT_REAMP_CHANNELS = (5, 6)    # -> grid USB Input 5/6, lane in_portid 12
@@ -42,6 +44,9 @@ def _sd():
         if sys.platform == "darwin" and os.path.isdir(os.path.join(os.path.dirname(__file__), "_coreaudio")):
             from . import _coreaudio as sd
         else:
+            if sys.platform == "win32":
+                # sounddevice chooses its PortAudio DLL at import time.
+                os.environ.setdefault("SD_ENABLE_ASIO", "1")
             import sounddevice as sd
         return sd
     except ImportError as e:
@@ -59,17 +64,26 @@ def _np():
 
 
 def list_devices():
-    """Every CoreAudio device, flagging the Quad Cortex."""
+    """List every audio endpoint, flagging the QC interface with the USB channel map."""
     sd = _sd()
+    apis = sd.query_hostapis() if sys.platform == "win32" else None
     out = []
     for i, d in enumerate(sd.query_devices()):
+        name = d["name"].lower()
+        is_qc = QC_NAME_HINT.lower() in name
+        if apis is not None:
+            # Windows repeats stereo pairs across APIs. Only ASIO preserves USB 1–8.
+            # Before driver 5.74 the QC registered as NeuralDSP USB Audio Device.
+            is_qc = ((is_qc or name == "neuraldsp usb audio device")
+                     and apis[d["hostapi"]]["name"] == "ASIO"
+                     and d["max_input_channels"] >= 8 and d["max_output_channels"] >= 8)
         out.append({
             "index": i,
             "name": d["name"],
             "inputs": int(d["max_input_channels"]),
             "outputs": int(d["max_output_channels"]),
             "default_rate": int(d["default_samplerate"]),
-            "is_quad_cortex": QC_NAME_HINT.lower() in d["name"].lower(),
+            "is_quad_cortex": is_qc,
         })
     return out
 
@@ -92,27 +106,28 @@ def find_device(name_hint=QC_NAME_HINT, *, device_id=None):
     Never cache the index: it shifts as other audio devices come and go, and writing
     audio to the wrong index is exactly the failure that makes noise in someone's room.
     """
-    sd = _sd()
     hint = (name_hint or QC_NAME_HINT).lower()
-    matches = [(i, d) for i, d in enumerate(sd.query_devices())
-               if hint in d["name"].lower()]
+    if hint == QC_NAME_HINT.lower():
+        matches = [d for d in list_devices() if d["is_quad_cortex"]]
+        if not matches and sys.platform == "win32":
+            raise RuntimeError(WINDOWS_AUDIO_HINT)
+    else:
+        matches = [d for d in list_devices() if hint in d["name"].lower()]
     if not matches:
         raise RuntimeError(
             "no audio device matching %r. Connect the Quad Cortex over USB and check "
             "it appears in Audio MIDI Setup." % name_hint)
     if len(matches) > 1:
         raise RuntimeError("%r matches %d devices: %s — be more specific"
-                           % (name_hint, len(matches), [d["name"] for _i, d in matches]))
-    idx, dev = matches[0]
-    is_quad_cortex = QC_NAME_HINT.lower() in dev["name"].lower()
-    if device_id is not None and not is_quad_cortex:
-        raise RuntimeError("the selected audio interface is not a Quad Cortex")
-    if is_quad_cortex:
+                           % (name_hint, len(matches), [d["name"] for d in matches]))
+    dev = matches[0]
+    if dev.pop("is_quad_cortex"):
         require_unambiguous(device_id)
-    return {"index": idx, "name": dev["name"],
-            "inputs": int(dev["max_input_channels"]),
-            "outputs": int(dev["max_output_channels"]),
-            "default_rate": int(dev["default_samplerate"])}
+    elif QC_NAME_HINT.lower() in dev["name"].lower():
+        raise RuntimeError(WINDOWS_AUDIO_HINT)
+    elif device_id is not None:
+        raise RuntimeError("the selected audio interface is not a Quad Cortex")
+    return dev
 
 
 def _check_channels(device, in_channels=None, out_channels=None):

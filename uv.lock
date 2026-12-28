@@ -10859,7 +10859,7 @@ requires-dist = [
     { name = "python-rtmidi", marker = "extra == 're'", specifier = ">=1.5" },
     { name = "pyusb", marker = "extra == 're'", specifier = ">=1.2" },
     { name = "scipy", marker = "extra == 'audio'", specifier = ">=1.11" },
-    { name = "sounddevice", marker = "extra == 'audio'", specifier = ">=0.5" },
+    { name = "sounddevice", marker = "extra == 'audio'", specifier = ">=0.5.1" },
     { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.12" },
 ]
 provides-extras = ["midi", "re", "gui", "audio"]

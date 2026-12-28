@@ -34,6 +34,14 @@ the escaped backslashes JSON requires):
 { "mcpServers": { "quad-cortex": { "command": "C:\\path\\to\\qc-mcp\\.venv\\Scripts\\qc-mcp.exe" } } }
 ```
 
+## Patchbay USB audio
+
+For preset auditioning, Leveling and Phasing, install the
+[Neural DSP Windows driver](https://neuraldsp.com/downloads) for your Quad Cortex
+or Quad Cortex mini, connect it over USB and restart Patchbay. Patchbay uses
+the eight-channel ASIO interface. The stereo pairs shown in Windows Sound
+settings belong to the same unit and can stay enabled.
+
 ## Patchbay leveling
 
 Open **Leveling** to preview the four Strat and Les Paul pairs and five synthetic

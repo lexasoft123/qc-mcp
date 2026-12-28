@@ -34,7 +34,7 @@ gui = ["pyobjc>=10; sys_platform == 'darwin'"]
 audio = [
     "numpy>=1.26",
     "scipy>=1.11",
-    "sounddevice>=0.5",
+    "sounddevice>=0.5.1",  # Windows wheels support SD_ENABLE_ASIO
     "soundfile>=0.12",
     "pyloudnorm>=0.1.1",
     "mosqito>=1.2",

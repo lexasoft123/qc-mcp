@@ -600,6 +600,57 @@ class CloudSamplerTests(unittest.TestCase):
         self.assertEqual(self.qc.set_routing.call_count, 2)
 
 
+class WindowsAudioTests(unittest.TestCase):
+    def setUp(self):
+        windows = patch.object(audio_io, "sys", platform="win32")
+        sound = patch.object(audio_io, "_sd")
+        usb = patch("qc_mcp.backend.list_devices", return_value=[{"device_id": "qc"}])
+        for mock in (windows, sound, usb):
+            self.addCleanup(mock.stop)
+        windows.start()
+        self.sd = sound.start().return_value
+        self.usb = usb.start()
+        self.sd.query_hostapis.return_value = [{"name": "MME"}, {"name": "ASIO"}]
+        self.pairs = [
+            dict(name=f"Quad Cortex ({ch}+{ch + 1})", hostapi=0, default_samplerate=48000,
+                 max_input_channels=inputs, max_output_channels=2 - inputs)
+            for _ in range(4) for inputs in (0, 2) for ch in (1, 3, 5, 7)]
+        self.asio = dict(name="NeuralDSP Quad Cortex", hostapi=1, default_samplerate=48000,
+                         max_input_channels=8, max_output_channels=8)
+
+    def test_split_pairs_never_receive_the_riff(self):
+        self.sd.query_devices.return_value = self.pairs + [dict(self.asio, name="Unrelated ASIO")]
+        with self.assertRaisesRegex(RuntimeError, "ASIO"):
+            audio_io.play_and_record([0.1], device_id="qc")
+        self.sd.playrec.assert_not_called()
+
+    def test_preview_and_inventory_use_the_same_multichannel_device(self):
+        others = self.pairs + [dict(self.asio, hostapi=0), dict(self.asio, max_input_channels=2),
+                               dict(self.asio, max_output_channels=2)]
+        index = len(others)
+        for name in ("NeuralDSP Quad Cortex", "NeuralDSP Quad Cortex mini", "NeuralDSP USB Audio Device"):
+            with self.subTest(name=name):
+                device = dict(self.asio, name=name)
+                self.sd.query_devices.return_value = others + [device]
+                audio_io.play_and_record([0.1], device_id="qc")
+                args = self.sd.playrec.call_args.kwargs
+                self.assertEqual(args["device"], (index, index))
+                self.assertEqual(args["output_mapping"], [5, 6])
+                self.assertEqual(args["input_mapping"], [5, 6])
+                self.assertEqual([d["index"] for d in audio_io.list_devices() if d["is_quad_cortex"]], [index])
+                self.sd.query_devices.return_value = [device] + others
+                self.assertEqual(audio_io.find_device(device_id="qc")["index"], 0)
+
+    def test_refuse_ambiguous_audio_or_physical_devices(self):
+        self.sd.query_devices.return_value = self.pairs + [self.asio, self.asio]
+        with self.assertRaisesRegex(RuntimeError, "matches 2 devices"):
+            audio_io.find_device(device_id="qc")
+        self.sd.query_devices.return_value = self.pairs + [self.asio]
+        self.usb.return_value.append({"device_id": "mini"})
+        with self.assertRaisesRegex(RuntimeError, "single connected"):
+            audio_io.find_device(device_id="qc")
+
+
 class LiveAudioTests(unittest.TestCase):
     def test_monitor_uses_only_grid_ports_and_streams_each_frame_once(self):
         import numpy as np

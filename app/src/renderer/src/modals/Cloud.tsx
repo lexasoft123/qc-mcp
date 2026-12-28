@@ -11,7 +11,8 @@ export function Cloud({ status, onStatus, onClose }: {
 }): React.JSX.Element {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [savePassword, setSavePassword] = useState(false)
+  const [saveChoice, setSaveChoice] = useState<boolean>()
+  const savePassword = saveChoice ?? !status?.passwordSaved
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -43,7 +44,7 @@ export function Cloud({ status, onStatus, onClose }: {
       const result = await window.patchbay.cloudForgetPassword()
       if (result.error) setError(result.error)
       else {
-        setSavePassword(false)
+        setSaveChoice(false)
         onStatus({ ...status, passwordSaved: false })
       }
     } catch {
@@ -62,7 +63,7 @@ export function Cloud({ status, onStatus, onClose }: {
     setError('')
     try {
       const result = await window.patchbay.cloudLogout()
-      setSavePassword(false)
+      setSaveChoice(undefined)
       onStatus(result)
       setError(result.error ?? '')
     } catch {
@@ -115,7 +116,7 @@ export function Cloud({ status, onStatus, onClose }: {
             </div>
             <div className="cloud-storage">
               <label><input type="checkbox" checked={savePassword} disabled={busy}
-                onChange={event => setSavePassword(event.target.checked)} />
+                onChange={event => setSaveChoice(event.target.checked)} />
                 {t(status.passwordSaved ? 'cloud.replace' : 'cloud.remember')}</label>
               <p>{t(status.passwordSaved ? 'cloud.paused' : 'cloud.storage')}</p>
               {forgetButton}

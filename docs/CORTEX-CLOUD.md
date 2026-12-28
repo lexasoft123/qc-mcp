@@ -152,8 +152,10 @@ Patchbay keeps your encrypted session between restarts even when password
 saving is off. It reuses that session and renews expired access tokens while the
 refresh credential remains valid. A temporary outage leaves the session in place.
 
-**Save password and sign in automatically** is off by default. After a successful
-sign-in, this option saves one login on this computer. Patchbay verifies your
+**Save password and sign in automatically** is checked by default in Patchbay.
+Uncheck it to save only the session. After a successful sign-in, Patchbay can
+store one login on this computer. Replacing an existing password requires
+checking **Replace saved password and sign in automatically**. Patchbay verifies your
 session first, then uses the saved password if the session is missing or expired.
 The saved password stays in the backend. A rejected login stops automatic
 attempts for this run. **Sign out** clears the session and pauses automatic

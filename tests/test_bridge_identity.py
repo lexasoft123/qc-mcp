@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'src'))
 from qc_mcp import protocol as P
 from qc_mcp.backend import BridgeError
-from qc_mcp.daemon import SocketTransport
+from qc_mcp.daemon import Daemon, SocketTransport
 from qc_mcp.transport import QuadCortex, QCError
 
 
@@ -111,6 +111,22 @@ class IdentityTests(unittest.TestCase):
             cache.unlink()
             with self.assertRaises(BridgeError):
                 io.cached_version(timeout=0)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'POSIX bridge is macOS-only')
+    def test_status_tracks_original_bridge_usb_entry_across_quick_replug(self):
+        from qc_mcp.bridge import FifoBridge
+        io = FifoBridge()
+        with patch('qc_mcp.transport.open_bridge', return_value=io):
+            qc = QuadCortex(bridge=True)
+        daemon = Daemon(qc, 'unused', mode='bridge')
+        with patch('qc_mcp.bridge.list_devices', return_value=[{'device_id': 'usb:old'}]) as devices:
+            io._check_device()
+            self.assertEqual(daemon.status()['device_id'], 'usb:old')
+            self.assertIsNone(qc.device_id)  # No direct-mode pin for attached clients.
+            devices.return_value = [{'device_id': 'usb:new'}]
+            with self.assertRaisesRegex(BridgeError, 'device changed'):
+                io.set_report(2, bytes(128), include_id=True)
+            self.assertEqual(daemon.status()['device_id'], 'usb:old')
 
     @unittest.skipUnless(sys.platform == 'darwin', 'POSIX bridge is macOS-only')
     def test_second_reader_cannot_steal_device_replies(self):

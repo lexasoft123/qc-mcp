@@ -201,11 +201,9 @@ Telegram allows **1024 characters on a photo caption**; aim well under. Shape:
 ```
 🎸 Patchbay v<version> — <the tagline, lowercased into a sentence>
 
-<what you can now do, one short paragraph — the guitarist's action, not the feature>
+<the problem a guitarist hears or runs into, and how the main feature helps>
 
-<the annoyance that stopped, one line>
-
-<one smaller change worth knowing, one line>
+<the next major problem solved, with a concrete way to try it>
 
 macOS · Windows · <verified devices and CorOS versions>
 ⬇ [Windows](<exe url>) · [Mac — Apple silicon](<arm64 dmg>) · [Mac — Intel](<x64 dmg>) · [all builds](<releases/latest>)
@@ -249,5 +247,8 @@ node .claude/skills/release-poster/scripts/make-post-kit.cjs \
 ```
 
 Deliver the local HTML with the poster. Keep the kit, drafts and reference
-files out of git. For a release asset, copy only the approved poster to
-`docs/release-notes/v<version>-poster.png`. Publish only when requested.
+files out of git. Every GitHub release needs its approved poster in
+`docs/release-notes/v<version>-poster.png` and embedded after the opening
+paragraph of the matching notes. Use the linked image format in
+[Packaging](../../../docs/PACKAGING.md#releasing). Publish only when requested
+and verify the poster renders on the public release page.

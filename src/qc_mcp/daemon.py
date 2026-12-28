@@ -308,7 +308,9 @@ class Daemon:
             "uptime": round(time.time() - self._started, 1),
             "mode": self.mode,
             "firmware": self.qc.firmware,
-            "device_id": getattr(self.qc, "device_id", None),
+            # Patchbay polls this ID to retire a stale bridge after a fast USB replug.
+            # Keep hello unchanged: attached clients must not pin a bridge as a direct device.
+            "device_id": getattr(self.qc, "device_id", None) or getattr(self.qc.io, "bridge_device_id", None),
             "socket": self.path,
             "pid": os.getpid(),
         }

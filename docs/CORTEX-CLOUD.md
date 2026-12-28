@@ -20,14 +20,26 @@ starts playback, downloads a preset or switches your QC.
 
 **On QC** lists the connected unit’s synced
 Downloads even when signed out. Sign in for **Cloud**, where you can browse,
-search by preset or `@creator`, and press Play. A green dot means the
-Cloud ID appears in this QC’s Downloads. Account history and pending downloads
+search by preset, `@creator` or `#tag`, and press Play. Popular is the default.
+Use Newest, Name or Author to change the order across all matches. The header
+shows the Cloud total. Scroll for more results. Patchbay loads 50 at a time
+and prefetches the next 50. If Cloud stops serving deep results, narrow the
+search. The tag menu suggests tags from loaded presets and filters the whole
+search. Type a hashtag to search for other tags, or combine a creator and
+tag with `@NeuralDSP #clean`.
+
+Star a preset to save it on this computer. The toolbar star filters favorites
+across pages and sessions. Favorites use locally saved names, authors, tags,
+dates and download counts. They are shared by accounts on this computer
+using the same OS profile.
+
+A green dot means the Cloud ID appears in this QC’s Downloads. Account history and pending downloads
 are separate. When available, **Cloud updated** compares the Cloud product’s
 update time to the QC file timestamp at second precision. Metadata edits can
 also change that date. Open the details panel to check an individual QC copy.
 
 When signed in, Patchbay reads signal chains in the background for Downloads
-and the current Cloud results page. Browsing never recalls a preset. The
+and the Cloud rows near the viewport. Browsing never recalls a preset. The
 four-row diagram uses block positions and split points from Cortex Cloud.
 If the Cloud version is newer, its layout may differ from the downloaded copy.
 The details panel identifies the source. After you open or preview a preset,
@@ -49,8 +61,9 @@ For a missing preset, Play automatically starts a QC sync. The QC processes
 If the wait times out, check QC Wi-Fi and the Cloud account, then press Play
 again to resume.
 
-Turn on **Live** to play your guitar. Click a preset name, signal chain or row
-to open it on the QC with its own routing. Missing Cloud presets download
+Save your edits first. Turning on **Live** opens the highlighted preset
+on the QC immediately so you can play your guitar through it. Click another
+preset name, signal chain or row to switch. Missing Cloud presets download
 temporarily without a prompt and sync all pending presets, including updates.
 The preset stays active until you switch away. The Play button still auditions
 the DI.
@@ -60,7 +73,9 @@ or **double-click** to open on the QC. Use **Queue download** for copies you
 want to keep.
 
 Temporary copies stay on the QC for the entire Presets session. Pause,
-change DIs or record a new one without syncing again. Choose **Keep** under
+change DIs or record a new one without syncing again. Click the download
+arrow beside a temporary preset to keep the existing copy in QC Downloads
+without another transfer. You can also choose **Keep** under
 **Preview downloads** to save one permanently or **Remove** to delete it now.
 Patchbay queues temporary copies for background cleanup. It waits at least
 30 seconds after leaving Presets, Leveling, Phasing or MIDI and processes one file at
@@ -225,7 +240,7 @@ Expand a result to view its metadata. Preset details include compatibility, bloc
 and named scenes when Cortex Cloud provides them. Search works without
 opening Cortex Control or connecting a Quad Cortex.
 
-Patchbay displays 10 results per page. MCP search pages start at **0** and
+Patchbay loads batches of 50 presets or pages of 10 captures. MCP search pages start at **0** and
 default to 20 results, with 50 at most: Cortex Cloud refuses more.
 
 ```python

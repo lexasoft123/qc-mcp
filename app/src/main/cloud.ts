@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { CloudCategory, CloudPresetDetails, CloudProductPage, CloudRequestError, CloudStatus, Paths } from '../shared/types.js'
+import type { CloudCategory, CloudSort, CloudPresetDetails, CloudProductPage, CloudRequestError, CloudStatus, Paths } from '../shared/types.js'
 import { exists } from './util.js'
 
 type Action = 'resume' | 'status' | 'login' | 'logout'
@@ -27,10 +27,13 @@ export async function forgetCloudPassword(paths: Paths): Promise<{ error?: strin
   return result.forgotten === true ? {} : requestError(result, 'Could not forget the saved password.')
 }
 
-export async function searchCloud(paths: Paths, category: CloudCategory, query: string, page: number): Promise<CloudProductPage> {
-  const result = await runCloud(paths, ['search', '--json', '--category=' + category, '--query=' + query, '--page=' + page])
+export async function searchCloud(paths: Paths, category: CloudCategory, query: string, page: number, sort: CloudSort = 'popular', tag = ''): Promise<CloudProductPage> {
+  const args = ['search', '--json', '--category=' + category, '--query=' + query, '--page=' + page]
+  if (category === 'presets') args.push('--sort=' + sort, '--tag=' + tag)
+  const result = await runCloud(paths, args)
   if (Array.isArray(result.products) && typeof result.hasNext === 'boolean') {
-    return { products: result.products, hasNext: result.hasNext }
+    const total = typeof result.total === 'number' && Number.isSafeInteger(result.total) && result.total >= 0 ? result.total : undefined
+    return { products: result.products, hasNext: result.hasNext, total }
   }
   return requestError(result, 'Cortex Cloud returned an unexpected search response.')
 }
@@ -93,7 +96,7 @@ function runCloud(paths: Paths, args: string[], input?: object): Promise<Record<
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (data: string) => {
       out += data
-      if (out.length > 262144) {
+      if (out.length > (args.includes('--category=presets') ? 2097152 : 262144)) {
         child.kill()
         finish({ error: 'Cortex Cloud returned an unexpected response.' })
       }

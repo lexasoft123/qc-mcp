@@ -27,7 +27,7 @@ const api: Api = {
   midiEdit: edit => ipcRenderer.invoke('midi:edit', edit),
   midiApply: (session, expected, changes, confirm) =>
     ipcRenderer.invoke('midi:apply', session, expected, changes, confirm),
-  cloudSearch: (category, query, page) => ipcRenderer.invoke('cloud:search', category, query, page) as Promise<CloudProductPage>,
+  cloudSearch: (category, query, page, sort, tag) => ipcRenderer.invoke('cloud:search', category, query, page, sort, tag) as Promise<CloudProductPage>,
   cloudQueue: id => ipcRenderer.invoke('cloud:queue', id),
   cloudCleanup: enabled => ipcRenderer.invoke('cloud:cleanup', enabled),
   cloudDownloads: refresh => ipcRenderer.invoke('cloud:downloads', refresh),

@@ -582,7 +582,7 @@ export interface Api {
   midiFoot(session: string): Promise<FootState>
   midiEdit(edit: FootEdit): Promise<{ current: MidiSlot }>
   midiApply(session: string, expected: MidiSettings, changes: Partial<MidiSettings>, confirm: true): Promise<{ settings: MidiSettings }>
-  cloudSearch(category: CloudCategory, query: string, page: number): Promise<CloudProductPage>
+  cloudSearch(category: CloudCategory, query: string, page: number, sort?: CloudSort, tag?: string): Promise<CloudProductPage>
   cloudQueue(productId: string): Promise<{ queued: true } | CloudRequestError>
   cloudCleanup(enabled: boolean): Promise<void>
   cloudDownloads(refresh: boolean | 'snapshot'): Promise<CloudProduct[]>
@@ -725,6 +725,7 @@ export interface CloudStatus {
 }
 
 
+export type CloudSort = 'popular' | 'recent' | 'name' | 'author'
 export type CloudCategory = 'captures' | 'presets'
 
 export interface CloudLane {
@@ -762,5 +763,5 @@ export interface CloudProduct extends CloudRevision {
 }
 
 export type CloudRequestError = { error: string; signInRequired?: boolean; rateLimited?: boolean }
-export type CloudProductPage = { products: CloudProduct[]; hasNext: boolean } | CloudRequestError
+export type CloudProductPage = { products: CloudProduct[]; hasNext: boolean; total?: number } | CloudRequestError
 export type CloudPresetDetails = CloudRevision & { compatibility: string[]; blocks: string[]; scenes: string[]; grid?: CloudLane[] } | CloudRequestError

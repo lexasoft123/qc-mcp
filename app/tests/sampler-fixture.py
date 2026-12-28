@@ -64,11 +64,29 @@ class Cloud:
         if category == "captures":
             return {"data": [{"productId": "fixture", "name": "Studio amp", "description": "Bright clean"}]}
         assert category == "presets"
+        if query.startswith("scrolltest"):
+            page = opts["page"]
+            assert opts["size"] == 50
+            with (root / "pages").open("a") as out:
+                print(query, opts["sort"], page, file=out)
+            if query == "scrolltest retry" and page == 1 and not (root / "retry").exists():
+                (root / "retry").touch()
+                raise cloud_auth.CloudError("Temporary failure")
+            if query == "scrolltest repeat" and page == 1:
+                page = 0
+            if query == "scrolltest slow":
+                time.sleep(1.2)
+            total = 3 if "#clean" in query else 115
+            rows = [dict(productId=f"20000000-0000-0000-0000-{i:012}", name=f"{query} {i}",
+                         tags=["clean"] if i < 3 else ["drive"]) for i in range(page * 50, min(total, (page + 1) * 50))]
+            return {"data": rows, "numberOfPages": (total + 49) // 50, "numberOfResults": total}
         return {"data": [p for p in products.values() if query.lower() in p["name"].lower()
                          and opts.get("username", p["authorUsername"]) == p["authorUsername"]], "numberOfPages": 1}
 
     def product(self, key):
         assert self.status()["authenticated"]
+        if key.startswith("20000000-"):
+            return dict(products[local], productId=key)
         with (root / "detail-reads").open("a") as out:
             print(key, file=out)
         item = products[key].copy()

@@ -1773,15 +1773,16 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-tools .cs-picker { max-width: 112px; }
 .cs-pages, .cs-note, .cs-list > p { font-size: 12px; color: var(--sz-dim); }
 .cs-pages { padding-top: 0; }
-.cs-pages span { flex: 1; }
+.cs-pages > span { flex: 1; }
+.cs-pages .cs-picker { width: clamp(110px, 14vw, 155px); }
 .cs-note { padding: 0 var(--cs-pad) 8px; }
 .cs-list > p { text-align: center; padding: 28px; }
 .cs-view .cloud-error { margin: 0 var(--cs-pad) 8px; max-height: 60px; overflow: auto; overflow-wrap: anywhere; }
 .cs-browser { display: flex; flex: 1; min-height: 90px; }
-.cs-list { min-width: 0; flex: 1; overflow: auto; container-type: inline-size; scroll-padding-block-start: 32px; }
+.cs-list { --preset-height: 50px; overflow-anchor: none; min-width: 0; flex: 1; overflow: auto; container-type: inline-size; scroll-padding-block-start: 32px; }
 .cs-list:focus-visible { outline-offset: -2px; }
 .cs-row {
-  display: grid; align-items: center; padding: 0 var(--cs-pad); height: 50px;
+  display: grid; align-items: center; padding: 0 var(--cs-pad); height: var(--preset-height);
   grid-template-columns: 34px minmax(155px, 1fr) minmax(80px, 1.45fr) 92px 74px;
   gap: 16px; border-bottom: 1px solid var(--sz-line);
 }
@@ -1880,7 +1881,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 }
 @media (max-height: 600px) {
   .cs-tools { padding-block: 6px; }
-  .cs-row:not(.cs-head) { height: 44px; }
+  .cs-list { --preset-height: 44px; }
   .cs-panel { position: relative; padding-inline: 10px; }
   .cs-panel-head { position: absolute; top: 0; right: 8px; }
   .cs-panel-head .eyebrow { display: none; }

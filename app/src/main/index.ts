@@ -196,14 +196,16 @@ function handlers(): void {
     Boolean(win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
       && event.senderFrame?.url === rendererURL())
   const denied = { authenticated: false, session_persisted: false, error: 'This window cannot access Cortex Cloud sign-in.' }
-  ipcMain.handle('cloud:search', (event, category: unknown, query: unknown, page: unknown) => {
+  ipcMain.handle('cloud:search', (event, category: unknown, query: unknown, page: unknown, sort: unknown = 'popular', tag: unknown = '') => {
     if (!trustedSender(event)) return { error: denied.error }
     if ((category !== 'presets' && category !== 'captures') ||
         typeof query !== 'string' || (category === 'captures' && !query.trim()) || query.length > 120 || query.includes('\0') ||
-        typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1000) {
+        typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0 || (category === 'captures' && page > 1000) ||
+        (sort !== 'popular' && sort !== 'recent' && sort !== 'name' && sort !== 'author') ||
+        typeof tag !== 'string' || tag.length > 100 || /[\s#\0]/.test(tag)) {
       return { error: 'Invalid Cloud search.' }
     }
-    return searchCloud(state.getPaths(), category, query.trim(), page)
+    return searchCloud(state.getPaths(), category, query.trim(), page, sort, tag)
   })
   ipcMain.handle('cloud:cleanup', async (event, enabled: unknown) => {
     if (!trustedSender(event) || typeof enabled !== 'boolean') throw new Error(denied.error)

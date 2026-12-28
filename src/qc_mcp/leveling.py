@@ -949,7 +949,7 @@ def serve(socket_path):
     from .cloud_sampler import Sampler, di_info
     sampler = Sampler(qc, emit)
     ops.update(cloud_cleanup=sampler.cleanup, cloud_downloads=sampler.downloads, cloud_open=sampler.open, cloud_di_info=di_info,
-               cloud_manage=sampler.manage, cloud_reamp=sampler.reamp)
+               cloud_manage=sampler.manage, cloud_reamp=sampler.reamp, cloud_output=sampler.output)
     ops.update(measure_ops(bench, emit))
     ops.update(io_ops(bench))
     ops.update(patchbay_ops(qc))
@@ -970,6 +970,11 @@ def serve(socket_path):
                 print(f"Preview cleanup deferred ({type(exc).__name__})", file=sys.stderr)
             continue
         if msg is None:
+            if sampler.audition and sampler.audition.output:
+                try:
+                    sampler.output({"output": None})
+                except Exception as exc:
+                    print(f"Check temporary output ({exc})", file=sys.stderr)
             ops["sample_discard"]({})
             break
         rid = msg.get("id")

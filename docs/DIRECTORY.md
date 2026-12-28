@@ -466,3 +466,10 @@ dates are in the root's entry with the same key.
 **An IR of the Cortex Cloud account is not on the device** until it is downloaded there:
 `CloudProduct`(46) `{action: DOWNLOAD, type: 1, to_folder: "2_q", product_keys:[<cloud id>]}`. Captured only: the
 download itself is the device's own encrypted traffic, carried by Cortex Control.
+
+**Do not reuse the IR request for Neural Captures.** On a Quad Cortex running
+CorOS 4.2.0, a single type 2 request to the capture Downloads folder returned
+`UPLOADING` for the requested ID. The log then shows a 136-second gap in USB replies.
+The user reported a reboot and the next directory listing lacked the requested
+file. The cause is unconfirmed. Keep this path disabled and verify the actual
+Cortex Control capture flow passively before considering support.

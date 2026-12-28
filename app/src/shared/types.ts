@@ -582,12 +582,13 @@ export interface Api {
   midiFoot(session: string): Promise<FootState>
   midiEdit(edit: FootEdit): Promise<{ current: MidiSlot }>
   midiApply(session: string, expected: MidiSettings, changes: Partial<MidiSettings>, confirm: true): Promise<{ settings: MidiSettings }>
-  cloudSearch(category: CloudCategory, query: string, page: number): Promise<CloudProductPage>
+  cloudSearch(category: CloudCategory, query: string, page: number, sort?: CloudSort, tag?: string): Promise<CloudProductPage>
   cloudQueue(productId: string): Promise<{ queued: true } | CloudRequestError>
   cloudCleanup(enabled: boolean): Promise<void>
   cloudDownloads(refresh: boolean | 'snapshot'): Promise<CloudProduct[]>
   cloudManage(productId: string, action: 'prepare' | 'prepareOpen' | 'keep' | 'remove', confirm: boolean): Promise<CloudProduct[]>
-  cloudOpen(productId: string): Promise<CloudLane[]>
+  cloudOpen(productId: string, output?: LiveOutput): Promise<CloudLane[]>
+  cloudOutput(output: LiveOutput | null): Promise<void>
   cloudDIInfo(di: string | Float32Array[]): Promise<SampleState>
   cloudTake(): Promise<RecordedDI>
   recordedDIs(): Promise<RecordedDI[]>
@@ -725,13 +726,24 @@ export interface CloudStatus {
 }
 
 
+export type LiveOutput = 0 | 1 | 2 | 19
+export type CloudSort = 'popular' | 'recent' | 'name' | 'author'
 export type CloudCategory = 'captures' | 'presets'
 
 export interface CloudLane {
   input: number | string
   output: number | string
   splits: [number, number][]
-  blocks: { slot: number; category: number | null; name: string; unlistedCapture?: boolean }[]
+  /** Default scene for this diagram, stored on the first lane. */
+  scene?: number
+  blocks: {
+    slot: number
+    category: number | null
+    name: string
+    captureType?: string
+    bypassed?: boolean
+    unlistedCapture?: boolean
+  }[]
 }
 
 export interface CloudRevision {
@@ -762,5 +774,5 @@ export interface CloudProduct extends CloudRevision {
 }
 
 export type CloudRequestError = { error: string; signInRequired?: boolean; rateLimited?: boolean }
-export type CloudProductPage = { products: CloudProduct[]; hasNext: boolean } | CloudRequestError
+export type CloudProductPage = { products: CloudProduct[]; hasNext: boolean; total?: number } | CloudRequestError
 export type CloudPresetDetails = CloudRevision & { compatibility: string[]; blocks: string[]; scenes: string[]; grid?: CloudLane[] } | CloudRequestError

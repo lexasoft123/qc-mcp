@@ -53,6 +53,44 @@ class DownloadsSnapshotTests(unittest.TestCase):
         self.version.device_serial_number = ""
         self.assertEqual(restarted.downloads({"snapshot": True})["products"], [])
 
+    def test_refresh_rechecks_cached_capture_by_key_without_recall(self):
+        sampler = cloud_sampler.Sampler(self.qc, None)
+        capture = {"key": "a" * 64, "name": "Same name"}
+        fast = self.qc.list_directory.return_value
+        fast["captures"] = [{"is_downloads": True, "files": [capture]}]
+        full = {"captures": fast["captures"] + [
+            {"files": [{"key": "c" * 64, "device": 1}]},
+            {"is_factory": True, "files": [{"key": "c" * 64}]},
+        ]}
+        self.qc.list_directory.side_effect = lambda **kw: full if kw.get("captures_only") else fast
+        sampler.downloads({})
+        preset = P.message_class("RecallPreset")().preset
+        for _ in range(4):
+            preset.chains.add()
+        model = preset.chains[0].models.add(hash=QuadCortex.CAPTURE_V2)
+        for _ in range(QuadCortex.CAPTURE_FILE_NAME_PARAM + 1):
+            model.params.add()
+        model.params[-1].param_values.add(string_value="b" * 64 + "Same name")
+        factory = preset.chains[0].models.add()
+        factory.CopyFrom(model)
+        factory.params[-1].param_values[0].string_value = "c" * 64 + "Installed amp"
+        blocks = sampler._readback("abc", preset)[0]["blocks"]
+        self.assertTrue(blocks[0]["unlistedCapture"])
+        self.assertNotIn("unlistedCapture", blocks[1])
+        self.assertEqual(blocks[1]["captureType"], "amp_head")
+        refreshed = sampler.downloads({"refresh": True})["products"][0]["grid"]
+        self.assertEqual(refreshed[0]["blocks"][1]["captureType"], "amp_head")
+
+        def block(**options):
+            return sampler.downloads(options)["products"][0]["grid"][0]["blocks"][0]
+
+        self.assertNotIn("unlistedCapture", block(snapshot=True))
+        self.assertTrue(block(refresh=True)["unlistedCapture"])
+        capture["key"] = "b" * 64
+        self.assertNotIn("unlistedCapture", block(refresh=True))
+        self.assertEqual(sum(bool(c.kwargs.get("captures_only")) for c in self.qc.list_directory.call_args_list), 1)
+        self.qc.recall_verified.assert_not_called()
+
     def test_refresh_replaces_the_snapshot_only_with_verified_downloads(self):
         sampler = cloud_sampler.Sampler(self.qc, None)
         with patch.object(cloud_sampler.time, "monotonic", return_value=15) as clock:
@@ -102,6 +140,40 @@ class DownloadsSnapshotTests(unittest.TestCase):
             catalog = qc.list_directory(timeout_ms=1000, quiet_ms=0, strict=True, **kwargs)
             self.assertEqual([f["key"] for f in catalog["presets"]], ["ours"])
             self.assertEqual(fake.messages("File")[-1].HasField("omit_factory_content"), bool(kwargs))
+
+    def test_capture_filter_reads_factory_files_without_requesting_a_download(self):
+        keep_protocol_version(self)
+        fake = FakeQuadCortex()
+        qc = QuadCortex(io=fake)
+        qc.open()
+        self.addCleanup(qc.close)
+
+        def answer(request):
+            self.assertEqual(request.action, P.ACTION["READ"])
+            self.assertEqual(request.type, 2)
+            self.assertFalse(request.omit_factory_content)
+            reply = P.message_class("File")(action=P.ACTION["UPDATE"], type=2,
+                                            request_id=request.request_id)
+            reply.folder.is_factory = True
+            reply.folder.key = "1_f"
+            reply.folder.files.add(key="a" * 64)
+            fake.push("File", reply)
+
+        fake.on("File", answer)
+        rows = qc.list_directory(strict=True, captures_only=True, quiet_ms=0, timeout_ms=1000)
+        self.assertTrue(rows["captures"][0]["is_factory"])
+        with self.assertRaises(ValueError):
+            qc.list_directory(captures_only=True, downloads_only=True)
+
+    def test_incomplete_capture_scan_never_reports_missing_files(self):
+        sampler = cloud_sampler.Sampler(self.qc, None)
+        live = {"captures": [{"is_downloads": True, "files": []}]}
+        for incomplete in [live, {"captures": [{"is_factory": True, "files": [{"key": "other"}]}]}]:
+            self.qc.list_directory.return_value = incomplete
+            block = {"name": "Amp", "captureKey": "a" * 64}
+            sampler._check_captures([[{"blocks": [block]}]], live)
+            self.assertNotIn("unlistedCapture", block)
+            self.assertIsNone(sampler.factory_captures)
 
     def test_preview_reads_only_the_requested_downloads_folder(self):
         keep_protocol_version(self)

@@ -32,17 +32,26 @@ def _cloud_state(item):
     return result
 
 
-def _product_page(client, category, query, page):
-    if category == "presets" and query.startswith("@"):
-        result = client.search(category, "", username=query[1:], page=page, size=10)
-    elif category == "presets" and not query:
-        result = client.search(category, "", sort="popular", page=page, size=10)
-    else:
-        result = client.search(category, query, page=page, size=10)
+def _product_page(client, category, query, page, sort="popular", tag=""):
+    size = 50 if category == "presets" else 10
+    options = {}
+    if category == "presets":
+        options["sort"] = sort
+        if sort in ("name", "author"):
+            options["sort_dir"] = "ascending"
+        if query.startswith("@"):
+            creator, separator, hashtags = query[1:].partition("#")
+            if not creator.strip():
+                raise CloudError("Enter a creator name after @.")
+            options["username"] = creator.strip()
+            query = separator + hashtags
+        if tag:
+            query = f"{query} #{tag}".strip()
+    result = client.search(category, query, page=page, size=size, **options)
     if not isinstance(result, dict) or not isinstance(result.get("data"), list):
         raise CloudError("Cortex Cloud returned an invalid product search response")
     products = []
-    for row in result["data"][:10]:
+    for row in result["data"][:size]:
         if not isinstance(row, dict):
             continue
         product_id = row.get("productId")
@@ -66,9 +75,13 @@ def _product_page(client, category, query, page):
             product["tags"] = [tag[:100] for tag in row["tags"][:20] if isinstance(tag, str)]
         products.append(product)
     pages = result.get("numberOfPages")
+    response = {"products": products, "hasNext": type(pages) is int and page + 1 < pages}
     if category == "presets":
         preset_grids.attach(products)
-    return {"products": products, "hasNext": type(pages) is int and page + 1 < pages}
+        total = result.get("numberOfResults")
+        if type(total) is int and total >= 0:
+            response["total"] = total
+    return response
 
 
 def _preset_details(client, product_id):
@@ -139,6 +152,8 @@ def main(argv=None, *, client_factory=_client):
     parser.add_argument("--category", choices=("captures", "presets"))
     parser.add_argument("--product-id", default="")
     parser.add_argument("--query", default="")
+    parser.add_argument("--sort", choices=("popular", "recent", "name", "author"), default="popular")
+    parser.add_argument("--tag", default="")
     parser.add_argument("--page", type=int, default=0)
     args = parser.parse_args(argv)
     if args.save_password and (args.action != "login" or args.json_mode):
@@ -154,9 +169,11 @@ def main(argv=None, *, client_factory=_client):
         if args.action == "search":
             query = args.query.strip()
             if (not args.category or (not query and args.category != "presets")
-                    or query == "@" or len(query) > 120 or not 0 <= args.page <= 1000):
+                    or query == "@" or len(query) > 120 or args.page < 0
+                    or (args.category == "captures" and args.page > 1000)
+                    or len(args.tag) > 100 or any(c.isspace() or c == "#" for c in args.tag)):
                 raise CloudError("Enter a Cloud search of 1 to 120 characters and a valid page.")
-            result = _product_page(client_factory(), args.category, query, args.page)
+            result = _product_page(client_factory(), args.category, query, args.page, args.sort, args.tag)
         elif args.action == "queue-preset":
             client = client_factory()
             queue_preset(client, args.product_id)

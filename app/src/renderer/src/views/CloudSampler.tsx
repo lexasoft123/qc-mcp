@@ -1,8 +1,10 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, LanguageSwitcher, ModalActions, SegmentedControl } from '@singz/ui'
-import type { CloudLane, CloudProduct, CloudStatus, CloudPresetDetails, LevelEvent, RecordedDI, SampleState, Snapshot } from '@shared/types'
+import type { CloudLane, CloudSort, CloudProduct, CloudStatus, CloudPresetDetails, LiveOutput, LevelEvent, RecordedDI, SampleState, Snapshot } from '@shared/types'
+import { favorites, readStars, saveStars, useCatalog, usePresetWindow } from '../cloudBrowser.js'
 import { Dialog } from '../components/Dialog.js'
-import { Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icons.js'
+import { Alert, Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icons.js'
+import { BlockIcon, PresetGrid } from '../components/PresetGrid.js'
 import { RiffTransport } from '../components/RiffTransport.js'
 import { builtIn, decode, localDIs, type Track } from '../components/RiffPreview.js'
 import { cleanError, isLinked } from '../derive.js'
@@ -31,51 +33,6 @@ function Elapsed(): React.JSX.Element {
 function stimulus(track: Track): string | Float32Array[] {
   return track.riff ?? Array.from({ length: track.buffer.numberOfChannels }, (_, i) => track.buffer.getChannelData(i))
 }
-
-const symbols: Record<number, [string, string]> = {
-  0: ['#ff982e', 'M2 12 5 5h4l5 14h5l3-7'],
-  1: ['#ff433e', 'M3 3h18v18H3zM3 9h18M17 6h1'],
-  4: ['#32adff', 'M5 3v6m0 4v8M12 3v10m0 4v4M19 3v3m0 4v11M3 11h4m3 4h4m3-7h4'],
-  5: ['#eb63ed', 'M3 4l5 4v8l-5 4M21 4l-5 4v8l5 4M12 6v12'],
-  6: ['#19e4dd', 'M2 4c3 0 2 16 5 16s2-16 5-16 2 16 5 16M7 4c3 0 2 16 5 16s2-16 5-16 2 16 5 16'],
-  7: ['#4bdf63', 'M3 13q4-11 9-1t9-1M12 3v2m0 14v2'],
-  8: ['#19e4dd', 'M3 9h12v12H3zM3 9l6-6h12v12l-6 6M15 9l6-6M9 3v12h12M3 21l6-6'],
-  9: ['#48d95a', 'M6 3h12l-1 18H7zM10 6v11h4V6'],
-  12: ['#8872ff', 'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M11 12h2M3 3h.1M21 3h.1M3 21h.1M21 21h.1'],
-  13: ['#fbda63', 'M8 5h9a5 5 0 0 1 0 10h-2M16 19H7a5 5 0 0 1 0-10h2M6 6l3 3-3 3M18 12l-3 3 3 3'],
-  14: ['#b8b8b8', 'M9 3h6M5 6h14M3 9h18M2 12h20M3 15h18M5 18h14M9 21h6'],
-  16: ['#dad9d7', 'M4 19V9m5 10V5m6 14v-7m5 7V3'],
-  18: ['#92e959', 'M3 18h6v-6h6V6h6M16 2l5 4-5 4'],
-  24: ['#2bd06b', 'M3 19l5-13h8l5 13'],
-  27: ['#ed77ab', 'M4 7h12l-3-3m7 13H8l3 3M4 7a6 6 0 0 0 0 10M20 7a6 6 0 0 1 0 10'],
-  29: ['#8872ff', 'M2 12h5l2-9 4 18 2-9h7']
-}
-const sameSymbol: Record<number, number> = { 2: 1, 3: 0, 19: 16, 20: 14, 21: 12, 32: 12, 33: 12 }
-
-function BlockIcon({ block }: { block: CloudLane['blocks'][number] }): React.JSX.Element {
-  const cat = block.category ?? -1
-  const [color, path] = symbols[sameSymbol[cat] ?? cat] ?? ['#b2ada7', 'M4 12h16M12 4v16']
-  return <svg viewBox="0 0 36 36" width="100%" height="100%" aria-hidden>
-    <title>{block.name}</title>
-    <rect x="1" y="1" width="34" height="34" rx="7" stroke={color} strokeWidth="2" fill="#060606"/>
-    <path d={path} transform="translate(6 6)" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-  </svg>
-}
-
-const Grid = memo(function Grid({ lanes }: { lanes: CloudLane[] }): React.JSX.Element {
-  return <svg className="cs-grid" viewBox="0 0 307 144" role="img" aria-label={t('cs.grid')}>
-    {lanes.map((lane, row) => <g key={row} transform={`translate(0 ${row * 36 + 18})`}>
-      <text x="0" y="5" fontSize="13" fill="currentColor">{row + 1}</text>
-      <path d="M15 0H304" stroke="#a9a59f" strokeWidth="1.4" strokeDasharray={lane.input || lane.output ? undefined : '3 3'}/>
-      {Array.from({ length: 8 }, (_, slot) => <circle key={slot} cx={33 + slot * 36} r="3.6" fill="#464440" stroke="#111"/>)}
-      {row < 3 && lane.splits.flat().filter(c => c >= 0).map((c, i) =>
-        <path key={i} d={`M${15 + c * 36} 0v36`} stroke="#c6c1ba" strokeWidth="1.6"/>)}
-      {lane.blocks.map(block => <svg key={block.slot} x={19 + block.slot * 36} y="-14" width="28" height="28">
-        <BlockIcon block={block}/>
-      </svg>)}
-    </g>)}
-  </svg>
-})
 
 async function recordedTrack(take: RecordedDI): Promise<Track> {
   const decoded = await decode(take.audio, take.name)
@@ -332,11 +289,12 @@ function useAudition(selectPreset: (id: string) => void) {
     else { stop(); setDry(raw); setPosition(at) }
   }
 
+  const cue = useCallback((p: Product | undefined) => {
+    if (!pending.current && !source.current) { setCurrent(p); setPosition(0); setDry(false) }
+  }, [])
+
   return { tracks, index, current, phase, position, playing, all, dry, track, error, grids, cache, setError, setGrids,
-    cue(p: Product | undefined) {
-      if (!pending.current && !source.current) { setCurrent(p); setPosition(0); setDry(false) }
-    },
-    play, stop, select, add, recorded, changeMode, setPosition, loop, volume,
+    cue, play, stop, select, add, recorded, changeMode, setPosition, loop, volume,
     toggleLoop() {
       if (source.current) source.current.loop = !loop
       setLoop(!loop)
@@ -377,18 +335,20 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const [guide, setGuide] = useState(!snap.prefs.presetsGuideSeen)
   const guideButton = useRef<HTMLButtonElement>(null)
   const [liveMode, setLiveMode] = useState(false)
+  const [output, setOutput] = useState<LiveOutput>(19)
+  useEffect(() => {
+    if (!liveMode) return
+    return () => { void api.cloudOutput(null).catch(e => say(message(e), true)) }
+  }, [liveMode])
   const [cloudSource, setCloudSource] = useState(!live)
   const online = cloudSource && !!status?.authenticated
   const [downloads, setDownloads] = useState<Product[]>([])
   const [reading, setReading] = useState(live)
   const [refresh, setRefresh] = useState(0)
-  const [results, setResults] = useState<Product[]>([])
-  const [loading, setLoading] = useState(false)
+  const [sort, setSort] = useState<CloudSort>('popular')
   const [query, setQuery] = useState('')
-  const [page, setPage] = useState(0)
-  const [more, setMore] = useState(false)
   const [starred, setStarred] = useState(false)
-  const [stars, setStars] = useState(() => new Set<string>())
+  const [stars, setStars] = useState(readStars)
   const [queued, setQueued] = useState<string[]>([])
   const [queueing, setQueueing] = useState(false)
   const [confirm, setConfirm] = useState<Product>()
@@ -397,9 +357,8 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const [descriptions, setDescriptions] = useState<Record<string, Exclude<CloudPresetDetails, { error: string }>>>({})
   const [tag, setTag] = useState('')
   const [failure, setFailure] = useState('')
-  const [searchError, setSearchError] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const [operation, setOperation] = useState<'opening' | 'removing' | 'keeping'>()
+  const [operation, setOperation] = useState<'opening' | 'removing' | 'keeping' | 'routing'>()
   const [transfer, setTransfer] = useState<Transfer>()
   const preparing = useRef<AbortController | null>(null)
   const [review, setReview] = useState(false)
@@ -477,76 +436,59 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const browsingLocked = !!operation || tracking
   const busy = browsingLocked || analyzing || !!transfer || !!player.phase
   const canPlay = live && !analyzing && !reading && !failure && !!player.track
-  const list = online ? results : downloads.filter(p => [p.name, '@' + (p.authorUsername || '')]
-    .some(field => field.toLowerCase().includes(query.trim().toLowerCase())))
-  const tags = [...new Set(list.flatMap(p => p.tags || []))].sort()
-  const products = list.filter(p => (!starred || stars.has(p.productId)) && (!tag || p.tags?.includes(tag)))
-  const synced = new Map(downloads.map(p => [p.productId, p]))
+  const browsing = online && !starred
+  const catalog = useCatalog(browsing, status?.email, query, sort, tag, refresh, expired)
+  const list = useMemo(() => {
+    if (online) return starred ? favorites(stars, query, sort) : catalog.rows
+    return downloads.filter(p => (!starred || stars.has(p.productId)) && [p.name, '@' + (p.authorUsername || '')]
+      .some(field => field.toLowerCase().includes(query.trim().toLowerCase())))
+  }, [online, starred, stars, query, sort, downloads, catalog.rows])
+  const tags = useMemo(() => [...new Set([tag, ...list.flatMap(p => p.tags || [])])]
+    .filter(value => value && (!browsing || !/[\s#\0]/.test(value))).sort(), [list, tag, browsing])
+  const products = useMemo(() => browsing || !tag ? list : list.filter(p => p.tags?.includes(tag)), [browsing, list, tag])
+  const total = browsing ? catalog.total ?? products.length : products.length
+  const viewport = usePresetWindow(products, JSON.stringify([online, starred, query, sort, tag, refresh]), catalog)
+  const synced = useMemo(() => new Map(downloads.map(p => [p.productId, p])), [downloads])
   const previews = downloads.filter(p => p.temporary)
   useEffect(() => { if (!previews.length) setReview(false) }, [previews.length])
-  const ready = canPlay ? products.filter(p => synced.has(p.productId)) : []
+  const ready = useMemo(() => canPlay ? products.filter(p => synced.has(p.productId)) : [], [canPlay, products, synced])
   const custom = player.index >= guitarDIs.length
-  const selectedProduct = products.find(p => p.productId === selected) ?? products[0]
+  const selectedProduct = useMemo(() => products.find(p => p.productId === selected) ?? products[0], [products, selected])
   const current = transfer?.product ?? (player.current && (busy || player.playing || products.some(p => p.productId === player.current?.productId))
     ? player.current : selectedProduct)
 
   useEffect(() => {
     setDescriptions({})
     setQueued([])
-    setResults([])
   }, [status?.email, status?.authenticated])
-
-  useEffect(() => {
-    if (!online) return
-    let closed = false
-    setSearchError('')
-    setLoading(true)
-    setResults([])
-    setMore(false)
-    const timer = setTimeout(async () => {
-      try {
-        const response = await api.cloudSearch('presets', query.trim(), page)
-        if (closed) return
-        if ('error' in response) {
-          setSearchError(response.error)
-          if (response.signInRequired) expired(response.error)
-        }
-        else { setResults(response.products); setMore(response.hasNext) }
-      } catch { if (!closed) setSearchError(t('cloud.searchFailed')) }
-      finally { if (!closed) setLoading(false) }
-    }, query ? 350 : 0)
-    return () => { closed = true; clearTimeout(timer) }
-  }, [online, status?.email, query, page, refresh])
 
   function search(text: string): void {
     if (player.all) player.stop()
     if (!busy) player.cue(undefined)
     setQuery(text)
-    setPage(0)
-    setTag('')
-    setStarred(false)
   }
 
-  const waiting = online ? loading : reading && !downloads.length
+  const waiting = online ? catalog.loading && !products.length : reading && !downloads.length
   const details = showDetails && !waiting && selectedProduct ? selectedProduct : undefined
   const qcGrid = (p: Product) => player.grids[p.productId] ??
     (synced.get(p.productId)?.gridSource === 'qc' ? synced.get(p.productId)?.grid : undefined)
   const layout = (p: Product) => qcGrid(p) ?? descriptions[p.productId]?.grid ?? p.grid
   const grid = details && layout(details)
+  const unlisted = grid?.flatMap(lane => lane.blocks.filter(b => b.unlistedCapture).map(b => b.name))
   const info = details && descriptions[details.productId]
-  const pageRows = online ? results : reading ? undefined : downloads
+  const pageRows = online ? viewport.visible : reading ? undefined : downloads
   const requests = useMemo(() => new Map<string, Promise<CloudPresetDetails>>(),
-    [status?.authenticated, status?.email, refresh, pageRows])
+    [status?.authenticated, status?.email, refresh, online, query, sort, tag, starred, downloads])
   useEffect(() => {
     if (!status?.authenticated || !pageRows?.length) return
     let closed = false
     // One read at a time. Reprioritize the selected row without duplicating
     // requests when filters or the details panel change during a page load.
     const first = details?.productId
-    const priority = new Set(products.map(p => p.productId))
+    const priority = new Set(viewport.visible.map(p => p.productId))
     const rank = (p: Product) => p.productId === first ? 0 : priority.has(p.productId) ? 1 : 2
     const timer = setTimeout(async () => {
-      for (const p of [...pageRows].sort((a, b) => rank(a) - rank(b))) {
+      for (const p of (details ? [details, ...pageRows.filter(p => p !== details)] : [...pageRows]).sort((a, b) => rank(a) - rank(b))) {
         const id = p.productId
         if (closed) return
         if (descriptions[id] || (id !== first && p.grid && !p.gridStale)) continue
@@ -565,7 +507,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       }
     }, 180)
     return () => { closed = true; clearTimeout(timer) }
-  }, [requests, details?.productId, query, tag, starred])
+  }, [requests, details?.productId, pageRows])
 
   function closeGuide(): void {
     setGuide(false)
@@ -585,10 +527,27 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     if (!busy && !reading) player.cue(p)
   }
 
-  async function openOnQC(p: Product): Promise<void> {
+  async function changeOutput(value: LiveOutput): Promise<void> {
+    if (busy || value === output) return
+    setOperation('routing')
+    player.setError('')
+    try {
+      await api.cloudOutput(value)
+      setOutput(value)
+    } catch (e) { player.setError(message(e)) }
+    finally { setOperation(undefined) }
+  }
+
+  function toggleLive(): void {
+    setLiveMode(!liveMode)
+    if (!liveMode && selectedProduct) void openOnQC(selectedProduct, true)
+    else player.stop()
+  }
+
+  async function openOnQC(p: Product, inLiveMode = liveMode): Promise<void> {
     if (busy || reading || failure || !live) return
     if (!synced.has(p.productId)) {
-      if (liveMode) await prepare(p, true)
+      if (inLiveMode) await prepare(p, true, output)
       else setRequest({ p, action: 'prepare' })
       return
     }
@@ -596,13 +555,13 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     player.cue(p)
     player.setError('')
     setSelected(p.productId)
-    await recall(p)
+    await recall(p, inLiveMode ? output : undefined)
   }
 
-  async function recall(p: Product): Promise<void> {
+  async function recall(p: Product, port?: LiveOutput): Promise<void> {
     setOperation('opening')
     try {
-      const lanes = await api.cloudOpen(p.productId)
+      const lanes = await api.cloudOpen(p.productId, port)
       player.setGrids(prev => ({ ...prev, [p.productId]: lanes }))
       say(t('cs.opened', { name: p.name }))
     } catch (e) { player.setError(message(e)) }
@@ -613,7 +572,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     setQueued(ids => ids.includes(id) ? ids : [...ids, id])
   }
 
-  async function prepare(p: Product, open = false): Promise<void> {
+  async function prepare(p: Product, open = false, port?: LiveOutput): Promise<void> {
     if (!online || !live || failure || reading || (!open && !canPlay) || busy || preparing.current) return
     setRequest(undefined)
     player.stop()
@@ -643,7 +602,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       if (!copy) {
         markQueued(p.productId)
         player.setError(t('cs.progress', { name: p.name }))
-      } else if (open) void recall(copy)
+      } else if (open) void recall(copy, port)
       else void player.play(copy)
     } catch (e) {
       if (!signal.aborted) player.setError(message(e))
@@ -658,7 +617,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     if (busy || reading) return
     setRequest(undefined)
     setReview(false)
-    player.stop()
+    if (action === 'remove') player.stop()
     player.setError('')
     setOperation(action === 'keep' ? 'keeping' : 'removing')
     try {
@@ -739,8 +698,15 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       title={t('preview.volume') + ' ' + player.volume + '%'} onChange={e => player.setVolume(+e.target.value)} />
   </div>
 
-  const error = player.error || failure || (online ? searchError : '')
+  const error = player.error || failure
   const revisionInfo = details && revision(details)
+  // The UIKit picker builds every option even while closed. Keep it out of playback updates.
+  const { cue, all } = player
+  const tagPicker = useMemo(() => tags.length > 0 && <LanguageSwitcher className="cs-picker" align={online ? 'end' : 'start'} size="sm" aria-label={t('cloud.captureTags')}
+    value={tag} disabled={browsingLocked || all}
+    options={[{ value: '', label: t('cs.tags') }, ...tags.map(value => ({ value, label: value }))]}
+    onChange={value => { if (!busy) cue(undefined); setTag(value) }}/>,
+  [tags, online, tag, browsingLocked, all, busy, cue, snap.locale])
   return <section className="view cs-view">
     {guide && <PresetsGuide onClose={closeGuide} />}
     <div className="cs-tools">
@@ -751,24 +717,21 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       <SegmentedControl aria-label={t('cs.source')} value={online ? 'cloud' : 'device'} disabled={browsingLocked || player.all}
         options={[{ value: 'device', label: t('cs.device') }, { value: 'cloud', label: t('cloud.button') }]}
         onChange={v => {
-          const changeSource = (): void => { setCloudSource(v === 'cloud'); search('') }
+          const changeSource = (): void => { setCloudSource(v === 'cloud'); setTag(''); setStarred(false); search('') }
           if (v === 'cloud' && !status?.authenticated) signIn(changeSource)
           else changeSource()
         }}/>
       <Button className="cs-live" size="sm" active={liveMode} title={t('cs.liveHint')} disabled={!live || busy || reading || !!failure}
-        onClick={() => { player.stop(); setLiveMode(!liveMode) }}>{t('cs.liveMode')}</Button>
+        onClick={toggleLive}>{t('cs.liveMode')}</Button>
       <form className="cloud-form" onSubmit={e => e.preventDefault()}>
         <input type="search" maxLength={120} value={query} disabled={browsingLocked} onChange={e => search(e.target.value)}
-          aria-label={t('cs.search')} placeholder={t('cs.search')}/>
+          aria-label={t('cs.search')} placeholder={t(online ? 'cs.cloudSearch' : 'cs.search')}/>
       </form>
-      {tags.length > 0 && <LanguageSwitcher className="cs-picker" aria-label={t('cloud.captureTags')}
-        value={tag} disabled={browsingLocked || player.all}
-        options={[{ value: '', label: t('cs.tags') }, ...tags.map(value => ({ value, label: value }))]}
-        onChange={value => { if (!busy) player.cue(undefined); setTag(value) }}/>}
+      {!online && tagPicker}
       {(guide || !!previews.length) && <Button className="cs-previews" size="sm" disabled={guide || busy || reading} title={t('cs.previews')}
         aria-label={t('cs.previews')} onClick={() => setReview(true)}>◷ {previews.length}</Button>}
       <Button icon size="sm" active={starred} aria-label={t('cs.stars')} title={t('cs.stars')} disabled={browsingLocked || player.all}
-        onClick={() => { if (!busy) player.cue(undefined); setStarred(!starred) }}>★</Button>
+        onClick={() => { if (!busy) player.cue(undefined); setStarred(!starred); setTag('') }}><Star filled={starred}/></Button>
       <Button icon size="sm" aria-label={t('cs.refresh')} title={t('cs.refresh')} disabled={!live || busy || reading || player.all}
         onClick={() => { player.stop(); player.cue(undefined); player.cache.current.clear(); player.setGrids({}); setDescriptions({}); player.setError(''); setRefresh(v => v + 1) }}><Refresh/></Button>
       <Button className="cs-details-toggle" icon size="sm" active={showDetails} aria-label={t('cs.details')} aria-expanded={showDetails}
@@ -785,20 +748,31 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     </div>
     {error && <div role="alert" className="cloud-error">{error}</div>}
     {!live && <p className="cs-note">{t('cs.connect')}</p>}
-    {online && <div className="cs-pages">
-      <span>{reading ? t('cs.reading') : transfer?.phase === 'cancelling'
+    {(online || liveMode) && <div className="cs-pages">
+      <span>{!online ? t('cs.liveLocal') : reading ? t('cs.reading') : transfer?.phase === 'cancelling'
         ? t('cs.cancelHint') : transfer ? t(transfer.open ? 'cs.autoOpen' : 'cs.autoPlay') : t(liveMode ? 'cs.liveCloud' : 'cs.playHint')}</span>
-      <Button size="sm" disabled={!page || waiting || browsingLocked || player.all} onClick={() => { setTag(''); setPage(page - 1) }}>{t('cloud.previous')}</Button>
-      {t('cloud.page', { page: page + 1 })}
-      <Button size="sm" disabled={!more || waiting || browsingLocked || player.all} onClick={() => { setTag(''); setPage(page + 1) }}>{t('cloud.next')}</Button>
+      {liveMode && <>
+        <label>{t('cs.output')}</label>
+        <LanguageSwitcher className="cs-picker cs-output" align="end" size="sm" aria-label={t('cs.output')}
+          value={String(output)} disabled={busy || reading || !live}
+          options={[{ value: '19', label: t('cs.multi') }, { value: '1', label: t('cs.out12') },
+            { value: '2', label: t('cs.out34') }, { value: '0', label: t('cs.nativeOutput') }]}
+          onChange={value => void changeOutput(Number(value) as LiveOutput)}/>
+      </>}
+      {online && tagPicker}
+      {online && <LanguageSwitcher className="cs-picker" align="end" size="sm" aria-label={t('cs.sort')} value={sort}
+        disabled={browsingLocked || player.all}
+        options={(['popular', 'recent', 'name', 'author'] as const).map(value => ({ value, label: t(`cs.${value}`) }))}
+        onChange={value => setSort(value as CloudSort)}/>}
     </div>}
     <div className="cs-browser">
-    <div className="cs-list" tabIndex={0} aria-label={t('cs.title')}>
+    <div className="cs-list" ref={viewport.ref} tabIndex={-1} aria-label={t('cs.title')}>
       {waiting ? <p role="status">{t(online ? 'cloud.searching' : 'cs.reading')}</p>
-        : !products.length ? <p>{t(!online && !downloads.length ? 'cs.empty' : 'cloud.searchEmpty')}</p> : <>
-        <div className="cs-row cs-head"><span/><span>{t('cloud.presets')} · {products.length}</span>
+        : !products.length ? !catalog.error && <p>{t(starred ? 'cs.noStars' : !online && !downloads.length ? 'cs.empty' : 'cloud.searchEmpty')}</p> : <>
+        <div className="cs-row cs-head"><span/><span>{t('cloud.presets')} · {total.toLocaleString()}</span>
           <span>{t('cs.details')}</span><span>{t('cs.status')}</span><span/></div>
-        {products.map(p => {
+        <div aria-hidden style={{ height: viewport.above }}/>
+        {viewport.visible.map(p => {
           const id = p.productId
           const local = synced.has(id)
           const chosen = current?.productId === id && !player.dry
@@ -810,6 +784,8 @@ export function CloudSampler({ snap, status, signIn, expired }: {
           const saved = stars.has(id)
           const rev = revision(p)
           const { queuedHere } = rev
+          const temporary = rev.copy?.temporary
+          const downloadLabel = temporary ? t('cs.keepDownload') : queuedHere ? rev.label : t('cs.queue')
           const label = rendering ? t('cloud.cancel')
             : t(playing ? 'preview.pause' : 'preview.play', { name: p.name })
           return <div key={id} className={'cs-row' + (selectedProduct === p ? ' chosen' : '')}
@@ -833,7 +809,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
                 onClick={() => search('@' + p.authorUsername)}>@{p.authorUsername}</button>}
             </div>
             <button className="cs-chain" title={blocks.join(' → ') || p.name}>
-              {lanes ? <Grid lanes={lanes}/> : blocks.length ? <em>{blocks.join(' → ')}</em>
+              {lanes ? <PresetGrid lanes={lanes}/> : blocks.length ? <em>{blocks.join(' → ')}</em>
                 : <em>{p.tags?.join(' · ') || (p.creatorVersion ? 'CorOS ' + p.creatorVersion : t('cloud.presetBlocks'))}</em>}
             </button>
             <span className={preparingRow ? 'cs-state transferring' : 'cs-state'}>
@@ -843,18 +819,22 @@ export function CloudSampler({ snap, status, signIn, expired }: {
             <div className="cs-actions">
               <Button icon size="sm" className="round-ghost" aria-label={t('cs.star', { name: p.name })} title={t('cs.stars')} active={saved}
                 onClick={() => {
-                  const next = new Set(stars)
+                  const next = new Map(stars)
                   if (saved) next.delete(id)
-                  else next.add(id)
-                  setStars(next)
+                  else next.set(id, p)
+                  try { saveStars(next); setStars(next) }
+                  catch { say(t('cs.favoriteFailed'), true) }
                 }}><Star filled={saved}/></Button>
-              {!local && <Button icon size="sm" className="round-ghost" disabled={busy || reading || queuedHere}
-                title={queuedHere ? rev.label : t('cs.queue')} aria-label={(queuedHere ? rev.label : t('cs.queue')) + ' ' + p.name}
-                onClick={() => setConfirm(p)}>{queuedHere ? <Check/> : <Download/>}</Button>}
+              {(!local || temporary) && <Button icon size="sm" className="round-ghost" disabled={busy || reading || queuedHere}
+                title={downloadLabel} aria-label={downloadLabel + ' ' + p.name}
+                onClick={() => temporary ? void manage(p, 'keep') : setConfirm(p)}>{queuedHere ? <Check/> : <Download/>}</Button>}
             </div>
           </div>
         })}
+        <div aria-hidden style={{ height: viewport.below }}/>
+        {catalog.loading && <p role="status">{t('cloud.searching')}</p>}
       </>}
+      {catalog.error && <p role="alert">{catalog.error} <Button size="sm" onClick={() => catalog.next.current()}>{t('cs.retry')}</Button></p>}
     </div>
     {details && <aside key={details.productId} className="cs-panel cs-details" aria-label={t('cs.details')}>
       <div className="cs-panel-head">
@@ -871,15 +851,26 @@ export function CloudSampler({ snap, status, signIn, expired }: {
         {!reading && revisionInfo.copy && status?.authenticated && <span>{t(revisionInfo.newer === undefined ? 'cs.unknown' : revisionInfo.newer ? 'cs.newer' : 'cs.latest')}</span>}
         {live && <Button size="sm" disabled={busy || reading || !!failure} title={t(liveMode ? 'cs.liveHint' : 'cs.dbl')}
           onClick={() => void openOnQC(details)}>{t(revisionInfo.copy ? 'cs.openQC' : 'cs.prepareOpen')}</Button>}
-        {revisionInfo.copy?.temporary && <Button size="sm" disabled={busy} onClick={() => setReview(true)}>{t('cs.previews')}</Button>}
+        {revisionInfo.copy?.temporary && <Button size="sm" disabled={busy || reading} onClick={() => void manage(details, 'keep')}>
+          <Download/>{t('cs.keepDownload')}
+        </Button>}
       </div>}
       {grid ? <>
-        <div className="cs-meta">{t(qcGrid(details) ? 'cs.qcLayout' : 'cs.cloudLayout')}</div>
-        <Grid lanes={grid}/>
+        <div className="cs-meta cs-diagram-heading">
+          <span>{t(qcGrid(details) ? 'cs.qcLayout' : 'cs.cloudLayout')}</span>
+          {grid[0].scene != null && <span>{t('lvl.scene', { s: 'ABCDEFGH'[grid[0].scene] })}</span>}
+        </div>
+        <PresetGrid lanes={grid} details/>
+        {!!unlisted?.length && <div role="status" className="cs-unlisted">
+          <Alert/><span>{t('cs.unlistedCapture')}<strong>{[...new Set(unlisted)].join(', ')}</strong></span>
+        </div>}
         {grid.map((lane, i) => <div key={i} className="cs-lane">
           <span>{i + 1}</span>
           <div>{lane.blocks.length ? lane.blocks.map(block =>
-            <div className="cs-block" key={block.slot}><BlockIcon block={block}/><span>{block.name}{block.unlistedCapture && <small>{t('cs.unlistedCapture')}</small>}</span></div>
+            <div className="cs-block" key={block.slot}>
+              <BlockIcon block={block}/><span>{block.name}</span>
+              {block.bypassed && <small>{t('foot.bypassed')}</small>}
+            </div>
           ) : '—'}</div>
         </div>)}
       </> : <>

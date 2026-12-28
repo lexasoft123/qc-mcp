@@ -32,9 +32,13 @@ local, remote = (f"10000000-0000-0000-0000-{i:012}" for i in (1, 2))
 products = {
     key: dict(name=name, productId=key, type="preset", authorUsername="guitarist",
               compatibility=["quad"], updated="2026-02-01T12:00:00Z", downloadState=state,
-              details={"scenes": [{"name": "Chorus"}],
-                       "blocks": [{"name": "Drive", "model_id": "6", "position": {"row": 2, "column": 4}}],
-                       "split_control_points": [{"chain": 0, "split": 2}]})
+              details={"default_scene": 0, "scenes": [{"name": "Chorus", "bypassed": [0]}],
+                       "blocks": [{"name": "Drive", "model_id": "14000", "metadata": {"device_type": "pedal"},
+                                   "position": {"row": 2, "column": 4}}],
+                       "inputs": [{"text": "Input 1"}, {}, {"text": "Previous Row"}],
+                       "outputs": [{"text": "Row 3"}] + [{"text": "Multiple Outputs"}] * 3,
+                       "split_control_points": [{"chain": 0, "split": 7}, {"chain": 2, "split": 3, "mix": 4}]
+                       if key == local else [{"chain": 0, "split": 0}, {"chain": 2, "mix": 7}]})
     for key, name, state in [(local, "Studio clean", "downloaded"), (remote, "Stage drive", "not_downloaded")]
 }
 
@@ -64,11 +68,29 @@ class Cloud:
         if category == "captures":
             return {"data": [{"productId": "fixture", "name": "Studio amp", "description": "Bright clean"}]}
         assert category == "presets"
+        if query.startswith("scrolltest"):
+            page = opts["page"]
+            assert opts["size"] == 50
+            with (root / "pages").open("a") as out:
+                print(query, opts["sort"], page, file=out)
+            if query == "scrolltest retry" and page == 1 and not (root / "retry").exists():
+                (root / "retry").touch()
+                raise cloud_auth.CloudError("Temporary failure")
+            if query == "scrolltest repeat" and page == 1:
+                page = 0
+            if query == "scrolltest slow":
+                time.sleep(1.2)
+            total = 3 if "#clean" in query else 115
+            rows = [dict(productId=f"20000000-0000-0000-0000-{i:012}", name=f"{query} {i}",
+                         tags=["clean"] if i < 3 else ["drive"]) for i in range(page * 50, min(total, (page + 1) * 50))]
+            return {"data": rows, "numberOfPages": (total + 49) // 50, "numberOfResults": total}
         return {"data": [p for p in products.values() if query.lower() in p["name"].lower()
                          and opts.get("username", p["authorUsername"]) == p["authorUsername"]], "numberOfPages": 1}
 
     def product(self, key):
         assert self.status()["authenticated"]
+        if key.startswith("20000000-"):
+            return dict(products[local], productId=key)
         with (root / "detail-reads").open("a") as out:
             print(key, file=out)
         item = products[key].copy()
@@ -124,9 +146,17 @@ class Device:
         if name == "Version":
             return self._cached_version()
         assert name == "PresetDirty"
-        return P.message_class(name)(action=P.ACTION["UPDATE"], is_dirty=(root / "dirty").exists())
+        edited = (root / "audition-edit").exists()
+        if edited:
+            self.grid.name = "Edited audition"
+        return P.message_class(name)(action=P.ACTION["UPDATE"], is_dirty=edited or (root / "dirty").exists())
 
-    def list_directory(self, strict, omit_factory_content=False, downloads_only=False, timeout_ms=None):
+    def list_directory(self, strict, omit_factory_content=False, downloads_only=False, timeout_ms=None,
+                       captures_only=False, quiet_ms=None):
+        if captures_only:
+            assert strict and not omit_factory_content
+            return {"captures": [{"is_factory": True, "files": [{"key": "a" * 64}]},
+                                 {"is_downloads": True, "files": []}]}
         assert strict and omit_factory_content
         if (root / "transfer-started").exists() and not (root / "hold-transfer").exists():
             (root / "pending-transfer").unlink()
@@ -139,9 +169,10 @@ class Device:
                 assert time.monotonic() < deadline, "Downloads refresh was never released"
                 time.sleep(.025)
             products[local]["name"] = "Updated clean"
-        files = [dict(key=k, cloud_id=k, date_ms=1700000000000 if k == local else 1769947200000, name=p["name"], author="guitarist", tags=["Clean"])
+        files = [dict(key=k, cloud_id=k, date_ms=1700000000000 if k == local else 1769860800000, name=p["name"], author="guitarist", tags=["Clean"])
                  for k, p in products.items() if k == local or (root / k).exists()]
-        return {"presets": [dict(key="cloud-0-1", is_downloads=True, files=files)]}
+        return {"presets": [dict(key="cloud-0-1", is_downloads=True, files=files)],
+                "captures": [] if downloads_only else [{"files": []}]}
 
     def read_preset_status(self, *, with_scene=True):
         return self.pointer, self.scene if with_scene else None, self.read_message("PresetDirty", strict=True)
@@ -160,7 +191,13 @@ class Device:
         log("scene", scene)
 
     def recall_verified(self, *args, downloads_key, **kwargs):
-        assert self.grid.chains[0].in_portid == 1 and self.grid.chains[3].out_portid == 19
+        if (root / "live-routing").exists():
+            assert kwargs["expected_before"] == self.pointer
+            (root / "audition-edit").unlink(missing_ok=True)
+            self.grid.name = ""
+            self.grid.chains[3].out_portid = 4 if downloads_key == remote else 19
+        else:
+            assert self.grid.chains[0].in_portid == 1 and self.grid.chains[3].out_portid == 19
         if not downloads_key:
             assert args == ("Songs", 4, False)
         self.pointer = dict(self.pointer, is_downloads=bool(downloads_key), downloads_key=downloads_key)
@@ -176,6 +213,10 @@ class Device:
         return preset, self.pointer
 
     def set_routing(self, row, **fields):
+        if (root / "live-routing").exists():
+            assert row == 3 and list(fields) == ["out_portid"]
+            with (root / "live-routing").open("a") as out:
+                print(fields["out_portid"], file=out)
         for name, value in fields.items():
             setattr(self.grid.chains[row], name, value)
 

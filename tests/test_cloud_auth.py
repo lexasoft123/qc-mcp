@@ -71,7 +71,9 @@ def test_verified_status_preserves_session_when_cloud_is_unavailable():
             assert verify
             return {"authenticated": True, "session_persisted": True, "error": "Cloud unavailable"}
 
-    code, output, _ = invoke(["status", "--json", "--verify"], factory=OfflineClient)
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+            cloud_session, "default_session_path", return_value=Path(tmp) / "session"):
+        code, output, _ = invoke(["status", "--json", "--verify"], factory=OfflineClient)
     assert code == 1 and json.loads(output) == {
         "authenticated": True, "session_persisted": True, "error": "Cloud unavailable"}
 
@@ -140,8 +142,8 @@ def test_invalid_capture_query_does_not_call_the_cloud_client():
 
 def test_preset_search_and_details_show_compatibility_blocks_and_named_scenes():
     class PresetClient:
-        def search(self, category, query, page, size):
-            assert (category, query, page, size) == ("presets", "AC30", 0, 10)
+        def search(self, category, query, page, size, sort):
+            assert (category, query, page, size, sort) == ("presets", "AC30", 0, 50, "popular")
             return {"numberOfPages": 1, "data": [{"productId": "preset-id", "name": "AC30",
                                                   "creatorType": "quad", "creatorVersion": "3.1.0",
                                                   "updated": "2026-01-01", "downloadState": "downloaded"}]}
@@ -180,6 +182,24 @@ def test_preset_grid_preserves_positions_and_partial_splits():
     for bad in [{"row": -1, "column": 0}, {"row": 1, "column": 8}, None, {"row": 0, "column": 2}]:
         details["blocks"][0]["position"] = bad
         assert preset_grids.cloud_grid(details) is None
+
+
+def test_cloud_grid_uses_original_block_indices_for_the_default_scene():
+    from qc_mcp import preset_grids
+    details = {
+        "default_scene": 1, "scenes": [{"bypassed": [1]}, {"bypassed": [0]}],
+        "blocks": [{"name": "Tube", "model_id": "14000", "metadata": {"device_type": "pedal"},
+                    "position": {"row": 2, "column": 3}},
+                   {"name": "Gate", "model_id": "16001", "position": {"row": 0, "column": 0}}],
+    }
+    lanes = preset_grids.cloud_grid(details)
+    assert lanes[0]["scene"] == 1 and not lanes[0]["blocks"][0]["bypassed"]
+    tube = lanes[2]["blocks"][0]
+    assert tube["bypassed"] and tube["captureType"] == "pedal"
+    for bad in ([True], [2], [-1], None):
+        details["scenes"][1]["bypassed"] = bad
+        lanes = preset_grids.cloud_grid(details)
+        assert "scene" not in lanes[0] and "bypassed" not in lanes[2]["blocks"][0]
 
 
 def test_cached_grids_are_scoped_by_revision_and_device():
@@ -240,6 +260,22 @@ def test_permanent_request_only_releases_matching_pending_claims():
                 db.close()
 
 
+def test_preset_catalog_sort_tag_and_total():
+    class Catalog:
+        def search(self, category, query, **options):
+            assert (category, query) == ("presets", "#clean")
+            assert options == dict(username="artist", page=1001, size=50, sort="name", sort_dir="ascending")
+            return {"numberOfResults": 50101, "numberOfPages": 1003,
+                    "data": [{"productId": str(i), "name": str(i)} for i in range(50)]}
+
+    for filters in (["--query=@artist", "--tag=clean"], ["--query=@artist #clean"]):
+        code, output, _ = invoke(["search", "--json", "--category=presets", *filters,
+                                  "--page=1001", "--sort=name"], factory=Catalog)
+        result = json.loads(output)
+        assert not code and result["total"] == 50101 and result["hasNext"]
+        assert len(result["products"]) == 50
+
+
 def test_sampler_browse_and_queue_only_compatible_presets():
     calls = []
 
@@ -262,7 +298,7 @@ def test_sampler_browse_and_queue_only_compatible_presets():
         for key in ("capture", "nano", "quad"):
             code, _, _ = invoke(["queue-preset", "--json", "--product-id=" + key], factory=Presets)
             assert (code == 0) == (key == "quad")
-    assert calls == [("presets", "", {"sort": "popular"}), ("presets", "", {"username": "player"}), "quad"]
+    assert calls == [("presets", "", {"sort": "popular"}), ("presets", "", {"username": "player", "sort": "popular"}), "quad"]
 
 
 def test_saved_password_requires_consent_and_success_and_never_leaves_backend():

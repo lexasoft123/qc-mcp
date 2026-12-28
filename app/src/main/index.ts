@@ -58,8 +58,22 @@ async function releaseGain(): Promise<void> {
   return restoring
 }
 
+// Keep the bridge alive until the working grid's output is restored.
+let outputOwner: Leveling | null = null
+let releasingOutput: Promise<void> | null = null
+async function releaseOutput(): Promise<void> {
+  if (releasingOutput) return releasingOutput
+  const service = outputOwner
+  if (!service?.running) { outputOwner = null; return }
+  releasingOutput = service.call('cloud_output', { output: null }, 60000).then(() => {
+    if (outputOwner === service) outputOwner = null
+  }).finally(() => { releasingOutput = null })
+  return releasingOutput
+}
+
 async function stopBench(): Promise<void> {
   await releaseGain()
+  await releaseOutput().catch(() => console.warn('Check the temporary output on the QC.'))
   leveling?.stop()
   leveling = null
 }
@@ -196,14 +210,16 @@ function handlers(): void {
     Boolean(win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
       && event.senderFrame?.url === rendererURL())
   const denied = { authenticated: false, session_persisted: false, error: 'This window cannot access Cortex Cloud sign-in.' }
-  ipcMain.handle('cloud:search', (event, category: unknown, query: unknown, page: unknown) => {
+  ipcMain.handle('cloud:search', (event, category: unknown, query: unknown, page: unknown, sort: unknown = 'popular', tag: unknown = '') => {
     if (!trustedSender(event)) return { error: denied.error }
     if ((category !== 'presets' && category !== 'captures') ||
         typeof query !== 'string' || (category === 'captures' && !query.trim()) || query.length > 120 || query.includes('\0') ||
-        typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1000) {
+        typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0 || (category === 'captures' && page > 1000) ||
+        (sort !== 'popular' && sort !== 'recent' && sort !== 'name' && sort !== 'author') ||
+        typeof tag !== 'string' || tag.length > 100 || /[\s#\0]/.test(tag)) {
       return { error: 'Invalid Cloud search.' }
     }
-    return searchCloud(state.getPaths(), category, query.trim(), page)
+    return searchCloud(state.getPaths(), category, query.trim(), page, sort, tag)
   })
   ipcMain.handle('cloud:cleanup', async (event, enabled: unknown) => {
     if (!trustedSender(event) || typeof enabled !== 'boolean') throw new Error(denied.error)
@@ -223,11 +239,22 @@ function handlers(): void {
     rendering = request
     try { return (await request).products } finally { rendering = null }
   })
-  ipcMain.handle('cloud:open', async (event, id: unknown) => {
-    if (!trustedSender(event) || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id)) throw new Error(denied.error)
+  const validOutput = (value: unknown) => value === 0 || value === 1 || value === 2 || value === 19
+  ipcMain.handle('cloud:output', async (event, output: unknown) => {
+    if (!trustedSender(event) || (output !== null && !validOutput(output))) throw new Error(denied.error)
+    // A view exit can follow a recall already queued on the serialized service.
+    if (output === null) return releaseOutput()
     const service = bench()
     if (rendering || service.busy) throw new Error(t('device.switchBusy'))
-    const request = service.call('cloud_open', { product_id: id }, 60000)
+    outputOwner = service
+    await service.call('cloud_output', { output }, 60000)
+  })
+  ipcMain.handle('cloud:open', async (event, id: unknown, output: unknown) => {
+    if (!trustedSender(event) || (output !== undefined && !validOutput(output)) || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id)) throw new Error(denied.error)
+    const service = bench()
+    if (rendering || service.busy) throw new Error(t('device.switchBusy'))
+    if (output !== undefined) outputOwner = service
+    const request = service.call('cloud_open', { product_id: id, output }, 60000)
     rendering = request
     try { return (await request).grid } finally { rendering = null }
   })
@@ -834,6 +861,14 @@ app.on('before-quit', (event) => {
   if (rendering) {
     event.preventDefault()
     void cancelPreview().then(() => app.quit())
+    return
+  }
+  if (outputOwner || releasingOutput) {
+    event.preventDefault()
+    void releaseOutput().catch(() => {
+      outputOwner = null
+      console.warn('Check the temporary output on the QC.')
+    }).finally(() => app.quit())
     return
   }
   stopMonitor()

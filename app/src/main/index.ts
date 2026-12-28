@@ -98,7 +98,7 @@ function rendererURL(): string {
   return new URL(process.env.ELECTRON_RENDERER_URL || pathToFileURL(join(__dirname, '../renderer/index.html')).href).href
 }
 
-function create(): void {
+function create(hidden = false): void {
   win = new BrowserWindow({
     width: Math.round(980 * UI_SCALE),
     height: Math.round(716 * UI_SCALE),
@@ -130,7 +130,7 @@ function create(): void {
   // After the load, not before: a zoom set on an empty webContents is reset
   // when the document arrives.
   win.webContents.on('did-finish-load', () => win?.webContents.setZoomFactor(UI_SCALE))
-  win.on('ready-to-show', () => win?.show())
+  if (!hidden) win.on('ready-to-show', () => win?.show())
   win.webContents.on('context-menu', (_event, params) => {
     if (!win || !params.isEditable || params.frame?.url !== rendererURL()) return
     const flags = params.editFlags
@@ -804,7 +804,7 @@ async function registerDefaults(): Promise<void> {
 void app.whenReady().then(async () => {
   state.init()
   handlers()
-  create()
+  create(IS_MAC && app.commandLine.hasSwitch('start-hidden'))
   await state.push()
 
   // one cheap poll keeps the meter and the app/device state honest without
@@ -816,6 +816,7 @@ void app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) create()
+    else if (win && !win.isVisible()) win.show()
   })
 })
 

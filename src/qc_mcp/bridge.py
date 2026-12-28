@@ -56,16 +56,16 @@ class FifoBridge:
         self._fd_lock = threading.Lock()   # guards (re)opening fds
         self._stop = None
         self._thread = None
-        self._device_id = None
+        self.bridge_device_id = None
 
     def _check_device(self):
         devices = list_devices()
         if len(devices) > 1:
             raise BridgeError("Cortex Control bridge requires a single connected Quad Cortex")
         current = devices[0]["device_id"] if devices else None
-        if self._device_id is not None and current != self._device_id:
-            raise BridgeError("Cortex Control's USB device changed; reconnect the bridge")
-        self._device_id = current
+        if self.bridge_device_id is not None and current != self.bridge_device_id:
+            raise BridgeError("Cortex Control's USB device changed. Disconnect and reconnect in Patchbay.")
+        self.bridge_device_id = current
 
     def cached_version(self, timeout=2.5):
         """Sanitized Version observed during Cortex Control's own handshake.

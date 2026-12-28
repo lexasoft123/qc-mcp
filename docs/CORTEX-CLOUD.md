@@ -65,8 +65,15 @@ Save your edits first. Turning on **Live** opens the highlighted preset
 on the QC immediately so you can play your guitar through it. Click another
 preset name, signal chain or row to switch. Missing Cloud presets download
 temporarily without a prompt and sync all pending presets, including updates.
-The preset stays active until you switch away. The Play button still auditions
-the DI.
+The preset stays active until you switch away. Switching drops unsaved edits
+to a temporary copy opened for audition. Existing unsaved edits and edits
+to permanent presets still block a switch.
+
+**Temporary output** defaults to **Multiple outputs** in Live. Choose **Out 1/2**
+or **Out 3/4** to direct the guitar to one pair, or **Preset output** to use
+the saved routing. Changing this setting affects the current Live audition
+and subsequent selections. Leaving Live restores the output on the active
+preset. Patchbay never saves the override. DI playback still uses USB 5/6.
 
 Live starts off each time you enter Presets. With Live off, click to inspect
 or **double-click** to open on the QC. Use **Queue download** for copies you

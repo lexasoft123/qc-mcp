@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, LanguageSwitcher, ModalActions, SegmentedControl } from '@singz/ui'
-import type { CloudLane, CloudSort, CloudProduct, CloudStatus, CloudPresetDetails, LevelEvent, RecordedDI, SampleState, Snapshot } from '@shared/types'
+import type { CloudLane, CloudSort, CloudProduct, CloudStatus, CloudPresetDetails, LiveOutput, LevelEvent, RecordedDI, SampleState, Snapshot } from '@shared/types'
 import { favorites, readStars, saveStars, useCatalog, usePresetWindow } from '../cloudBrowser.js'
 import { Dialog } from '../components/Dialog.js'
 import { Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icons.js'
@@ -379,6 +379,11 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const [guide, setGuide] = useState(!snap.prefs.presetsGuideSeen)
   const guideButton = useRef<HTMLButtonElement>(null)
   const [liveMode, setLiveMode] = useState(false)
+  const [output, setOutput] = useState<LiveOutput>(19)
+  useEffect(() => {
+    if (!liveMode) return
+    return () => { void api.cloudOutput(null).catch(e => say(message(e), true)) }
+  }, [liveMode])
   const [cloudSource, setCloudSource] = useState(!live)
   const online = cloudSource && !!status?.authenticated
   const [downloads, setDownloads] = useState<Product[]>([])
@@ -397,7 +402,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const [tag, setTag] = useState('')
   const [failure, setFailure] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const [operation, setOperation] = useState<'opening' | 'removing' | 'keeping'>()
+  const [operation, setOperation] = useState<'opening' | 'removing' | 'keeping' | 'routing'>()
   const [transfer, setTransfer] = useState<Transfer>()
   const preparing = useRef<AbortController | null>(null)
   const [review, setReview] = useState(false)
@@ -565,6 +570,17 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     if (!busy && !reading) player.cue(p)
   }
 
+  async function changeOutput(value: LiveOutput): Promise<void> {
+    if (busy || value === output) return
+    setOperation('routing')
+    player.setError('')
+    try {
+      await api.cloudOutput(value)
+      setOutput(value)
+    } catch (e) { player.setError(message(e)) }
+    finally { setOperation(undefined) }
+  }
+
   function toggleLive(): void {
     setLiveMode(!liveMode)
     if (!liveMode && selectedProduct) void openOnQC(selectedProduct, true)
@@ -574,7 +590,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   async function openOnQC(p: Product, inLiveMode = liveMode): Promise<void> {
     if (busy || reading || failure || !live) return
     if (!synced.has(p.productId)) {
-      if (inLiveMode) await prepare(p, true)
+      if (inLiveMode) await prepare(p, true, output)
       else setRequest({ p, action: 'prepare' })
       return
     }
@@ -582,13 +598,13 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     player.cue(p)
     player.setError('')
     setSelected(p.productId)
-    await recall(p)
+    await recall(p, inLiveMode ? output : undefined)
   }
 
-  async function recall(p: Product): Promise<void> {
+  async function recall(p: Product, port?: LiveOutput): Promise<void> {
     setOperation('opening')
     try {
-      const lanes = await api.cloudOpen(p.productId)
+      const lanes = await api.cloudOpen(p.productId, port)
       player.setGrids(prev => ({ ...prev, [p.productId]: lanes }))
       say(t('cs.opened', { name: p.name }))
     } catch (e) { player.setError(message(e)) }
@@ -599,7 +615,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     setQueued(ids => ids.includes(id) ? ids : [...ids, id])
   }
 
-  async function prepare(p: Product, open = false): Promise<void> {
+  async function prepare(p: Product, open = false, port?: LiveOutput): Promise<void> {
     if (!online || !live || failure || reading || (!open && !canPlay) || busy || preparing.current) return
     setRequest(undefined)
     player.stop()
@@ -629,7 +645,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       if (!copy) {
         markQueued(p.productId)
         player.setError(t('cs.progress', { name: p.name }))
-      } else if (open) void recall(copy)
+      } else if (open) void recall(copy, port)
       else void player.play(copy)
     } catch (e) {
       if (!signal.aborted) player.setError(message(e))
@@ -775,14 +791,22 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     </div>
     {error && <div role="alert" className="cloud-error">{error}</div>}
     {!live && <p className="cs-note">{t('cs.connect')}</p>}
-    {online && <div className="cs-pages">
-      <span>{reading ? t('cs.reading') : transfer?.phase === 'cancelling'
+    {(online || liveMode) && <div className="cs-pages">
+      <span>{!online ? t('cs.liveLocal') : reading ? t('cs.reading') : transfer?.phase === 'cancelling'
         ? t('cs.cancelHint') : transfer ? t(transfer.open ? 'cs.autoOpen' : 'cs.autoPlay') : t(liveMode ? 'cs.liveCloud' : 'cs.playHint')}</span>
-      {tagPicker}
-      <LanguageSwitcher className="cs-picker" align="end" size="sm" aria-label={t('cs.sort')} value={sort}
+      {liveMode && <>
+        <label>{t('cs.output')}</label>
+        <LanguageSwitcher className="cs-picker cs-output" align="end" size="sm" aria-label={t('cs.output')}
+          value={String(output)} disabled={busy || reading || !live}
+          options={[{ value: '19', label: t('cs.multi') }, { value: '1', label: t('cs.out12') },
+            { value: '2', label: t('cs.out34') }, { value: '0', label: t('cs.nativeOutput') }]}
+          onChange={value => void changeOutput(Number(value) as LiveOutput)}/>
+      </>}
+      {online && tagPicker}
+      {online && <LanguageSwitcher className="cs-picker" align="end" size="sm" aria-label={t('cs.sort')} value={sort}
         disabled={browsingLocked || player.all}
         options={(['popular', 'recent', 'name', 'author'] as const).map(value => ({ value, label: t(`cs.${value}`) }))}
-        onChange={value => setSort(value as CloudSort)}/>
+        onChange={value => setSort(value as CloudSort)}/>}
     </div>}
     <div className="cs-browser">
     <div className="cs-list" ref={viewport.ref} tabIndex={0} aria-label={t('cs.title')}>

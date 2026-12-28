@@ -587,7 +587,8 @@ export interface Api {
   cloudCleanup(enabled: boolean): Promise<void>
   cloudDownloads(refresh: boolean | 'snapshot'): Promise<CloudProduct[]>
   cloudManage(productId: string, action: 'prepare' | 'prepareOpen' | 'keep' | 'remove', confirm: boolean): Promise<CloudProduct[]>
-  cloudOpen(productId: string): Promise<CloudLane[]>
+  cloudOpen(productId: string, output?: LiveOutput): Promise<CloudLane[]>
+  cloudOutput(output: LiveOutput | null): Promise<void>
   cloudDIInfo(di: string | Float32Array[]): Promise<SampleState>
   cloudTake(): Promise<RecordedDI>
   recordedDIs(): Promise<RecordedDI[]>
@@ -725,6 +726,7 @@ export interface CloudStatus {
 }
 
 
+export type LiveOutput = 0 | 1 | 2 | 19
 export type CloudSort = 'popular' | 'recent' | 'name' | 'author'
 export type CloudCategory = 'captures' | 'presets'
 

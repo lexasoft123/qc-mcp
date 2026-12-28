@@ -1,6 +1,8 @@
 """Audition synced Cortex Cloud presets in the serialized Leveling service."""
 import base64
 from contextlib import closing, contextmanager
+from copy import deepcopy
+from dataclasses import dataclass
 import hashlib
 import json
 import sqlite3
@@ -15,6 +17,38 @@ from . import cloud_auth, cloud_session, protocol as P
 
 SYNC_TIMEOUT = 35
 PREVIEW_GRACE = 30
+
+
+@dataclass
+class _Audition:
+    pointer: dict
+    serial: str
+    date: int | None
+    original: object
+    expected: object
+    output: int = 0
+    routed: bool = False
+
+
+def _output(value):
+    # GainCalOutputPortParameter.OutputPortId. Zero means use the saved routing.
+    if type(value) is not int or value not in (0, 1, 2, 19):
+        raise QCError("Invalid temporary output.")
+    return value
+
+
+def _instrument_outputs(grid):
+    head = next((ch.in_portid for ch in grid.chains if ch.in_portid in autolevel.PHYSICAL_IN_PORTS), None)
+    if head is None:
+        return []
+    inputs = [i for i, ch in enumerate(grid.chains) if ch.in_portid == head]
+    rows = autolevel._reachable_outputs(grid, inputs, follow_splits=True)
+    if not rows:
+        # Parallel amps can sum into one otherwise disconnected output row.
+        external = [i for i, ch in enumerate(grid.chains) if ch.out_portid not in autolevel.INTERNAL_OUT_PORTS]
+        return external if len(external) == 1 and grid.chains[inputs[0]].out_portid == 0 else []
+    # Preserve a separate effects send alongside the main guitar signal.
+    return [r for r in rows if grid.chains[r].out_portid not in (3, 8, 9)] or rows
 
 
 def _stimulus(message):
@@ -125,6 +159,7 @@ class Sampler:
         self.live_serial = None
         self.collect_at = float("inf")
         self.protected_until = {}
+        self.audition = None
 
     def cleanup(self, message):
         # Pausing or changing DIs leaves the device queue idle, but the audition is still open.
@@ -275,7 +310,7 @@ class Sampler:
             return result
         if message["action"] == "prepare":
             audio_io.find_device(device_id=qc.device_id)
-        transfer._require_clean_destination(qc)
+        self._check_switch(original, key, qc.read_message("PresetDirty", strict=True))
         phase("requesting")
         client = cloud_auth._client(timeout=6)
         with self._journal() as db:
@@ -289,7 +324,7 @@ class Sampler:
         result = refresh()
         if key not in self.entries and not cancel.is_set():
             phase("syncing")
-            transfer._require_clean_destination(qc)
+            self._check_switch(original, key, qc.read_message("PresetDirty", strict=True))
             autolevel.require_active(qc, original)
             if qc._cached_version().device_serial_number != serial:
                 raise QCError("The connected Quad Cortex changed. Refresh Downloads.")
@@ -376,21 +411,102 @@ class Sampler:
         if recorder.state in (recorder.ARMED, recorder.RECORDING):
             raise QCError("Stop recording in Leveling before previewing a preset.")
 
+    def _current_audition(self, pointer):
+        live = self.audition
+        if live and (live.pointer != pointer or live.serial != self.qc._cached_version().device_serial_number):
+            self.audition = None
+        return self.audition
+
+    def _check_switch(self, pointer, key, dirty):
+        live = self._current_audition(pointer)
+        if live and dirty is not None and dirty.action == P.ACTION["UPDATE"] and dirty.is_dirty:
+            active = pointer["downloads_key"]
+            row = self.entries.get(active, {})
+            if active != key and live.date and row.get("temporary") and row.get("deviceDate") == live.date:
+                return
+            # A port edit alone also marks a permanent preset dirty.
+            if live.routed and row.get("deviceDate") == live.date and self.qc.get_current_preset() == live.expected:
+                return
+        transfer._require_clean_reply(dirty)
+
+    def _route(self, live, output, current=None):
+        qc = self.qc
+        rows = _instrument_outputs(live.original)
+        before = live.expected if current is None else current
+        if len(before.chains) != len(live.expected.chains) or any(
+                (a.in_portid, a.out_portid) != (b.in_portid, b.out_portid)
+                for a, b in zip(before.chains, live.expected.chains)):
+            raise QCError("The routing changed on your QC. Check the output before switching.")
+        expected = deepcopy(before)
+        for i in rows:
+            expected.chains[i].out_portid = output or live.original.chains[i].out_portid
+        if before == expected:
+            live.output = output
+            return
+        touched = []
+        try:
+            for i in rows:
+                port = expected.chains[i].out_portid
+                if before.chains[i].out_portid != port:
+                    autolevel.require_active(qc, live.pointer)
+                    touched.append(i)
+                    qc.set_routing(i, out_portid=port)
+            for delay in (0, autolevel.ROUTING_SETTLE_S):
+                time.sleep(delay)
+                actual = qc.get_current_preset()
+                autolevel.require_active(qc, live.pointer)
+                if actual == expected:
+                    # Never adopt external edits into the grid allowed past the dirty guard.
+                    if live.expected is live.original:
+                        live.expected = deepcopy(live.original)
+                    for i in rows:
+                        live.expected.chains[i].out_portid = expected.chains[i].out_portid
+                    live.output, live.routed = output, True
+                    return
+            raise QCError("Could not verify the temporary output.")
+        except Exception:
+            for i in touched:
+                autolevel.require_active(qc, live.pointer)
+                qc.set_routing(i, out_portid=before.chains[i].out_portid)
+            if qc.get_current_preset() != before:
+                raise QCError("Check the output on your QC. Could not confirm the original routing.")
+            raise
+
+    def output(self, message):
+        value = message.get("output")
+        port = _output(0 if value is None else value)
+        if not self.audition:
+            return {}
+        live = self._current_audition(autolevel.require_active(self.qc))
+        if not live:
+            if value is None:
+                return {}
+            raise QCError("The selection changed. Select a preset in Live again.")
+        if port != live.output:
+            if self.entries.get(live.pointer["downloads_key"], {}).get("deviceDate") != live.date:
+                raise QCError("The preset changed. Check its output on your QC.")
+            grid = self.qc.get_current_preset()
+            if grid is None:
+                raise QCError("Could not read the current routing.")
+            self._route(live, port, grid)
+        return {}
+
     @contextmanager
     def _activate(self, key, *, temporary):
         qc = self.qc
         original, scene, dirty = qc.read_preset_status()
         if not (qc._is_local_pointer(original) or original["downloads_key"] or original["plugin_key"]):
             raise QCError("Cannot restore this preset. Select a saved preset first.")
-        transfer._require_clean_reply(dirty)
+        self._check_switch(original, key, dirty)
         autolevel.require_active(qc, original)
+        previous = self.audition
         baseline = None
         keep = False
         try:
             if original["is_downloads"] and original["downloads_key"] == key:
                 baseline, target = qc.get_current_preset(), original
             else:
-                baseline, target = qc.recall_verified(downloads_key=key)
+                baseline, target = qc.recall_verified(downloads_key=key, expected_before=original)
             if baseline is None or not any(m.hash for ch in baseline.chains for m in ch.models):
                 raise QCError("Empty preset. Check Downloads and refresh before retrying.")
             yield baseline, target
@@ -404,12 +520,28 @@ class Sampler:
                         self.emit({"event": "reamp", "phase": "restore"})
                 finally:
                     _restore(qc, original, scene, key, baseline)
+                    if previous and original.get("downloads_key") != key:
+                        self.audition = previous
+                        if previous.routed:
+                            restored = qc.get_current_preset()
+                            if restored != previous.original:
+                                self.audition = None
+                                raise QCError("The original preset changed. Check its output on your QC.")
+                            previous.expected = restored
+                            self._route(previous, previous.output)
 
     def open(self, message):
         key = message["product_id"]
         self._check(key)
-        with self._activate(key, temporary=False) as (preset, _):
-            return {"grid": self._readback(key, preset)}
+        port = _output(message.get("output", 0))
+        with self._activate(key, temporary=False) as (preset, pointer):
+            live = self._current_audition(pointer)
+            if live is None or live.expected != preset:
+                live = _Audition(pointer, self.live_serial, self.entries[key].get("deviceDate"), preset, preset)
+            grid = self._readback(key, live.original)
+            self._route(live, port)
+            self.audition = live if "output" in message or self.entries[key].get("temporary") else None
+            return {"grid": grid}
 
     def reamp(self, message):
         import numpy as np
@@ -452,4 +584,6 @@ class Sampler:
             return {"cancelled": True}
         if not np.isfinite(wet).all() or not np.any(wet):
             raise QCError("No usable USB 5/6 return. Check the preset and microphone permission.")
+        if self.audition and self.audition.pointer == target:
+            baseline = self.audition.original
         return {"audio": audio_io.encoded_wav(wet, rate), "grid": self._readback(key, baseline)}

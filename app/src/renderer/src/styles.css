@@ -1772,8 +1772,9 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-picker .lang-label { overflow-wrap: anywhere; }
 .cs-tools .cs-picker { max-width: 112px; }
 .cs-pages, .cs-note, .cs-list > p { font-size: 12px; color: var(--sz-dim); }
-.cs-pages { padding-top: 0; }
-.cs-pages > span { flex: 1; }
+.cs-pages { padding-top: 0; flex-wrap: wrap; }
+.cs-pages .cs-picker.cs-output { width: 176px; }
+.cs-pages > span { flex: 1; min-width: 150px; }
 .cs-pages .cs-picker { width: clamp(110px, 14vw, 155px); }
 .cs-note { padding: 0 var(--cs-pad) 8px; }
 .cs-list > p { text-align: center; padding: 28px; }

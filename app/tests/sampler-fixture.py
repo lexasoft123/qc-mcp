@@ -142,7 +142,10 @@ class Device:
         if name == "Version":
             return self._cached_version()
         assert name == "PresetDirty"
-        return P.message_class(name)(action=P.ACTION["UPDATE"], is_dirty=(root / "dirty").exists())
+        edited = (root / "audition-edit").exists()
+        if edited:
+            self.grid.name = "Edited audition"
+        return P.message_class(name)(action=P.ACTION["UPDATE"], is_dirty=edited or (root / "dirty").exists())
 
     def list_directory(self, strict, omit_factory_content=False, downloads_only=False, timeout_ms=None):
         assert strict and omit_factory_content
@@ -178,7 +181,13 @@ class Device:
         log("scene", scene)
 
     def recall_verified(self, *args, downloads_key, **kwargs):
-        assert self.grid.chains[0].in_portid == 1 and self.grid.chains[3].out_portid == 19
+        if (root / "live-routing").exists():
+            assert kwargs["expected_before"] == self.pointer
+            (root / "audition-edit").unlink(missing_ok=True)
+            self.grid.name = ""
+            self.grid.chains[3].out_portid = 4 if downloads_key == remote else 19
+        else:
+            assert self.grid.chains[0].in_portid == 1 and self.grid.chains[3].out_portid == 19
         if not downloads_key:
             assert args == ("Songs", 4, False)
         self.pointer = dict(self.pointer, is_downloads=bool(downloads_key), downloads_key=downloads_key)
@@ -194,6 +203,10 @@ class Device:
         return preset, self.pointer
 
     def set_routing(self, row, **fields):
+        if (root / "live-routing").exists():
+            assert row == 3 and list(fields) == ["out_portid"]
+            with (root / "live-routing").open("a") as out:
+                print(fields["out_portid"], file=out)
         for name, value in fields.items():
             setattr(self.grid.chains[row], name, value)
 

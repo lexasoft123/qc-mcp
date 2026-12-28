@@ -395,7 +395,7 @@ class CloudSamplerTests(unittest.TestCase):
     def test_explicit_open_leaves_download_selected_without_audio_or_save(self):
         result = self.s.open(self.msg)
         self.assertEqual(len(result["grid"]), 4)
-        self.qc.recall_verified.assert_called_once_with(downloads_key="abc")
+        self.qc.recall_verified.assert_called_once_with(downloads_key="abc", expected_before=self.original)
         self.assertEqual(self.qc.get_setlist_position(), self.target)
         self.qc.save_preset.assert_not_called()
         self.audio.assert_not_called()
@@ -417,6 +417,108 @@ class CloudSamplerTests(unittest.TestCase):
         self.assertEqual(block["name"], "Studio amp")
         self.s.live["captures"] = [{"files": [{"key": "a" * 64, "file_version": "2"}]}]
         self.assertNotIn("unlistedCapture", self.s.open(self.msg)["grid"][0]["blocks"][0])
+        self.qc.save_preset.assert_not_called()
+
+    def test_live_output_only_changes_guitar_endpoint_and_restores_without_saving(self):
+        self.grid.chains[3].out_portid = 4
+        self.grid.chains[1].in_portid = 2
+        self.grid.chains[1].out_portid = 2
+        before = deepcopy(self.grid)
+        result = self.s.open(dict(self.msg, output=19))
+        self.assertEqual(result["grid"][3]["output"], 4)
+        self.assertEqual([ch.out_portid for ch in self.grid.chains], [17, 2, 0, 19])
+        self.s.output({"output": 1})
+        self.assertEqual(self.grid.chains[3].out_portid, 1)
+        self.s.output({"output": 0})
+        self.assertEqual(self.grid, before)
+        self.s.output({"output": 2})
+        self.s.output({"output": None})
+        self.assertEqual(self.grid, before)
+        self.qc.recall_verified.assert_called_once()
+        self.qc.save_preset.assert_not_called()
+
+    def test_live_rejects_bad_ports_and_does_not_route_a_replacement_preset(self):
+        for port in (True, 14, 17, "1"):
+            with self.assertRaisesRegex(QCError, "Invalid"):
+                self.s.open(dict(self.msg, output=port))
+        self.qc.recall_verified.assert_not_called()
+        self.s.open(dict(self.msg, output=1))
+        self.qc.get_setlist_position.return_value = self.original
+        self.s.output({"output": None})
+        self.qc.set_routing.assert_called_once_with(3, out_portid=1)
+
+    def test_live_restoring_output_preserves_edits_to_permanent_preset(self):
+        self.s.entries["def"] = {"name": "Other"}
+        self.s.open(dict(self.msg, output=1))
+        self.qc.read_message.return_value.is_dirty = True
+        self.grid.name = "Keep this change"
+        self.s.output({"output": None})
+        self.assertEqual(self.grid.chains[3].out_portid, 19)
+        self.assertEqual(self.grid.name, "Keep this change")
+        with self.assertRaisesRegex(QCError, "unsaved"):
+            self.s.open({"product_id": "def", "output": 19})
+        self.qc.recall_verified.assert_called_once()
+
+    def test_live_split_keeps_external_send_and_does_not_override_a_manual_route(self):
+        self.grid.chains[0].out_portid = 1
+        self.grid.chains[0].split_control_points.add(split=2, mix=-1)
+        self.grid.chains[1].out_portid = 3
+        self.grid.chains[3].out_portid = 0
+        self.s.open(dict(self.msg, output=19))
+        self.assertEqual([ch.out_portid for ch in self.grid.chains], [19, 3, 0, 0])
+        self.grid.chains[0].out_portid = 2
+        with self.assertRaisesRegex(QCError, "routing changed"):
+            self.s.output({"output": None})
+        self.assertEqual(self.grid.chains[0].out_portid, 2)
+        self.qc.set_routing.assert_called_once()
+
+    def test_reamp_of_another_preset_restores_live_output_but_keeps_saved_grid(self):
+        self.s.entries["def"] = {"name": "Other"}
+        saved = deepcopy(self.grid)
+
+        def recall(*args, downloads_key, expected_before, **kwargs):
+            self.assertEqual(self.qc.get_setlist_position(), expected_before)
+            self.grid = deepcopy(saved)
+            pointer = dict(self.target, downloads_key=downloads_key)
+            self.qc.get_setlist_position.return_value = pointer
+            return deepcopy(self.grid), pointer
+
+        self.qc.recall_verified.side_effect = recall
+        self.s.open(dict(self.msg, output=2))
+        self.qc.read_message.return_value.is_dirty = True
+        self.audio.return_value = self.di, 48000
+        result = self.s.reamp(dict(self.msg, product_id="def"))
+        self.assertEqual(result["grid"][3]["output"], 19)
+        self.assertEqual(self.qc.get_setlist_position(), self.target)
+        self.assertEqual(self.grid.chains[3].out_portid, 2)
+        self.s.output({"output": None})
+        self.assertEqual(self.grid, saved)
+        self.qc.save_preset.assert_not_called()
+
+    def test_live_route_failure_rolls_back_before_restore(self):
+        self.qc.set_routing.side_effect = None
+        with self.assertRaisesRegex(QCError, "verify"):
+            self.s.open(dict(self.msg, output=1))
+        self.assertEqual(self.qc.get_setlist_position(), self.original)
+        self.assertEqual(self.qc.set_routing.call_args.kwargs, {"out_portid": 19})
+        self.qc.save_preset.assert_not_called()
+
+    def test_only_a_current_temporary_audition_can_discard_edits_on_switch(self):
+        self.s.entries["abc"].update(temporary=True, deviceDate=123)
+        self.s.entries["def"] = {"name": "Other"}
+        self.s.open(dict(self.msg, output=1))
+        self.qc.read_message.return_value.is_dirty = True
+        self.grid.name = "Edited tone"
+        for temporary, stamp in ((False, 123), (True, 124)):
+            self.s.entries["abc"].update(temporary=temporary, deviceDate=stamp)
+            with self.assertRaisesRegex(QCError, "unsaved"):
+                self.s.open({"product_id": "def", "output": 19})
+        self.qc.recall_verified.assert_called_once()
+        self.s.entries["abc"].update(temporary=True, deviceDate=123)
+        self.qc.recall_verified.side_effect = None
+        self.qc.recall_verified.return_value = (deepcopy(self.grid), dict(self.target, downloads_key="def"))
+        self.s.open({"product_id": "def", "output": 0})
+        self.qc.recall_verified.assert_called_with(downloads_key="def", expected_before=self.target)
         self.qc.save_preset.assert_not_called()
 
     def test_open_refuses_to_replace_unsaved_edits(self):
@@ -454,7 +556,7 @@ class CloudSamplerTests(unittest.TestCase):
             self.s.reamp(self.msg)
         self.assertEqual(self.qc.get_current_preset.call_count, 4)
         self.assertEqual(self.qc.get_setlist_position(), self.target)
-        self.qc.recall_verified.assert_called_once_with(downloads_key="abc")
+        self.qc.recall_verified.assert_called_once_with(downloads_key="abc", expected_before=self.original)
 
     def test_routing_dirty_flag_with_identical_grid_restores(self):
         def dirty(*args, **kwargs):
@@ -596,7 +698,7 @@ class CloudSamplerTests(unittest.TestCase):
         self.audio.side_effect = switch
         with self.assertRaisesRegex(QCError, "selection changed"):
             self.s.reamp(self.msg)
-        self.qc.recall_verified.assert_called_once_with(downloads_key="abc")
+        self.qc.recall_verified.assert_called_once_with(downloads_key="abc", expected_before=self.original)
         self.assertEqual(self.qc.set_routing.call_count, 2)
 
 

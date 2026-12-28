@@ -145,7 +145,7 @@ export class JsonService {
 
 }
 
-function diPayload(di: string | Float32Array[]) {
+export function diPayload(di: string | Float32Array[]) {
   return typeof di === 'string' ? { riff: di } : {
     channels: di.map(ch => Buffer.from(ch.buffer, ch.byteOffset, ch.byteLength).toString('base64'))
   }
@@ -163,7 +163,7 @@ export class Leveling extends JsonService {
     return await this.call('cloud_di_info', diPayload(di), 90000) as unknown as SampleState
   }
 
-  async cloudReamp(productId: string, di: string | Float32Array[]) {
+  async cloudReamp(productId: string | null, di: string | Float32Array[]) {
     const result = await this.call('cloud_reamp', { product_id: productId, monitor: true, ...diPayload(di) }, 180000)
     if (result.cancelled) return null
     if (typeof result.audio !== 'string' || !Array.isArray(result.grid) || result.grid.length !== 4) throw new Error(t('preview.unavailable'))
@@ -350,8 +350,8 @@ export class Leveling extends JsonService {
   }
 
   /** The riffs the package ships, so nobody needs a guitar to start. */
-  async riffs(): Promise<RiffList> {
-    return (await this.call('riffs', {}, 30000)) as unknown as RiffList
+  async riffs(includeLegacy = false): Promise<RiffList> {
+    return (await this.call('riffs', { include_legacy: includeLegacy }, 30000)) as unknown as RiffList
   }
 
   async useRiff(name: string, path?: string): Promise<SampleState> {

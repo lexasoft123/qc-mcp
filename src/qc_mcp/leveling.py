@@ -559,12 +559,16 @@ def measure_ops(bench, emit):
         """
         from . import riffs
         import os
-        return {"riffs": [{"name": n, "why": w, "seconds": s2,
+        recorded = os.path.isfile(audio_io.DEFAULT_SAMPLE_PATH)
+        legacy = {}
+        if recorded and m.get("include_legacy"):
+            legacy["legacyAudio"] = audio_io.encoded_wav(*audio_io.load_wav(audio_io.DEFAULT_SAMPLE_PATH))
+        return {**legacy, "riffs": [{"name": n, "why": w, "seconds": s2,
                            "path": riffs.path_for(n),
                            "rendered": os.path.exists(riffs.path_for(n))}
                           for n, w, s2 in riffs.catalogue()],
                 "loaded": loaded,
-                "recorded": os.path.isfile(audio_io.DEFAULT_SAMPLE_PATH)}
+                "recorded": recorded}
 
     def do_use_riff(m):
         """Select a built-in, a managed recording, or the original take (empty name)."""

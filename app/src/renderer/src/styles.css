@@ -1038,7 +1038,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
    Four bands down the right of the input rail: top bar, recorder, presets
    (the only scroller), dock. Every band whose content varies keeps its size. */
 
-.lvl-main, .cs-view {
+.lvl-main, .cs-view, .phasing {
   /* Grow the transport and dock together as height becomes available.
      The preset viewport must keep growing across the compact breakpoint. */
   --bench-room: clamp(0px, (100vh - 550px) / 10, 12px);
@@ -1825,7 +1825,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-actions svg { width: 16px; height: 16px; }
 .cs-view footer { border-top: 1px solid var(--sz-line-strong); }
 .cs-reference { padding: 6px var(--cs-pad); }
-.cs-view .cs-reference .xport { grid-template-rows: auto auto; margin: 0; padding: 8px 14px 10px; gap: 8px 14px; }
+:is(.phasing, .cs-view) .cs-reference .xport { grid-template-rows: auto auto; margin: 0; padding: 8px 14px 10px; gap: 8px 14px; }
 .cs-reference .xport-btn { height: max(46px, var(--transport-button)); }
 .cs-reference .xport-error { padding-top: 6px; }
 .lvl-reference { min-width: 0; }
@@ -1878,7 +1878,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
   .cs-tools h2 { font-size: 18px; }
   .cs-tools .cs-picker { max-width: 90px; }
   .cs-reference { padding-inline: 10px; }
-  .cs-view .cs-reference .xport { padding: 8px; gap: 8px; }
+  :is(.phasing, .cs-view) .cs-reference .xport { padding: 8px; gap: 8px; }
   .riff-head { gap: 4px; }
   .riff-head .slider { width: 55px; }
   .riff-head .eyebrow { display: none; }

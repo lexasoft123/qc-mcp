@@ -1,6 +1,6 @@
 """Audition synced Cortex Cloud presets in the serialized Leveling service."""
 import base64
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
@@ -53,22 +53,11 @@ def _instrument_outputs(grid):
 
 
 def _stimulus(message):
-    import numpy as np
-
     if "riff" in message:
         if message["riff"] not in riffs.RECORDINGS:
             raise ValueError("Choose a built-in guitar DI.")
         return riffs.render(message["riff"])
-    channels = message.get("channels")
-    if not isinstance(channels, list) or len(channels) not in (1, 2):
-        raise ValueError("Expected mono or stereo DI audio.")
-    frames = 60 * audio_io.QC_RATE
-    if any(not isinstance(c, str) or not 0 < len(c) <= frames * 4 * 4 // 3 for c in channels):
-        raise ValueError("Expected up to 60 seconds of DI audio.")
-    data = np.column_stack([np.frombuffer(base64.b64decode(c, validate=True), "<f4") for c in channels])
-    if not np.isfinite(data).all() or np.max(np.abs(data)) > 1:
-        raise ValueError("DI samples must be finite and within full scale.")
-    return data
+    return audio_io.decode_di(message.get("channels"))
 
 
 def di_info(message):
@@ -466,9 +455,9 @@ class Sampler:
         self.protected_until.pop(key, None)
         return result
 
-    def _check(self, key):
+    def _check(self, key, *, working_grid=False):
         qc = self.qc
-        if (key not in self.entries or self.live is None
+        if not working_grid and (key not in self.entries or self.live is None
                 or self.live_serial != qc._cached_version().device_serial_number):
             raise QCError("Sync this preset to Quad Cortex Downloads and refresh first.")
         if getattr(qc, "_reamp_incomplete", False):
@@ -616,16 +605,22 @@ class Sampler:
         qc = self.qc
         key = message["product_id"]
         cancel = message["_cancel"]
-        self._check(key)
+        self._check(key, working_grid=key is None)
         stim = _stimulus(message)
         audio_io.find_device(device_id=qc.device_id)
         if cancel.is_set():
             return {"cancelled": True}
-        self.emit({"event": "reamp", "phase": "recall"})
-        with self._activate(key, temporary=True) as (baseline, target):
+        if key is None:
+            # Phasing auditions the unsaved grid. Never recall or restore a saved preset.
+            pointer = autolevel.require_active(qc)
+            activation = nullcontext((qc.get_current_preset(), pointer))
+        else:
+            self.emit({"event": "reamp", "phase": "recall"})
+            activation = self._activate(key, temporary=True)
+        with activation as (baseline, target):
             if cancel.is_set():
                 return {"cancelled": True}
-            head, tail = autolevel.measurement_rows_from_grid(baseline)
+            head, tail = autolevel.measurement_rows_from_grid(baseline, preview=True)
             if cancel.is_set():
                 return {"cancelled": True}
             with autolevel.reamp_routing(qc, in_row=head, out_row=tail, expected=target, preview=True):
@@ -649,8 +644,11 @@ class Sampler:
 
         if cancel.is_set():
             return {"cancelled": True}
-        if not np.isfinite(wet).all() or not np.any(wet):
+        # USB noise alone is nonzero even when the preset returns no guitar.
+        if not np.isfinite(wet).all() or np.max(np.abs(wet), initial=0) <= 1e-5:
             raise QCError("No usable USB 5/6 return. Check the preset and microphone permission.")
+        if key is None:
+            return {"audio": audio_io.encoded_wav(wet, rate), "grid": _grid(baseline)}
         if self.audition and self.audition.pointer == target:
             baseline = self.audition.original
         return {"audio": audio_io.encoded_wav(wet, rate), "grid": self._readback(key, baseline)}

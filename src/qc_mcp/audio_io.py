@@ -309,6 +309,22 @@ def save_wav(path, data, rate=QC_RATE):
 
 
 # --------------------------------------------------------------- the sampler ----
+def decode_di(channels):
+    """Validate Patchbay's 48 kHz mono or stereo float channels before USB playback."""
+    import base64
+
+    np = _np()
+    if not isinstance(channels, list) or len(channels) not in (1, 2):
+        raise ValueError("Expected mono or stereo DI audio.")
+    frames = 60 * QC_RATE
+    if any(not isinstance(c, str) or not 0 < len(c) <= frames * 4 * 4 // 3 for c in channels):
+        raise ValueError("Expected up to 60 seconds of DI audio.")
+    data = np.column_stack([np.frombuffer(base64.b64decode(c, validate=True), "<f4") for c in channels])
+    if not np.isfinite(data).all() or np.max(np.abs(data)) > 1:
+        raise ValueError("DI samples must be finite and within full scale.")
+    return data
+
+
 def encoded_wav(data, rate):
     """Return a transient take to Patchbay without replacing the Leveling reference."""
     import base64

@@ -1,312 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, LanguageSwitcher, ModalActions, SegmentedControl } from '@singz/ui'
-import type { CloudLane, CloudSort, CloudProduct, CloudStatus, CloudPresetDetails, LiveOutput, LevelEvent, RecordedDI, SampleState, Snapshot } from '@shared/types'
+import type { CloudSort, CloudProduct, CloudStatus, CloudPresetDetails, LiveOutput, LevelEvent, Snapshot } from '@shared/types'
 import { favorites, readStars, saveStars, useCatalog, usePresetWindow } from '../cloudBrowser.js'
 import { Dialog } from '../components/Dialog.js'
 import { Alert, Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icons.js'
 import { BlockIcon, PresetGrid } from '../components/PresetGrid.js'
-import { RiffTransport } from '../components/RiffTransport.js'
-import { builtIn, decode, localDIs, type Track } from '../components/RiffPreview.js'
+import { ReferenceRiff, useReference } from '../components/ReferenceRiff.js'
 import { cleanError, isLinked } from '../derive.js'
 import { StartupTour } from '../components/StartupTour.js'
 import { T, t } from '../i18n.js'
-import { guitarDIs, maxCustomDIs, useSampler } from '../sampler.js'
 import { act, say } from '../store.js'
 
 const api = window.patchbay
 type Product = CloudProduct
 type TransferPhase = Extract<LevelEvent, { event: 'cloudPreview' }>['phase'] | 'cancelling'
 type Transfer = { product: Product; phase: TransferPhase; open: boolean }
-type Phase = 'recall' | 'record' | 'live' | 'restore' | 'stopping'
 const message = (e: unknown): string => cleanError(String(e)) || t('cs.failed')
-const time = (s: number): string => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
-function Elapsed(): React.JSX.Element {
-  const [seconds, setSeconds] = useState(0)
-  useEffect(() => {
-    const start = performance.now()
-    const timer = setInterval(() => setSeconds((performance.now() - start) / 1000), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  return <span aria-hidden className="mono"> · {time(seconds)}</span>
-}
-
-function stimulus(track: Track): string | Float32Array[] {
-  return track.riff ?? Array.from({ length: track.buffer.numberOfChannels }, (_, i) => track.buffer.getChannelData(i))
-}
-
-async function recordedTrack(take: RecordedDI): Promise<Track> {
-  const decoded = await decode(take.audio, take.name)
-  return { ...decoded, recorded: true, takeId: take.id ?? undefined }
-}
-
-function useAudition(selectPreset: (id: string) => void) {
-  const [tracks, setTracks] = useState<Track[]>([])
-  const [index, setIndex] = useState(0)
-  const [current, setCurrent] = useState<Product>()
-  const [dry, setDry] = useState(false)
-  const [phase, setPhase] = useState<Phase>()
-  const [playing, setPlaying] = useState(false)
-  const [all, setAll] = useState(false)
-  const [loop, setLoop] = useState(false)
-  const [volume, setVolume] = useState(30)
-  const [position, setPosition] = useState(0)
-  const [error, setError] = useState('')
-  const [grids, setGrids] = useState<Record<string, CloudLane[]>>({})
-  const cache = useRef(new Map<string, Track>())
-  const pending = useRef(false)
-  const stopMonitor = useRef<(() => void) | null>(null)
-  const generation = useRef(0)
-  const gain = useRef<GainNode | null>(null)
-  const source = useRef<AudioBufferSourceNode | null>(null)
-  const started = useRef(0)
-  const track = tracks[index]
-
-  useEffect(() => {
-    let closed = false
-    const saved = api.recordedDIs().then(takes => Promise.allSettled(takes.map(recordedTrack))).catch(() => {
-      if (!closed) setError(t('cs.readTakes'))
-      return []
-    })
-    Promise.all([Promise.all(guitarDIs.map(builtIn)), saved]).then(([items, takes]) => {
-      if (closed) return
-      for (const result of takes) {
-        if (result.status === 'fulfilled') items.push(result.value)
-        else setError(t('cs.readTakes'))
-      }
-      setTracks(items)
-    }).catch(() => setError(t('cs.failed')))
-    const off = api.leveling.onEvent(e => {
-      if (e.event === 'reamp' && pending.current) setPhase(prev => prev === 'stopping' ? prev : e.phase)
-    })
-    return () => {
-      closed = true
-      off()
-      generation.current++
-      stopMonitor.current?.()
-      if (pending.current) void api.cloudCancel()
-      if (source.current) source.current.onended = null
-      if (gain.current) void (gain.current.context as AudioContext).close()
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!playing && phase !== 'live') return
-    const id = setInterval(() => {
-      if (phase === 'live' && gain.current) {
-        setPosition(Math.max(0, gain.current.context.currentTime - started.current))
-        return
-      }
-      const node = source.current
-      if (node?.buffer) setPosition((node.context.currentTime - started.current) % node.buffer.duration)
-    }, 60)
-    return () => clearInterval(id)
-  }, [playing, phase])
-
-  function stop(): void {
-    generation.current++
-    if (source.current) {
-      const node = source.current
-      if (node.buffer) setPosition((node.context.currentTime - started.current) % node.buffer.duration)
-      source.current.onended = null
-      source.current.stop()
-      source.current = null
-    }
-    if (pending.current) {
-      stopMonitor.current?.()
-      setPosition(0)
-      setPhase('stopping')
-      void api.cloudCancel()
-    }
-    setPlaying(false)
-    setAll(false)
-  }
-
-  function select(i: number): void {
-    stop()
-    setIndex(i)
-    setPosition(0)
-    cache.current.clear()
-    setError('')
-  }
-
-  async function recorded(take: RecordedDI): Promise<void> {
-    const item = await recordedTrack(take)
-    setTracks([...tracks, item])
-    select(tracks.length)
-    if (!take.id) setError(t('cs.saveFailed'))
-    setDry(false)
-  }
-
-  async function add(files: File[]): Promise<void> {
-    if (!files.length) return
-    try {
-      const items = await localDIs(files, tracks.length - guitarDIs.length)
-      setTracks([...tracks, ...items])
-      select(tracks.length)
-    } catch { setError(t('preview.invalid')) }
-  }
-
-  // Schedule stereo USB blocks on one clock. Only the last audible block releases the QC.
-  function monitor(ctx: AudioContext, output: GainNode, token: number): () => void {
-    const scheduled = new Set<AudioBufferSourceNode>()
-    let next = 0
-    const off = api.leveling.onEvent(e => {
-      if (e.event !== 'reampAudio' || generation.current !== token) return
-      try {
-        const bytes = atob(e.pcm)
-        if (!bytes.length || bytes.length % 8) throw Error(t('preview.invalid'))
-        const pcm = new Float32Array(Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer)
-        const buffer = ctx.createBuffer(2, pcm.length / 2, 48000)
-        const left = buffer.getChannelData(0), right = buffer.getChannelData(1)
-        for (let i = 0; i < buffer.length; i++) {
-          left[i] = pcm[2 * i]
-          right[i] = pcm[2 * i + 1]
-        }
-        const node = ctx.createBufferSource()
-        node.buffer = buffer
-        node.connect(output)
-        node.onended = () => {
-          scheduled.delete(node)
-          if (e.last && generation.current === token) {
-            setPhase('restore')
-            api.cloudPlayed(e.request)
-          }
-        }
-        if (!next) {
-          started.current = ctx.currentTime + 0.12
-          setPhase('live')
-        }
-        if (next <= ctx.currentTime) next = ctx.currentTime + 0.12
-        node.start(next)
-        scheduled.add(node)
-        next += buffer.duration
-      } catch (e) {
-        stop()
-        setError(message(e))
-      }
-    })
-    return () => {
-      off()
-      for (const node of scheduled) {
-        node.onended = null
-        node.stop()
-      }
-      scheduled.clear()
-    }
-  }
-
-  async function play(product: Product | undefined, at = 0, raw = false, queue?: Product[]): Promise<void> {
-    if (pending.current || !track || (!raw && !product)) return
-    stop()
-    const token = generation.current
-    setCurrent(product)
-    if (product && !raw) selectPreset(product.productId)
-    setDry(raw)
-    setAll(!!queue)
-    setError('')
-    if (queue) setLoop(false)
-    const finish = (): void => {
-      setPosition(0)
-      if (queue?.length) void play(queue[0], 0, false, queue.slice(1))
-      else { setPlaying(false); setAll(false) }
-    }
-    let ownsReamp = false
-    try {
-      if (!gain.current) {
-        const ctx = new AudioContext({ sampleRate: 48000 })
-        gain.current = ctx.createGain()
-        gain.current.gain.value = volume / 100
-        gain.current.connect(ctx.destination)
-      }
-      const ctx = gain.current.context as AudioContext
-      await ctx.resume()
-      if (generation.current !== token) return
-      let take = track
-      if (!raw && product) {
-        const id = product.productId
-        const cached = cache.current.get(id)
-        if (cached) take = cached
-        else {
-          setPhase('recall')
-          ownsReamp = pending.current = true
-          setPosition(0)
-          stopMonitor.current = monitor(ctx, gain.current, token)
-          const result = await api.cloudReamp(id, stimulus(track))
-          if (!result || generation.current !== token) return
-          take = await decode(result.audio, product.name, undefined, 61.01)
-          if (generation.current !== token) return
-          // Keep memory bounded even for a playlist of minute-long stereo WAVs.
-          if (cache.current.size >= 4) cache.current.delete(cache.current.keys().next().value!)
-          cache.current.set(id, take)
-          setGrids(prev => ({ ...prev, [id]: result.grid }))
-          // The first pass was already heard. A loop continues from the cached recording.
-          if (queue || !loop) {
-            release()
-            finish()
-            return
-          }
-          at = 0
-        }
-      }
-      const node = ctx.createBufferSource()
-      node.buffer = take.buffer
-      node.loop = !queue && loop
-      node.connect(gain.current)
-      node.onended = () => {
-        if (source.current !== node) return
-        source.current = null
-        finish()
-      }
-      const offset = at < take.buffer.duration ? at : 0
-      started.current = ctx.currentTime - offset
-      source.current = node
-      node.start(0, offset)
-      setPosition(offset)
-      setPlaying(true)
-    } catch (e) {
-      if (token === generation.current) setError(message(e))
-      else say(message(e), true)
-      setAll(false)
-    } finally {
-      if (ownsReamp) release()
-    }
-
-    function release(): void {
-      stopMonitor.current?.()
-      stopMonitor.current = null
-      ownsReamp = pending.current = false
-      setPhase(undefined)
-      if (!source.current) setPosition(0)
-    }
-  }
-
-  function changeMode(raw: boolean, product?: Product): void {
-    if (pending.current || raw === dry) return
-    const buffer = raw ? track : product && cache.current.get(product.productId)
-    // An unprocessed preset cannot seek. Wait for an explicit Play before recalling the QC.
-    const at = buffer ? Math.min(position, Math.max(0, buffer.buffer.duration - 0.01)) : 0
-    if (playing && buffer) void play(product, at, raw)
-    else { stop(); setDry(raw); setPosition(at) }
-  }
-
-  const cue = useCallback((p: Product | undefined) => {
-    if (!pending.current && !source.current) { setCurrent(p); setPosition(0); setDry(false) }
-  }, [])
-
-  return { tracks, index, current, phase, position, playing, all, dry, track, error, grids, cache, setError, setGrids,
-    cue, play, stop, select, add, recorded, changeMode, setPosition, loop, volume,
-    toggleLoop() {
-      if (source.current) source.current.loop = !loop
-      setLoop(!loop)
-    },
-    setVolume(value: number) {
-      setVolume(value)
-      if (gain.current) gain.current.gain.value = value / 100
-    },
-    rename: (name: string) => setTracks(tracks.map(tr => tr === track ? { ...tr, name } : tr)),
-    remove: () => { select(0); setTracks(tracks.filter((_, i) => i !== index)) } }
-}
-
 
 function PresetsGuide({ onClose }: { onClose: () => void }) {
   const [index, setIndex] = useState(0)
@@ -357,13 +66,12 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const [descriptions, setDescriptions] = useState<Record<string, Exclude<CloudPresetDetails, { error: string }>>>({})
   const [tag, setTag] = useState('')
   const [failure, setFailure] = useState('')
-  const input = useRef<HTMLInputElement>(null)
   const [operation, setOperation] = useState<'opening' | 'removing' | 'keeping' | 'routing'>()
   const [transfer, setTransfer] = useState<Transfer>()
   const preparing = useRef<AbortController | null>(null)
   const [review, setReview] = useState(false)
   const [request, setRequest] = useState<{ p: Product; action: 'prepare' | 'remove' }>()
-  const player = useAudition(setSelected)
+  const player = useReference(live, setSelected)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   // App keys this view by device and daemon. A late reply must never play on
@@ -416,24 +124,8 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     })
     return () => { closed = true }
   }, [live, refresh])
-  const recorder = useSampler(live, player.recorded)
-  const [facts, setFacts] = useState<{ track: Track; info?: SampleState }>()
-  useEffect(() => {
-    const track = player.track
-    if (!live || !track) return
-    let closed = false
-    void api.cloudDIInfo(stimulus(track)).then(info => {
-      if (!closed) setFacts({ track, info })
-    }).catch(() => {
-      // A waveform from the decoded WAV remains usable without loudness data.
-      if (!closed) setFacts({ track })
-    })
-    return () => { closed = true }
-  }, [live, player.track])
-  const analyzing = live && !!player.track && facts?.track !== player.track
-  const tracking = recorder.state === 'armed' || recorder.state === 'recording' || recorder.transitioning
-  const full = player.tracks.length >= guitarDIs.length + maxCustomDIs
-  const browsingLocked = !!operation || tracking
+  const { tracking, analyzing } = player
+  const browsingLocked = !!operation || tracking || player.adding
   const busy = browsingLocked || analyzing || !!transfer || !!player.phase
   const canPlay = live && !analyzing && !reading && !failure && !!player.track
   const browsing = online && !starred
@@ -452,7 +144,6 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const previews = downloads.filter(p => p.temporary)
   useEffect(() => { if (!previews.length) setReview(false) }, [previews.length])
   const ready = useMemo(() => canPlay ? products.filter(p => synced.has(p.productId)) : [], [canPlay, products, synced])
-  const custom = player.index >= guitarDIs.length
   const selectedProduct = useMemo(() => products.find(p => p.productId === selected) ?? products[0], [products, selected])
   const current = transfer?.product ?? (player.current && (busy || player.playing || products.some(p => p.productId === player.current?.productId))
     ? player.current : selectedProduct)
@@ -660,12 +351,9 @@ export function CloudSampler({ snap, status, signIn, expired }: {
   const { phase, playing, dry, track, position } = player
   const local = !!current && synced.has(current.productId)
   const cached = current && player.cache.current.get(current.productId)
-  const active = dry ? track : cached
   const needsDownload = !dry && current && !local && !cached
   const disabled = transfer ? transfer.phase === 'cancelling' : tracking || analyzing || !!operation || !track || phase === 'stopping' || phase === 'restore' ||
     (!playing && !phase && !dry && (!current || !canPlay || (!local && !online)))
-  const action = phase || transfer ? t('lvl.tp.stop') : playing ? t('cs.pause')
-    : position > 0 && active ? t('cs.resume') : dry ? t('cs.playDry') : cached ? t('cs.replay') : t('cs.playQC')
   const toggle = (): void => {
     if (disabled) return
     if (transfer) preparing.current?.abort()
@@ -678,26 +366,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     const next = index < 0 ? 0 : (index + delta + ready.length) % ready.length
     void player.play(ready[next])
   }
-  const duration = track?.buffer.duration ?? 0
-  const mode = <SegmentedControl aria-label={t('cs.monitor')} disabled={busy || !track} value={dry ? 'dry' : 'preset'}
-    options={[{ value: 'dry', label: t('cs.dry') }, { value: 'preset', label: t('cs.preset') }]}
-    onChange={v => player.changeMode(v === 'dry', current)} />
-  const phaseLabel = transfer ? t(`cs.${transfer.phase}`) : operation ? t(`cs.${operation}`) : phase ? t(`cs.${phase}`) : ''
-  const preset = dry ? '' : current?.name ?? t('cs.choose')
-  const header = <div className="riff-head">
-    <span className="eyebrow">{t('msd.riff')}</span>
-    {mode}
-    <strong title={preset}>{preset}</strong>
-    {phaseLabel && <span className="cs-phase" role="status" title={phaseLabel}>{phaseLabel}{transfer && <Elapsed/>}</span>}
-    {!transfer && <span className="mono">{time(Math.min(position, duration))} / {time(duration)}</span>}
-    <Button icon size="sm" aria-label={t('cloud.previous')} disabled={busy || !ready.length} onClick={() => step(-1)}>◀</Button>
-    <Button icon size="sm" aria-label={t('cloud.next')} disabled={busy || !ready.length} onClick={() => step(1)}>▶</Button>
-    <Button icon size="sm" aria-label={t('cs.loop')} title={t('cs.loop')} active={player.loop}
-      disabled={busy || player.all} onClick={player.toggleLoop}>↻</Button>
-    <input type="range" className="slider" value={player.volume} aria-label={t('preview.volume')}
-      title={t('preview.volume') + ' ' + player.volume + '%'} onChange={e => player.setVolume(+e.target.value)} />
-  </div>
-
+  const phaseLabel = transfer ? t(`cs.${transfer.phase}`) : operation ? t(`cs.${operation}`) : ''
   const error = player.error || failure
   const revisionInfo = details && revision(details)
   // The UIKit picker builds every option even while closed. Keep it out of playback updates.
@@ -892,32 +561,9 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     </aside>}
     </div>
     <footer>
-      <RiffTransport sampler={recorder} playing={playing}
-        primary={live && !player.track?.recorded && !player.playing && !busy && !full}
-        running={!!operation || !!player.phase || !!transfer}
-        onPlay={toggle}
-        reference={{
-          tracks: player.tracks, index: player.index, select: player.select,
-          info: facts?.track === player.track ? facts?.info : undefined,
-          header, position, playTitle: action, playDisabled: disabled,
-          seek: active && !busy ? at => {
-            if (playing) void player.play(current, at, dry)
-            else player.setPosition(at)
-          } : undefined,
-          rename: player.rename, remove: player.remove,
-          full, editingDisabled: busy || player.playing,
-          canRecord: live && !!player.track && !player.playing && !reading && !analyzing,
-          actions: <>
-            {custom && !player.track?.takeId && <Button size="sm" icon disabled={busy} aria-label={t('preview.remove', { name: player.track.name })}
-                  onClick={player.remove}>×</Button>}
-            <Button icon size="sm" aria-label={t('preview.add')} title={t(full ? 'cs.full' : 'preview.add')}
-              disabled={busy || !player.track || full} onClick={() => input.current?.click()}>＋</Button>
-            <input ref={input} hidden type="file" accept=".wav" multiple onChange={e => {
-              void player.add(Array.from(e.target.files ?? [])); e.target.value = ''
-            }}/>
-          </>
-        }}
-      />
+      <ReferenceRiff player={player} current={current} reading={reading} busy={busy}
+        running={!!operation || !!transfer} disabled={disabled} onPlay={toggle}
+        phaseLabel={phaseLabel} transfer={!!transfer} step={ready.length ? step : undefined} />
     </footer>
     {review && !!previews.length && <Dialog title={t('cs.previews')} onClose={() => setReview(false)}>
       <div className="dialog-body cs-details">

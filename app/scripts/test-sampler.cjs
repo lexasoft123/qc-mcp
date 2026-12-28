@@ -730,6 +730,33 @@ async function check(app, root) {
     await page.locator('[form=di-edit]').click()
     await di.getByText('Leveling riff', { exact: true }).waitFor()
     await measureTake('Leveling riff', 73728)
+    await page.keyboard.press('Meta+5')
+    await button('Skip tour').click()
+    await picker.click()
+    assert.ok(await menu.getByText('Your take', { exact: true }).count())
+    await menu.getByText('Leveling riff', { exact: true }).click()
+    const beforePreview = events().length
+    await mainPlay.click()
+    await live.waitFor()
+    assert.ok(await button('Measure phase').isDisabled())
+    await page.locator('.cs-phase').waitFor({ state: 'hidden' })
+    assert.match(events().slice(beforePreview), /record 73728/)
+    assert.doesNotMatch(events().slice(beforePreview), /recall/)
+    assert.ok(await di.evaluate(el => el.scrollWidth <= el.clientWidth &&
+      el.querySelector('.xport-tape').clientWidth > 100 && el.getBoundingClientRect().right <= innerWidth))
+    await transport('Rec').click()
+    await button('Keep +8 dB').click()
+    await di.getByText('Take 2', { exact: true }).waitFor()
+    await deleteTake('Take 2')
+    await di.getByText('Chords · Strat', { exact: true }).waitFor()
+    await di.locator('.xport-facts').filter({ hasText: '-19.7 dBFS' }).waitFor()
+    if (process.env.PATCHBAY_TEST_SHOTS) {
+      // Electron's page zoom clips Playwright screenshots at the right edge.
+      const png = await win.evaluate(async w => (await w.webContents.capturePage()).toPNG().toString('base64'))
+      fs.writeFileSync(join(process.env.PATCHBAY_TEST_SHOTS, 'phasing.png'), Buffer.from(png, 'base64'))
+    }
+    assert.deepEqual(fs.readFileSync(referencePath), existingReference)
+    console.log('PASS Phasing records and plays shared DIs on the working grid without recalling a preset')
     await page.reload()
     await sampler()
     await picker.click()

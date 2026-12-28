@@ -58,8 +58,8 @@ selection. Ask your client to run `device_info()` if the models look alike.
 Open **Presets** to browse the QC’s Downloads. Select **Cloud** to browse
 online presets or open **Captures** to search Neural Captures without USB.
 Use **Sign in** or **Account** in the top bar to manage Cortex Cloud access.
-Use ⌘1 through ⌘8 on macOS, or Ctrl+1 through Ctrl+8 on Windows, to switch
-between Home, Presets, Captures, Leveling, MIDI, Console, Setup and Logs.
+Use ⌘1 through ⌘9 on macOS, or Ctrl+1 through Ctrl+9 on Windows, to switch
+between Home, Presets, Captures, Leveling, Phasing, MIDI, Console, Setup and Logs.
 Ask your AI client to inspect a product or queue a download for your account.
 Choosing a unit in the header does not send queued content to it.
 See [Cloud account and capture management](../docs/CORTEX-CLOUD.md) and
@@ -95,15 +95,16 @@ the [MCP tool list](../README.md#mcp-tools).
 ### Phasing
 
 Use **Phasing** to check whether parallel amps cancel in the mix. Open it
-with **⌘7** on macOS or **Ctrl+7** on Windows. On your first visit, a guided
+with **⌘5** on macOS or **Ctrl+5** on Windows. On your first visit, a guided
 demo highlights each control using a **Squid Vs Vixen** measurement. It works
 offline and plays no audio. Click **Guide** to replay it.
 
 1. Connect one Quad Cortex over USB. Try **Squid Vs Vixen**, scene **H**,
    or use a preset with two parallel amp and cab paths from Input 1.
    Keep Send 1 and row 4, column 8 free. Turn down your monitors.
-2. Pick a reference riff and click **Measure phase**. Leave the preset and
-   scene untouched. The dials show where the cab signals oppose each other.
+2. Choose a **Source**, record with **Rec** or add a WAV with **＋**.
+   Preview it dry or through your preset. Click **Measure phase** and leave
+   the preset and scene untouched until the dials appear.
 3. If there’s room, **Test & apply** compares Phase Doctor settings through
    the final stereo mix. Listen to **Before** and **After**. A setting that
    passes stays on the device unsaved and affects all scenes.
@@ -116,7 +117,7 @@ spectrum controls, stereo thresholds and troubleshooting.
 
 ### MIDI setup and help
 
-Open **MIDI** with ⌘5 on macOS or Ctrl+5 on Windows. The DAW guide covers
+Open **MIDI** with ⌘6 on macOS or Ctrl+6 on Windows. The DAW guide covers
 REAPER, Ableton Live and Logic Pro. The preset calculator and searchable
 CorOS 4.2 CC reference also work offline. Select Mini for four-slot banks.
 Copying events does not transmit MIDI.

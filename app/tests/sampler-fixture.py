@@ -34,7 +34,10 @@ products = {
               compatibility=["quad"], updated="2026-02-01T12:00:00Z", downloadState=state,
               details={"scenes": [{"name": "Chorus"}],
                        "blocks": [{"name": "Drive", "model_id": "6", "position": {"row": 2, "column": 4}}],
-                       "split_control_points": [{"chain": 0, "split": 2}]})
+                       "inputs": [{"text": "Input 1"}, {}, {"text": "Previous Row"}],
+                       "outputs": [{"text": "Row 3"}] + [{"text": "Multiple Outputs"}] * 3,
+                       "split_control_points": [{"chain": 0, "split": 7}, {"chain": 2, "split": 3, "mix": 4}]
+                       if key == local else [{"chain": 0, "split": 0}, {"chain": 2, "mix": 7}]})
     for key, name, state in [(local, "Studio clean", "downloaded"), (remote, "Stage drive", "not_downloaded")]
 }
 
@@ -162,7 +165,8 @@ class Device:
             products[local]["name"] = "Updated clean"
         files = [dict(key=k, cloud_id=k, date_ms=1700000000000 if k == local else 1769860800000, name=p["name"], author="guitarist", tags=["Clean"])
                  for k, p in products.items() if k == local or (root / k).exists()]
-        return {"presets": [dict(key="cloud-0-1", is_downloads=True, files=files)]}
+        return {"presets": [dict(key="cloud-0-1", is_downloads=True, files=files)],
+                "captures": [] if downloads_only else [{"files": []}]}
 
     def read_preset_status(self, *, with_scene=True):
         return self.pointer, self.scene if with_scene else None, self.read_message("PresetDirty", strict=True)

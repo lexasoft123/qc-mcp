@@ -53,6 +53,29 @@ class DownloadsSnapshotTests(unittest.TestCase):
         self.version.device_serial_number = ""
         self.assertEqual(restarted.downloads({"snapshot": True})["products"], [])
 
+    def test_refresh_rechecks_cached_capture_by_key_without_recall(self):
+        sampler = cloud_sampler.Sampler(self.qc, None)
+        capture = {"key": "a" * 64, "name": "Same name"}
+        self.qc.list_directory.return_value["captures"] = [{"files": [capture]}]
+        sampler.downloads({})
+        preset = P.message_class("RecallPreset")().preset
+        for _ in range(4):
+            preset.chains.add()
+        model = preset.chains[0].models.add(hash=QuadCortex.CAPTURE_V2)
+        for _ in range(QuadCortex.CAPTURE_FILE_NAME_PARAM + 1):
+            model.params.add()
+        model.params[-1].param_values.add(string_value="b" * 64 + "Same name")
+        self.assertTrue(sampler._readback("abc", preset)[0]["blocks"][0]["unlistedCapture"])
+
+        def block(**options):
+            return sampler.downloads(options)["products"][0]["grid"][0]["blocks"][0]
+
+        self.assertNotIn("unlistedCapture", block(snapshot=True))
+        self.assertTrue(block(refresh=True)["unlistedCapture"])
+        capture["key"] = "b" * 64
+        self.assertNotIn("unlistedCapture", block(refresh=True))
+        self.qc.recall_verified.assert_not_called()
+
     def test_refresh_replaces_the_snapshot_only_with_verified_downloads(self):
         sampler = cloud_sampler.Sampler(self.qc, None)
         with patch.object(cloud_sampler.time, "monotonic", return_value=15) as clock:

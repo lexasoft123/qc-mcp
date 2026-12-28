@@ -1781,7 +1781,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-list > p { text-align: center; padding: 28px; }
 .cs-view .cloud-error { margin: 0 var(--cs-pad) 8px; max-height: 60px; overflow: auto; overflow-wrap: anywhere; }
 .cs-browser { display: flex; flex: 1; min-height: 90px; }
-.cs-list { --preset-height: 50px; overflow-anchor: none; min-width: 0; flex: 1; overflow: auto; container-type: inline-size; scroll-padding-block-start: 32px; }
+.cs-list { outline: none; --preset-height: 50px; overflow-anchor: none; min-width: 0; flex: 1; overflow: auto; container-type: inline-size; scroll-padding-block-start: 32px; }
 .cs-row {
   display: grid; align-items: center; padding: 0 var(--cs-pad); height: var(--preset-height);
   grid-template-columns: 34px minmax(155px, 1fr) minmax(80px, 1.45fr) var(--cs-status) 74px;
@@ -1805,7 +1805,7 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-chain { display: flex; gap: 6px; align-items: center; height: 32px; }
 .cs-chain em { font-style: normal; text-overflow: ellipsis; overflow: hidden; }
 .cs-chain:has(.cs-grid) { width: 100%; height: 100%; justify-content: flex-start; }
-.cs-grid { display: block; width: min(100%, 102px); height: 44px; }
+.cs-grid { display: block; width: min(100%, 75px); height: 44px; }
 .cs-details .cs-grid { width: 100%; height: auto; color: var(--sz-dim); margin: 10px 0; }
 .cs-name:hover, .cs-author:hover, .cs-chain:hover, .chosen .cs-name, .cs-actions .on { color: var(--sz-accent); }
 .cs-state { white-space: nowrap; line-height: 16px; }
@@ -1852,7 +1852,9 @@ abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--sz-line-str
 .cs-lane { display: flex; gap: 12px; align-items: baseline; padding-block: 6px; border-top: 1px solid var(--sz-line); }
 .cs-lane > span { font: 11px var(--sz-font-mono); color: var(--sz-dim); }
 .cs-block { display: flex; align-items: center; gap: 9px; padding-block: 2px; line-height: 1.3; }
-.cs-block small { display: block; color: var(--sz-accent); margin-top: 2px; }
+.cs-unlisted { display: flex; gap: 6px; align-items: baseline; color: var(--sz-accent); margin-bottom: 6px; }
+.cs-unlisted strong { display: block; color: var(--sz-text); }
+.cs-unlisted svg { flex: none; align-self: flex-start; margin-top: 2px; }
 .cs-block svg { flex: 0 0 22px; height: 22px; width: 22px; }
 @container (max-width: 750px) {
   .cs-row { gap: 9px; grid-template-columns: 34px minmax(125px, 1fr) minmax(98px, .8fr) var(--cs-status) 74px; }

@@ -71,7 +71,9 @@ def test_verified_status_preserves_session_when_cloud_is_unavailable():
             assert verify
             return {"authenticated": True, "session_persisted": True, "error": "Cloud unavailable"}
 
-    code, output, _ = invoke(["status", "--json", "--verify"], factory=OfflineClient)
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+            cloud_session, "default_session_path", return_value=Path(tmp) / "session"):
+        code, output, _ = invoke(["status", "--json", "--verify"], factory=OfflineClient)
     assert code == 1 and json.loads(output) == {
         "authenticated": True, "session_persisted": True, "error": "Cloud unavailable"}
 

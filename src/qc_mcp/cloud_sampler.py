@@ -74,6 +74,18 @@ def di_info(message):
     return audio_io.sample_facts(_stimulus(message), audio_io.QC_RATE)
 
 
+def _same_routed_grid(actual, expected):
+    if actual is None or expected is None:
+        return False
+    if actual == expected:
+        return True
+    # CorOS can stamp both version fields seconds after a temporary port edit.
+    check = deepcopy(actual)
+    check.modified_version[:] = expected.modified_version
+    check.oldest_compatible_version[:] = expected.oldest_compatible_version
+    return check == expected
+
+
 def _restore(qc, original, scene, target_id, baseline):
     active, _, dirty = qc.read_preset_status(with_scene=False)
     if active == original:
@@ -84,7 +96,7 @@ def _restore(qc, original, scene, target_id, baseline):
         raise QCError("Check USB routing on the Quad Cortex before continuing.")
     # Routing already verified the restored ports. Only a dirty preset needs
     # another full grid read to distinguish user edits from temporary routing.
-    if dirty.is_dirty and (baseline is None or qc.get_current_preset() != baseline):
+    if dirty.is_dirty and not _same_routed_grid(qc.get_current_preset(), baseline):
         transfer._require_clean_reply(dirty)
     qc.recall_verified(original["folder_key"], original["position"] or 0, original["is_factory"],
                        downloads_key=original["downloads_key"], plugin_key=original["plugin_key"],
@@ -95,7 +107,7 @@ def _restore(qc, original, scene, target_id, baseline):
         qc.confirm_scene(scene)
 
 
-def _grid(preset, live):
+def _grid(preset):
     # Full readbacks use array positions. Model.column is for incremental edits.
     lanes = []
     for chain in preset.chains:
@@ -105,15 +117,26 @@ def _grid(preset, live):
                 info = catalog.lookup(model.hash) or {}
                 block = {"slot": slot, "category": info.get("category_id"),
                          "name": telemetry.capture_name(model) or info.get("name") or str(model.hash)}
-                # Local recall is authoritative. The directory can omit a capture used by the QC.
                 capture = telemetry._capture_file(model)
-                if capture and not directory.find_capture(live, capture[:64]):
-                    block["unlistedCapture"] = True
+                if capture:
+                    block["captureKey"] = capture[:64]
                 blocks.append(block)
         lanes.append({"input": chain.in_portid, "output": chain.out_portid, "blocks": blocks,
                       "splits": [[s.split, s.mix] for s in chain.split_control_points
                                  if (s.split, s.mix) != (-1, -1)]})
     return lanes
+
+
+def _check_captures(grids, live):
+    # The capture library can change without a preset revision. Never cache the warning.
+    keys = {f["key"] for _, f in directory.iter_files(live or {}, "captures")}
+    for grid in grids:
+        for lane in grid:
+            for block in lane["blocks"]:
+                block.pop("unlistedCapture", None)  # Older cached layouts have no file key.
+                key = block.pop("captureKey", None)
+                if live and live.get("captures") and key and key not in keys:
+                    block["unlistedCapture"] = True
 
 
 def _downloads_snapshot(serial, entries=None):
@@ -238,6 +261,7 @@ class Sampler:
         if message.get("snapshot"):
             products = _downloads_snapshot(serial)
             preset_grids.attach(products, serial=serial)
+            _check_captures((p["grid"] for p in products if p.get("gridSource") == "qc"), None)
             return {"products": products}
         if (self.live is None or message.get("refresh") or serial != self.live_serial
                 or time.monotonic() >= self.live_until):
@@ -269,13 +293,15 @@ class Sampler:
             self.live_until = time.monotonic() + 60
         products = [dict(p) for p in self.entries.values()]
         preset_grids.attach(products, serial=serial)
+        _check_captures((p["grid"] for p in products if p.get("gridSource") == "qc"), self.live)
         return {"products": products}
 
     def _readback(self, key, preset):
-        grid = _grid(preset, self.live)
+        grid = _grid(preset)
         serial = self.qc._cached_version().device_serial_number
         if serial:
             preset_grids.save(key, grid, self.entries[key].get("deviceDate"), serial=serial)
+        _check_captures([grid], self.live)
         return grid
 
     def _prepare(self, key, message):
@@ -425,7 +451,8 @@ class Sampler:
             if active != key and live.date and row.get("temporary") and row.get("deviceDate") == live.date:
                 return
             # A port edit alone also marks a permanent preset dirty.
-            if live.routed and row.get("deviceDate") == live.date and self.qc.get_current_preset() == live.expected:
+            if (live.routed and row.get("deviceDate") == live.date
+                    and _same_routed_grid(self.qc.get_current_preset(), live.expected)):
                 return
         transfer._require_clean_reply(dirty)
 
@@ -455,7 +482,7 @@ class Sampler:
                 time.sleep(delay)
                 actual = qc.get_current_preset()
                 autolevel.require_active(qc, live.pointer)
-                if actual == expected:
+                if _same_routed_grid(actual, expected):
                     # Never adopt external edits into the grid allowed past the dirty guard.
                     if live.expected is live.original:
                         live.expected = deepcopy(live.original)
@@ -468,7 +495,7 @@ class Sampler:
             for i in touched:
                 autolevel.require_active(qc, live.pointer)
                 qc.set_routing(i, out_portid=before.chains[i].out_portid)
-            if qc.get_current_preset() != before:
+            if not _same_routed_grid(qc.get_current_preset(), before):
                 raise QCError("Check the output on your QC. Could not confirm the original routing.")
             raise
 
@@ -524,7 +551,7 @@ class Sampler:
                         self.audition = previous
                         if previous.routed:
                             restored = qc.get_current_preset()
-                            if restored != previous.original:
+                            if not _same_routed_grid(restored, previous.original):
                                 self.audition = None
                                 raise QCError("The original preset changed. Check its output on your QC.")
                             previous.expected = restored
@@ -536,7 +563,7 @@ class Sampler:
         port = _output(message.get("output", 0))
         with self._activate(key, temporary=False) as (preset, pointer):
             live = self._current_audition(pointer)
-            if live is None or live.expected != preset:
+            if live is None or not _same_routed_grid(preset, live.expected):
                 live = _Audition(pointer, self.live_serial, self.entries[key].get("deviceDate"), preset, preset)
             grid = self._readback(key, live.original)
             self._route(live, port)

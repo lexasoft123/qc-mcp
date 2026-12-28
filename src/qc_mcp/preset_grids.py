@@ -109,6 +109,10 @@ def attach(products, *, serial=""):
                         continue
                     if not isinstance(grid, list) or len(grid) != 4:
                         continue
+                    if not all(isinstance(lane, dict) and isinstance(lane.get("blocks"), list)
+                               and all(isinstance(b, dict) and isinstance(b.get("captureKey", ""), str)
+                                       for b in lane["blocks"]) for lane in grid):
+                        continue
                     p["grid"] = grid
                     p["gridSource"] = "qc" if local else "cloud"
                     if not local:

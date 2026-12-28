@@ -127,6 +127,19 @@ async function check(app, root) {
       await lanes.nth(2).locator('svg[x="163"]').waitFor()
       assert.equal(await lanes.count(), 4)
     }
+    const routing = grid => grid.evaluate(svg => Array.from(svg.children, lane =>
+      Array.from(lane.querySelectorAll(':scope > g path'), path => {
+        const toLane = lane.getCTM().inverse().multiply(path.getCTM())
+        return [0, path.getTotalLength()].map(length => {
+          const point = path.getPointAtLength(length).matrixTransform(toLane)
+          return [Math.round(point.x), Math.round(point.y) + 0]
+        })
+      })))
+    // Pink Floyd Lead: tap after the amp, then split before slot 3 and mix after slot 4.
+    const lead = [[[[267, 0], [20, 44]]], [], [[[123, 0], [20, 44]], [[195, 0], [298, 44]]], []]
+    assert.deepEqual(await routing(row('Studio clean').locator('.cs-grid')), lead)
+    assert.deepEqual(await routing(row('Stage drive').locator('.cs-grid')),
+      [[[[15, 0], [20, 44]]], [], [[[303, 0], [298, 44]]], []])
     assert.deepEqual(reads().sort(), [local, remote])
     assert.equal(events(), '')
     console.log('PASS background Cloud diagrams with four rows and no recall, playback or queue')
@@ -222,6 +235,10 @@ async function check(app, root) {
     await button('Studio clean').click()
     await row('Studio clean').getByText('Cloud updated').waitFor()
     assert.equal(events(), '')
+    const diagram = page.locator('.cs-panel .cs-grid')
+    assert.deepEqual(await routing(diagram), lead)
+    assert.deepEqual(await diagram.locator('text').allTextContents(), ['In 1', 'Row 3', 'Multi', 'Prev', 'Multi'])
+    console.log('PASS split and mixer routing, edge junctions and row handoff in both preset grids')
     console.log('PASS sign-in, discovery, selection and update date')
 
     fs.writeFileSync(join(root, 'dirty'), '')
@@ -267,6 +284,8 @@ async function check(app, root) {
     assert.match(events(), new RegExp('recall ' + local + '\\nrecord [0-9]+\\nrecall Songs\\nscene 1'))
     assert.equal(await page.locator('.cs-panel .cs-grid > g').count(), 4)
     await page.getByText('Signal chain from this QC').waitFor()
+    assert.equal(await diagram.locator('text').filter({ hasText: 'Row 4' }).count(), 1)
+    assert.equal(await diagram.locator('g').nth(3).locator('text').first().textContent(), 'Prev')
     assert.equal(await row('Studio clean').locator('.cs-grid > g').nth(2).locator('svg').count(), 0)
     assert.equal(await page.locator('.cs-lane').last().locator('.cs-block').count(), 1)
     assert.equal(await mainPlay.getAttribute('title'), 'Replay')
@@ -276,7 +295,8 @@ async function check(app, root) {
     assert.equal(await timeline.inputValue(), '0.4')
     await button('Preset').click()
     assert.equal(await timeline.inputValue(), '0.4')
-    await page.locator('.cs-list').focus()
+    await browser.focus()
+    assert.equal(await browser.evaluate(el => getComputedStyle(el).outlineStyle), 'none')
     await page.keyboard.press('p')
     await checkPlayback('Studio clean', 'Pause')
     await button('Dry DI').click()
@@ -462,7 +482,9 @@ async function check(app, root) {
     fs.writeFileSync(join(root, 'unlisted-capture'), '')
     await button('Studio clean').dblclick()
     await page.getByText('Opened Studio clean on QC').waitFor()
-    await page.getByText('Capture not listed in QC library').waitFor()
+    const warning = page.locator('.cs-panel .cs-grid + [role=status]')
+    await warning.getByText('Capture not listed in QC library').waitFor()
+    await warning.getByText('Studio amp', { exact: true }).waitFor()
     fs.unlinkSync(join(root, 'unlisted-capture'))
     assert.ok(events().endsWith('recall ' + local + '\n'))
     console.log('PASS custom WAV, cancel during reamp, replay and double-click recall')

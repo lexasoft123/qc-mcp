@@ -406,6 +406,7 @@ class CloudSamplerTests(unittest.TestCase):
         for _ in range(QuadCortex.CAPTURE_FILE_NAME_PARAM + 1):
             capture.params.add()
         capture.params[-1].param_values.add(string_value="a" * 64 + "Studio amp")
+        self.s.live["captures"] = [{"files": []}]
         self.audio.return_value = self.di, 48000
         preview = self.s.reamp(self.msg)
         self.assert_restored()
@@ -446,6 +447,36 @@ class CloudSamplerTests(unittest.TestCase):
         self.qc.get_setlist_position.return_value = self.original
         self.s.output({"output": None})
         self.qc.set_routing.assert_called_once_with(3, out_portid=1)
+
+    def test_live_multi_out_allows_delayed_firmware_stamp_but_protects_real_edits(self):
+        self.s.entries["def"] = {"name": "Other"}
+        self.grid.chains[0].out_portid = 16
+        self.grid.chains[2].out_portid = 1
+        self.grid.chains[3].in_portid = 1
+        self.grid.chains[3].out_portid = 1
+        self.grid.default_scene = 6
+        self.grid.modified_version.append("3.0.0")
+        self.grid.oldest_compatible_version.append("3.0.0")
+        self.s.open(dict(self.msg, output=19))
+        self.assertEqual([c.out_portid for c in self.grid.chains], [16, 0, 19, 19])
+        self.qc.read_message.return_value.is_dirty = True
+        self.grid.modified_version[0] = self.grid.oldest_compatible_version[0] = "4.2.0"
+        other = {"product_id": "def", "output": 19}
+        for obj, field, value in [(self.grid, "default_scene", 2), (self.grid.chains[2], "out_portid", 2),
+                                  (self.grid.chains[3].models[7], "hash", 100)]:
+            old = getattr(obj, field)
+            setattr(obj, field, value)
+            with self.assertRaisesRegex(QCError, "unsaved"):
+                self.s.open(other)
+            setattr(obj, field, old)
+        self.qc.recall_verified.assert_called_once()
+        self.s.open(dict(self.msg, output=19))
+        self.assertEqual(self.s.audition.original.chains[2].out_portid, 1)
+        self.qc.recall_verified.side_effect = None
+        self.qc.recall_verified.return_value = (deepcopy(self.grid), dict(self.target, downloads_key="def"))
+        self.s.open(other)
+        self.qc.recall_verified.assert_called_with(downloads_key="def", expected_before=self.target)
+        self.qc.save_preset.assert_not_called()
 
     def test_live_restoring_output_preserves_edits_to_permanent_preset(self):
         self.s.entries["def"] = {"name": "Other"}

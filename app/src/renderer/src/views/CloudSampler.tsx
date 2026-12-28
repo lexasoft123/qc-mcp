@@ -3,7 +3,7 @@ import { Button, LanguageSwitcher, ModalActions, SegmentedControl } from '@singz
 import type { CloudLane, CloudSort, CloudProduct, CloudStatus, CloudPresetDetails, LiveOutput, LevelEvent, RecordedDI, SampleState, Snapshot } from '@shared/types'
 import { favorites, readStars, saveStars, useCatalog, usePresetWindow } from '../cloudBrowser.js'
 import { Dialog } from '../components/Dialog.js'
-import { Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icons.js'
+import { Alert, Check, Download, PlaybackIcon, Refresh, Star } from '../components/Icons.js'
 import { RiffTransport } from '../components/RiffTransport.js'
 import { builtIn, decode, localDIs, type Track } from '../components/RiffPreview.js'
 import { cleanError, isLinked } from '../derive.js'
@@ -35,18 +35,18 @@ function stimulus(track: Track): string | Float32Array[] {
 
 const symbols: Record<number, [string, string]> = {
   0: ['#ff982e', 'M2 12 5 5h4l5 14h5l3-7'],
-  1: ['#ff433e', 'M3 3h18v18H3zM3 9h18M17 6h1'],
+  1: ['#ff433e', 'M2 6h20v12H2zM2 13h20M18 10h.2M5 15.5h.2m3 0h.2m3 0h.2'],
   4: ['#32adff', 'M5 3v6m0 4v8M12 3v10m0 4v4M19 3v3m0 4v11M3 11h4m3 4h4m3-7h4'],
-  5: ['#eb63ed', 'M3 4l5 4v8l-5 4M21 4l-5 4v8l5 4M12 6v12'],
+  5: ['#43ed65', 'M2 12q5-10 10 0t10 0M15 2h5l-2.5 4zM4 22h5l-2.5-4z'],
   6: ['#19e4dd', 'M2 4c3 0 2 16 5 16s2-16 5-16 2 16 5 16M7 4c3 0 2 16 5 16s2-16 5-16 2 16 5 16'],
-  7: ['#4bdf63', 'M3 13q4-11 9-1t9-1M12 3v2m0 14v2'],
+  7: ['#6039ff', 'M2 12c2-13 4-13 6 0s4 13 6 0q2-9 4 0t4 0'],
   8: ['#19e4dd', 'M3 9h12v12H3zM3 9l6-6h12v12l-6 6M15 9l6-6M9 3v12h12M3 21l6-6'],
   9: ['#48d95a', 'M6 3h12l-1 18H7zM10 6v11h4V6'],
   12: ['#8872ff', 'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M11 12h2M3 3h.1M21 3h.1M3 21h.1M21 21h.1'],
   13: ['#fbda63', 'M8 5h9a5 5 0 0 1 0 10h-2M16 19H7a5 5 0 0 1 0-10h2M6 6l3 3-3 3M18 12l-3 3 3 3'],
   14: ['#b8b8b8', 'M9 3h6M5 6h14M3 9h18M2 12h20M3 15h18M5 18h14M9 21h6'],
   16: ['#dad9d7', 'M4 19V9m5 10V5m6 14v-7m5 7V3'],
-  18: ['#92e959', 'M3 18h6v-6h6V6h6M16 2l5 4-5 4'],
+  18: ['#ffda27', 'M3 2v20M3 12h18M3 20C14 20 10 4 21 4'],
   24: ['#2bd06b', 'M3 19l5-13h8l5 13'],
   27: ['#ed77ab', 'M4 7h12l-3-3m7 13H8l3 3M4 7a6 6 0 0 0 0 10M20 7a6 6 0 0 1 0 10'],
   29: ['#8872ff', 'M2 12h5l2-9 4 18 2-9h7']
@@ -55,7 +55,9 @@ const sameSymbol: Record<number, number> = { 2: 1, 3: 0, 19: 16, 20: 14, 21: 12,
 
 function BlockIcon({ block }: { block: CloudLane['blocks'][number] }): React.JSX.Element {
   const cat = block.category ?? -1
-  const [color, path] = symbols[sameSymbol[cat] ?? cat] ?? ['#b2ada7', 'M4 12h16M12 4v16']
+  const [color, path] = cat === 16 && (block.name === 'Gain' || block.name.endsWith(' Gate'))
+    ? ['#dad9d7', 'M4 20 6 4Q7 1 8 4L8 12 17 6Q20 5 18 8L12 15 20 17Q23 19 20 20ZM4 20 8 12M4 20 12 15']
+    : symbols[sameSymbol[cat] ?? cat] ?? ['#b2ada7', 'M4 12h16M12 4v16']
   return <svg viewBox="0 0 36 36" width="100%" height="100%" aria-hidden>
     <title>{block.name}</title>
     <rect x="1" y="1" width="34" height="34" rx="7" stroke={color} strokeWidth="2" fill="#060606"/>
@@ -63,18 +65,53 @@ function BlockIcon({ block }: { block: CloudLane['blocks'][number] }): React.JSX
   </svg>
 }
 
-const Grid = memo(function Grid({ lanes }: { lanes: CloudLane[] }): React.JSX.Element {
-  return <svg className="cs-grid" viewBox="0 0 307 144" role="img" aria-label={t('cs.grid')}>
-    {lanes.map((lane, row) => <g key={row} transform={`translate(0 ${row * 36 + 18})`}>
-      <text x="0" y="5" fontSize="13" fill="currentColor">{row + 1}</text>
-      <path d="M15 0H304" stroke="#a9a59f" strokeWidth="1.4" strokeDasharray={lane.input || lane.output ? undefined : '3 3'}/>
-      {Array.from({ length: 8 }, (_, slot) => <circle key={slot} cx={33 + slot * 36} r="3.6" fill="#464440" stroke="#111"/>)}
-      {row < 3 && lane.splits.flat().filter(c => c >= 0).map((c, i) =>
-        <path key={i} d={`M${15 + c * 36} 0v36`} stroke="#c6c1ba" strokeWidth="1.6"/>)}
-      {lane.blocks.map(block => <svg key={block.slot} x={19 + block.slot * 36} y="-14" width="28" height="28">
-        <BlockIcon block={block}/>
-      </svg>)}
-    </g>)}
+// Port IDs from GainCalInputPortParameter / GainCalOutputPortParameter. Cloud sends labels.
+const inputPorts = ['', 'In 1', 'In 2', 'In 1/2', 'Ret 1', 'Ret 2', 'Ret 1/2', 'Prev', 'USB 5', 'USB 6', 'USB 7', 'USB 8', 'USB 5/6', 'USB 7/8', 'Side']
+const outputPorts = ['', 'Out 1/2', 'Out 3/4', 'Send 1/2', 'Out 1', 'Out 2', 'Out 3', 'Out 4', 'Send 1', 'Send 2',
+  'USB 5', 'USB 6', 'USB 7', 'USB 8', 'USB 5/6', 'USB 7/8', 'Row 3', 'Row 4', 'Row 3/4', 'Multi', 'USB 3', 'USB 4', 'USB 3/4']
+
+function portLabel(value: number | string, ports: string[]): string {
+  if (typeof value === 'number') return ports[value] ?? ''
+  return value.replace(/^USB (input|output)/i, 'USB').replace(/^Input/, 'In').replace(/^Output/, 'Out')
+    .replace(/^Return/, 'Ret').replace('Previous Row', 'Prev').replace('Multiple Outputs', 'Multi')
+}
+
+// A split feeds the start of the entire lower lane. A mixer takes its far end back up.
+function Junction({ column, mix = false }: { column: number; mix?: boolean }): React.JSX.Element {
+  const edge = mix ? 303 : 15
+  const distance = 36 * (mix ? Math.max(0, 7 - column) : Math.min(8, column))
+  const turn = distance ? 'V17 q0 5 -5 5 H5 q-5 0 -5 5' : ''
+  return <g transform={`translate(${edge} 0) scale(${mix ? -1 : 1} 1)`}>
+    <path d={`M${distance} 0 ${turn} V39 q0 5 5 5`} fill="none" stroke="currentColor" strokeWidth="1.5"/>
+    <circle cx={distance} r="2.8" fill="currentColor"/>
+  </g>
+}
+
+const Grid = memo(function Grid({ lanes, details = false }: { lanes: CloudLane[]; details?: boolean }): React.JSX.Element {
+  const outputs = details ? lanes.map(l => portLabel(l.output, outputPorts)) : []
+  return <svg className="cs-grid" viewBox={details ? '-42 0 402 176' : '10 0 298 176'} role="img" aria-label={t('cs.grid')}>
+    {lanes.map((lane, row) => {
+      const parent = lanes[row - 1]?.splits
+      const fromSplit = parent?.some(([split]) => split >= 0)
+      const toMixer = parent?.some(([, mix]) => mix >= 0)
+      const prev = row >= 2 && (outputs.includes('Row 3/4') || outputs.includes('Row ' + (row + 1)))
+      const active = lane.input || lane.output || fromSplit || toMixer || lane.blocks.length || lane.splits.length
+      return <g key={row} transform={`translate(0 ${row * 44 + 22})`} fontSize="12" fontWeight="500" fill="currentColor">
+        {details && <>
+          {!fromSplit && <text x="9" y="4" textAnchor="end">{portLabel(lane.input, inputPorts) || (prev ? 'Prev' : '')}</text>}
+          {!toMixer && <text x="309" y="4">{outputs[row]}</text>}
+        </>}
+        <path d={`M${fromSplit ? 20 : 15} 0H${toMixer ? 298 : 303}`} stroke="currentColor" strokeWidth="1.5"
+          opacity={active ? 1 : 0.3} strokeDasharray={active ? undefined : '3 3'}/>
+        {row < 3 && lane.splits.map(([split, mix], i) => <g key={i}>
+          {split >= 0 && <Junction column={split}/>}
+          {mix >= 0 && <Junction column={mix} mix/>}
+        </g>)}
+        {lane.blocks.map(block => <svg key={block.slot} x={19 + block.slot * 36} y="-14" width="28" height="28">
+          <BlockIcon block={block}/>
+        </svg>)}
+      </g>
+    })}
   </svg>
 })
 
@@ -518,6 +555,7 @@ export function CloudSampler({ snap, status, signIn, expired }: {
     (synced.get(p.productId)?.gridSource === 'qc' ? synced.get(p.productId)?.grid : undefined)
   const layout = (p: Product) => qcGrid(p) ?? descriptions[p.productId]?.grid ?? p.grid
   const grid = details && layout(details)
+  const unlisted = grid?.flatMap(lane => lane.blocks.filter(b => b.unlistedCapture).map(b => b.name))
   const info = details && descriptions[details.productId]
   const pageRows = online ? viewport.visible : reading ? undefined : downloads
   const requests = useMemo(() => new Map<string, Promise<CloudPresetDetails>>(),
@@ -900,11 +938,14 @@ export function CloudSampler({ snap, status, signIn, expired }: {
       </div>}
       {grid ? <>
         <div className="cs-meta">{t(qcGrid(details) ? 'cs.qcLayout' : 'cs.cloudLayout')}</div>
-        <Grid lanes={grid}/>
+        <Grid lanes={grid} details/>
+        {!!unlisted?.length && <div role="status" className="cs-unlisted">
+          <Alert/><span>{t('cs.unlistedCapture')}<strong>{[...new Set(unlisted)].join(', ')}</strong></span>
+        </div>}
         {grid.map((lane, i) => <div key={i} className="cs-lane">
           <span>{i + 1}</span>
           <div>{lane.blocks.length ? lane.blocks.map(block =>
-            <div className="cs-block" key={block.slot}><BlockIcon block={block}/><span>{block.name}{block.unlistedCapture && <small>{t('cs.unlistedCapture')}</small>}</span></div>
+            <div className="cs-block" key={block.slot}><BlockIcon block={block}/><span>{block.name}</span></div>
           ) : '—'}</div>
         </div>)}
       </> : <>

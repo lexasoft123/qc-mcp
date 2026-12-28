@@ -6,6 +6,8 @@ import { t } from '../i18n.js'
 import { AppWindow, Bubble, Device, Equalizer, Gear, Midi, PatchCable, Pitch, Refresh } from '../components/Icons.js'
 
 const icons = {
+  cloudBrowser: AppWindow, liveSwitch: PatchCable, signalChains: Equalizer,
+  usbRecovery: Refresh, qcAsio: Device, cloudRemember: Gear,
   cloudAudition: AppWindow, liveGuitar: PatchCable, sharedTakes: Pitch, phasing: Equalizer, qcEdits: Device, thanks080: Bubble,
   dspMonitor: Equalizer, dspFit: Pitch, windowsFixes: AppWindow, assetChecks: Device, thanks070: Bubble,
   verifiedEdits: Device, pedalBypass: Equalizer, tempoControl: Midi, directCpu: PatchCable, contributors: Bubble,

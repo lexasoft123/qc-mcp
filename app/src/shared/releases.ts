@@ -1,5 +1,6 @@
 // Newest first. Each highlight has a title and body in both dictionaries.
 export const releases = [
+  { version: '0.9.0', highlights: ['cloudBrowser', 'liveSwitch', 'signalChains', 'usbRecovery', 'qcAsio', 'cloudRemember'] },
   { version: '0.8.0', highlights: ['phasing', 'cloudAudition', 'liveGuitar', 'sharedTakes', 'qcEdits', 'thanks080'] },
   { version: '0.7.0', highlights: ['dspMonitor', 'dspFit', 'windowsFixes', 'assetChecks', 'thanks070'] },
   { version: '0.6.1', highlights: ['verifiedEdits', 'pedalBypass', 'tempoControl', 'directCpu', 'contributors'] },

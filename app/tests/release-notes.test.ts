@@ -7,13 +7,27 @@ import { newer } from '../src/main/update-rules.ts'
 import { en } from '../src/shared/i18n/en.ts'
 import { zhCN } from '../src/shared/i18n/zh-CN.ts'
 
-test('stable releases include in-app highlights and GitHub release notes', () => {
-  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+
+test('stable releases include in-app highlights', () => {
   if (version.includes('-')) return
   ok(releases.some(r => r.version === version), `Add v${version} to app/src/shared/releases.ts before tagging`)
-  const file = new URL(`../../docs/release-notes/v${version}.md`, import.meta.url)
+})
+
+test('GitHub release notes open with a summary and the linked poster for this tag', () => {
+  const tag = `v${version}`
+  const file = new URL(`../../docs/release-notes/${tag}.md`, import.meta.url)
   const [title, ...body] = readFileSync(file, 'utf8').split(/\r?\n/)
-  ok(title.trim() && body.join('').trim(), `Write a title and body in ${file.pathname}`)
+  const notes = body.join('\n').trim()
+  const [intro, image] = notes.split(/\n\s*\n/)
+  ok(title.trim() && intro && !intro.startsWith('#'), `Write a title and introduction in ${file.pathname}`)
+  const url = `https://github.com/lexasoft123/qc-mcp/releases/download/${tag}/${tag}-poster.png`
+  const src = `src="${url}"`
+  ok(image?.startsWith(`<a href="${url}"><img `) && image.endsWith(`${src}></a>`) &&
+    /alt="[^"\s][^"]*"/.test(image) && notes.indexOf(src) === notes.lastIndexOf(src),
+    `Embed the linked ${tag} poster after the introduction. See docs/PACKAGING.md`)
+  const png = readFileSync(new URL(`${tag}-poster.png`, file))
+  deepEqual(png.subarray(0, 8), Buffer.from('89504e470d0a1a0a', 'hex'), `Expected ${tag}-poster.png to be a PNG`)
 })
 
 test('highlights are localized and releases are newest first', () => {

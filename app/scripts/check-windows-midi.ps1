@@ -12,8 +12,11 @@ try {
     if ($LASTEXITCODE) { throw 'Packaged audio and MIDI dependencies failed' }
     @'
 import json, pathlib, subprocess, sys
-import mido, rtmidi, sounddevice
-from qc_mcp import leveling, riffs
+import mido, rtmidi
+from qc_mcp import audio_io, leveling, riffs
+sd = audio_io._sd()
+assert sd._libname.lower().endswith("-asio.dll"), sd._libname
+print("Windows ASIO enabled:", sd._libname)
 ops = leveling.measure_ops(leveling.Bench(None), lambda event: None)
 assert len(riffs.RECORDINGS) == 8
 for name, (_, seconds) in riffs.RECORDINGS.items():

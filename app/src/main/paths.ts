@@ -46,7 +46,7 @@ function stagedRepo(): string | null {
   const dest = join(app.getPath('userData'), 'qc-mcp')
   const stamp = join(dest, '.staged')
   // Refresh the staged payload even for same-version upgrades.
-  const version = app.getVersion() + '-cloud-sampler18'
+  const version = app.getVersion() + '-usb-audio1'
   try {
     if (!existsSync(stamp) || readFileSync(stamp, 'utf8').trim() !== version) {
       mkdirSync(dest, { recursive: true })

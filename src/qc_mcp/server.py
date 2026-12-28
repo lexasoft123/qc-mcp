@@ -1181,7 +1181,7 @@ def _audio_err(e):
 
 @mcp.tool()
 def audio_devices() -> dict:
-    """LIST the Mac's CoreAudio devices and flag the Quad Cortex.
+    """LIST audio devices and flag the Quad Cortex USB audio interface.
 
     The QC enumerates as 8 in / 8 out at a fixed 48 kHz. Device indices move as other
     interfaces come and go, so everything else here resolves the device BY NAME."""
@@ -1193,7 +1193,8 @@ def audio_devices() -> dict:
     qc = [d for d in devs if d["is_quad_cortex"]]
     out = {"devices": devs, "quad_cortex": qc[0] if len(qc) == 1 else None}
     if not qc:
-        out["hint"] = "No Quad Cortex found — connect it over USB."
+        out["hint"] = (audio_io.WINDOWS_AUDIO_HINT if sys.platform == "win32"
+                       else "No Quad Cortex found — connect it over USB.")
     else:
         try:
             audio_io.require_unambiguous(_audio_device_id())

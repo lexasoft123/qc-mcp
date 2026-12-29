@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import type { SessionLock } from '../shared/types.js'
+import { ps } from './util.js'
 
 /**
  * Reading the one record that says who holds the device.
@@ -14,6 +15,9 @@ import type { SessionLock } from '../shared/types.js'
  * A record whose process is gone is not an owner. That test is the whole reason
  * the file can be advisory: nothing has to be cleaned up for the truth to come
  * back, so a daemon that was SIGKILLed leaves no lasting lie.
+ *
+ * Windows reuses pids, so a live pid is not always the owner's. `readOwner`
+ * settles that; use it wherever the answer is shown or acted on.
  */
 
 export const lockPath = (socket: string, deviceId?: string | null): string =>
@@ -32,7 +36,7 @@ function alive(pid: number): boolean {
   }
 }
 
-/** The live owner, or null. Never throws: an unreadable lock is no lock. */
+/** The record, if its pid is alive. Never throws: an unreadable lock is no lock. */
 export function read(socket: string, deviceId?: string | null): SessionLock | null {
   let raw: unknown
   try {
@@ -59,6 +63,41 @@ export function read(socket: string, deviceId?: string | null): SessionLock | nu
     launchedBy: typeof r.launched_by === 'string' ? r.launched_by : null,
     appPid: typeof r.app_pid === 'number' ? r.app_pid : null
   }
+}
+
+/** Same number as REUSE_SLACK_S in qc_mcp/lockfile.py. */
+const REUSE_SLACK_MS = 60_000
+
+/** When a process was created, in epoch ms, or null if unknown. CIM rather than
+ *  Get-Process, which leaves StartTime empty for services. */
+export async function createdAt(pid: number): Promise<number | null> {
+  const ms = Number(await ps(
+    `([DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate)` +
+    '.ToUnixTimeMilliseconds()'))
+  return ms > 0 ? ms : null
+}
+
+let checked: { key: string; reused: boolean } | null = null
+
+/**
+ * The live owner, or null: `read`, minus a record whose pid has since gone to a
+ * different process. An owner exists before it writes its record, so a process
+ * created after `started_at` did not write it. An unknown time changes nothing.
+ *
+ * The state poll runs every two seconds and this starts a PowerShell, so the
+ * answer is kept per record. Pass `fresh` before sending the pid a signal.
+ */
+export async function readOwner(
+  socket: string, deviceId?: string | null, fresh = false, created = createdAt
+): Promise<SessionLock | null> {
+  const lock = read(socket, deviceId)
+  if (!lock || lock.startedAt === null) return lock
+  const key = `${lock.pid}:${lock.startedAt}`
+  if (fresh || checked?.key !== key) {
+    const born = await created(lock.pid)
+    checked = { key, reused: born !== null && born > lock.startedAt + REUSE_SLACK_MS }
+  }
+  return checked.reused ? null : lock
 }
 
 /** Did WE start this one? Anything else is somebody else's to take over. */

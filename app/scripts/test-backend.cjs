@@ -186,7 +186,7 @@ async function main() {
       '../shared/releases.js': await load('../shared/releases', {})
     }),
     '../shared/i18n/index.js': { t: (key) => key, getLocale: () => 'en', setLocale: () => {}, resolveLocale: () => 'en' },
-    './lock.js': { read: () => null },
+    './lock.js': { readOwner: async () => null },
     './updater.js': { version: () => '0.2.0' },
     './clients.js': { list: () => [] },
     './logs.js': { rate: () => 0 },
@@ -251,7 +251,7 @@ async function main() {
   let endpointDevice = 'full'
   const { Daemon: DeviceDaemon } = await load('daemon', {
     './paths.js': { IS_MAC: true },
-    './lock.js': { read: () => null },
+    './lock.js': { readOwner: async () => null },
     '../shared/i18n/index.js': { t: (key) => key },
     './util.js': { exists: () => true },
     'node:net': { connect() {
@@ -288,7 +288,7 @@ async function main() {
     child.kill = () => { child.emit('exit') }
     const { Daemon } = await load('daemon', {
       './paths.js': { IS_MAC: platform === 'darwin' },
-      './lock.js': { read: () => null },
+      './lock.js': { readOwner: async () => null },
       '../shared/i18n/index.js': { t: (key, vars) => key + ' ' + vars.seconds },
       './util.js': {
         exists: () => true,

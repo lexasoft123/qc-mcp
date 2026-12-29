@@ -16,7 +16,8 @@ what is true, and to make taking over a decision somebody makes on purpose.
      "launched_by": "patchbay", "app_pid": 349}
 
 `pid` is the liveness test — a record whose process is gone is stale and may be
-taken without ceremony. Nothing here is secret, and nothing here is trusted
+taken without ceremony. Windows reuses pids, so there `started_at` backs it up: a
+process created after the record was written cannot be the one that wrote it. Nothing here is secret, and nothing here is trusted
 beyond what a stat can confirm.
 """
 from __future__ import annotations
@@ -31,6 +32,10 @@ __all__ = ["path", "read", "acquire", "release", "alive", "Lock", "Held"]
 
 OWNERS = ("daemon", "mcp", "bench")
 MODES = ("bridge", "shared", "direct")
+
+# An owner is created before it writes its record. The slack absorbs a clock
+# correction landing between the two; app/src/main/lock.ts uses the same number.
+REUSE_SLACK_S = 60
 
 
 class Held(Exception):
@@ -122,16 +127,89 @@ def _alive_win32(pid):
         k32.CloseHandle(handle)
 
 
+def created(pid):
+    """When that process was created, in epoch seconds, or None if unknown.
+
+    Windows only; None elsewhere, which leaves the pid as the whole test.
+    """
+    return _created_win32(int(pid)) if sys.platform == "win32" else None
+
+
+def _created_win32(pid):
+    """From the system process table, not GetProcessTimes: that needs a handle,
+    and OpenProcess is denied for services. A service is exactly what a stale
+    pid tends to land on after a reboot.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessInfo(ctypes.Structure):    # head of SYSTEM_PROCESS_INFORMATION
+        _fields_ = [
+            ("next_offset", wintypes.ULONG),
+            ("threads", wintypes.ULONG),
+            ("private_working_set", ctypes.c_int64),
+            ("hard_faults", wintypes.ULONG),
+            ("threads_high", wintypes.ULONG),
+            ("cycles", ctypes.c_uint64),
+            ("create_time", ctypes.c_int64),
+            ("user_time", ctypes.c_int64),
+            ("kernel_time", ctypes.c_int64),
+            ("name_length", wintypes.USHORT),
+            ("name_capacity", wintypes.USHORT),
+            ("name", ctypes.c_void_p),
+            ("base_priority", wintypes.LONG),
+            ("pid", ctypes.c_void_p),
+        ]
+
+    SYSTEM_PROCESS_INFORMATION = 5
+    STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+    query = ctypes.WinDLL("ntdll").NtQuerySystemInformation
+    query.restype = wintypes.ULONG
+    query.argtypes = (wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
+                      ctypes.POINTER(wintypes.ULONG))
+
+    size = wintypes.ULONG(1 << 20)
+    for _ in range(5):
+        buf = ctypes.create_string_buffer(size.value)
+        status = query(SYSTEM_PROCESS_INFORMATION, buf, len(buf), ctypes.byref(size))
+        if status != STATUS_INFO_LENGTH_MISMATCH:
+            break
+        size.value += 1 << 16       # processes can start between the two calls
+    if status:
+        return None
+
+    offset = 0
+    while True:
+        info = ProcessInfo.from_buffer(buf, offset)
+        if info.pid == pid:
+            # FILETIME: 100 ns ticks since 1601
+            return info.create_time / 1e7 - 11644473600 if info.create_time else None
+        if not info.next_offset:
+            return None
+        offset += info.next_offset
+
+
+def _reused(record):
+    """Has the pid in this record gone to a process that did not write it?
+    False whenever that cannot be told."""
+    started = record.get("started_at")
+    if not isinstance(started, (int, float)):
+        return False
+    born = created(record["pid"])
+    return born is not None and born > started + REUSE_SLACK_S
+
+
 def read(socket_path=None, *, device_id=None):
-    """The current record, or None. A record whose process is gone is None too:
-    a stale file is not an owner, and every caller means the live question."""
+    """The current record, or None. A record whose process is gone, or whose pid
+    now belongs to a different process, is None too: a stale file is not an
+    owner, and every caller means the live question."""
     p = path(socket_path, device_id=device_id)
     try:
         with open(p, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (FileNotFoundError, ValueError, OSError):
         return None
-    if not isinstance(data, dict) or not alive(data.get("pid")):
+    if not isinstance(data, dict) or not alive(data.get("pid")) or _reused(data):
         return None
     return data
 

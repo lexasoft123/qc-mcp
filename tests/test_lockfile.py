@@ -6,7 +6,9 @@ process (certainly alive) and one that certainly is not.
 import os
 import sys
 import json
+import subprocess
 import tempfile
+import time
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -22,7 +24,6 @@ def live_stranger():
     `pid 1` would do on POSIX and is meaningless on Windows, and this file has to
     run on both — the lock is read on whichever machine holds the device.
     """
-    import subprocess
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return p
@@ -110,8 +111,34 @@ def main():
         stranger.wait(timeout=10)
         check("a child that has exited reads as dead", not L.alive(stranger.pid))
 
-        # --- release only removes our own ---
+        # --- a pid handed to another process is not the owner either ---
         other = live_stranger()
+        now = time.time()
+        record = {"pid": other.pid, "owner": "daemon", "mode": "direct", "started_at": now}
+        L._write(L.path(s), record)
+        check("a process older than its record is the owner", L.read(s) is not None)
+        with patch.object(L, "created", return_value=now + 3600):
+            check("a process younger than the record is not", L.read(s) is None)
+            fresh = L.acquire("daemon", "direct", s)
+            check("and the device can be claimed with no takeover", fresh["pid"] == os.getpid())
+        L._write(L.path(s), record)
+        with patch.object(L, "created", return_value=now + 5):
+            check("a small clock correction does not evict a live owner", L.read(s) is not None)
+        with patch.object(L, "created", return_value=None):
+            check("an unknown creation time leaves the owner alone", L.read(s) is not None)
+        if sys.platform == "win32":
+            check("Windows knows when a child was created",
+                  abs((L.created(other.pid) or 0) - now) < 30)
+            check("and says None for no such process", L.created(DEAD) is None)
+            # services.exe: alive, and OpenProcess on it is denied
+            out = subprocess.run(["tasklist", "/fi", "imagename eq services.exe", "/fo", "csv",
+                                  "/nh"], capture_output=True, text=True).stdout
+            service = int(out.split('","')[1])
+            check("a protected process has a creation time too", 0 < (L.created(service) or 0) < now)
+            L._write(L.path(s), dict(record, started_at=now - 86400))
+            check("yesterday's record does not match today's process", L.read(s) is None)
+
+        # --- release only removes our own ---
         L._write(L.path(s), {"pid": other.pid, "owner": "mcp", "mode": "direct"})
         check("release refuses somebody else's record", L.release(s) is False)
         check("and leaves it in place", os.path.exists(L.path(s)))

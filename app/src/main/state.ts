@@ -87,7 +87,7 @@ export const getPrefs = (): Prefs => {
   return prefs.deviceId ? { ...visible, bench: deviceBenches?.[prefs.deviceId] ?? [] } : visible
 }
 export const getDaemon = (): Daemon => daemon
-export const readLock = () => lock.read(paths.socket, prefs.deviceId)
+export const readLock = (fresh = false) => lock.readOwner(paths.socket, prefs.deviceId, fresh)
 
 export function dismissNotes(): void {
   if (!pendingNotes.length) return
@@ -225,6 +225,7 @@ export async function refresh(deep = false): Promise<Snapshot> {
   if (busy && info.state === 'stopped') info.state = 'starting'
   info.reportsPerSecond = info.state === 'running' || cortex.running ? logs.rate(paths.logPath) : 0
 
+  const owner = await readLock()
   snapshot = {
     platform: PLATFORM,
     // the updater's, not app.getVersion() directly: one definition of "the
@@ -237,7 +238,7 @@ export async function refresh(deep = false): Promise<Snapshot> {
     paths,
     // The one record that says who holds the device. Everything that used to be
     // inferred — is a daemon up, in what mode, did we start it — is read here.
-    lock: readLock(),
+    lock: owner,
     checks: checksFrom(python, slow.backendReady, clang, cortex, device, targets),
     clients: targets,
     daemon: info,

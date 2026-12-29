@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { read, lockPath, isOurs } from '../src/main/lock.ts'
+import { read, readOwner, createdAt, lockPath, isOurs } from '../src/main/lock.ts'
 
 /**
  * The session lock is written in Python and read in TypeScript, so the test
@@ -48,6 +48,43 @@ test('a record whose process is gone is not an owner', () => {
     }))
     assert.equal(read(join(d, 'daemon.sock')), null)
   })
+})
+
+test('a pid that went to a newer process is not an owner', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'qc-lock-'))
+  try {
+    const socket = join(d, 'daemon.sock')
+    const write = (startedAt: number): void => writeFileSync(lockPath(socket), JSON.stringify({
+      pid: process.pid, owner: 'daemon', mode: 'direct', socket, started_at: startedAt
+    }))
+    const at = (ms: number | null) => async (): Promise<number | null> => ms
+
+    write(1000)
+    assert.equal((await readOwner(socket, null, true, at(990_000)))?.owner, 'daemon')
+    assert.equal(await readOwner(socket, null, true, at(2_000_000)), null)
+    assert.ok(await readOwner(socket, null, true, at(1_005_000)), 'a small clock correction')
+    assert.ok(await readOwner(socket, null, true, at(null)), 'an unknown creation time')
+
+    // The poll asks once per record; a signal never trusts the kept answer.
+    let asked = 0
+    const count = async (): Promise<number> => { asked++; return 2_000_000 }
+    write(1001)
+    assert.equal(await readOwner(socket, null, false, count), null)
+    assert.equal(await readOwner(socket, null, false, count), null)
+    assert.equal(asked, 1)
+    assert.equal(await readOwner(socket, null, true, count), null)
+    assert.equal(asked, 2)
+    write(3000)
+    assert.ok(await readOwner(socket, null, false, count), 'a new record is a new question')
+  } finally {
+    rmSync(d, { recursive: true, force: true })
+  }
+})
+
+test('Windows knows when a process was created', { skip: process.platform !== 'win32' }, async () => {
+  const mine = await createdAt(process.pid)
+  assert.ok(mine && Math.abs(mine - (Date.now() - process.uptime() * 1000)) < 30_000)
+  assert.equal(await createdAt(999999999), null)
 })
 
 test('explicit device locks never borrow another unit or the legacy lock', () => {

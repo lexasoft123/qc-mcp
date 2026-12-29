@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { readFileSync } from 'node:fs'
 import type { DaemonInfo, Mode, Paths, SessionMode } from '../shared/types.js'
-import { read as readLock } from './lock.js'
+import { readOwner } from './lock.js'
 import { IS_MAC } from './paths.js'
 import { exists, lastErrorLine, ps, sleep } from './util.js'
 import { t } from '../shared/i18n/index.js'
@@ -346,7 +346,7 @@ export class Daemon {
       // Adopted: no child to kill, so use the pid in the lock. `pkill -f
       // 'qc-mcp --daemon'` used to stand in for this — every daemon on the
       // machine, and never the MCP server that had opened the device itself.
-      const owner = readLock(this.paths.socket, this.requestedDevice)
+      const owner = await readOwner(this.paths.socket, this.requestedDevice, true)
       if (owner?.pid !== pid || owner.owner !== 'daemon') return
       await this.evict(owner)
       // it owns the socket, so it cleans up after itself; wait for the endpoint

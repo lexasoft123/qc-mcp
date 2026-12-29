@@ -82,7 +82,7 @@ function opsWith(note: (label: string) => void): SessionOps {
       // pid is being sent a signal, and the record could be seconds old — long
       // enough for that owner to have exited and the number to have been
       // reused by something innocent.
-      const err = await state.getDaemon().evict(state.readLock())
+      const err = await state.getDaemon().evict(await state.readLock(true))
       await state.push()
       return err
     },

@@ -259,7 +259,9 @@ CGEventPostToPid): `press "<name>"` borrows focus for ~1s and hands it back.
   exit; a bare `qc-mcp` MCP server writes one too, because a stdio server that
   opened the device itself was the contender nothing could see. **`pid` is the
   liveness test** — a stale record reads as no owner, so a SIGKILLed daemon
-  leaves no lasting lie. Starting a daemon over a live owner raises
+  leaves no lasting lie. Windows reuses pids, so there a process created after
+  `started_at` is not the owner either (`lockfile._reused`,
+  `lock.ts` `readOwner`). Starting a daemon over a live owner raises
   `lockfile.Held` with a sentence naming who, which pid and what mode; pass
   `--takeover` only after actually stopping them. `--launched-by patchbay` is
   what lets a reader tell our session from somebody else's: Patchbay stops what

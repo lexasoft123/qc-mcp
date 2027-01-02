@@ -175,6 +175,11 @@ async function main() {
   })
   assert.equal(prefs.load('0.2.0').releaseNotesSeen, '0.2.0')
   assert.equal(JSON.parse(saved).releaseNotesSeen, '0.2.0')
+  assert.equal(prefs.load('0.2.0').logSessions, 3)
+  saved = JSON.stringify({ logSessions: 10 })
+  assert.equal(prefs.load('0.2.0').logSessions, 10)
+  saved = JSON.stringify({ logSessions: -1 })
+  assert.equal(prefs.load('0.2.0').logSessions, 3)
   saved = '{broken'
   prefs.load('0.2.0')
   assert.equal(saved, '{broken')

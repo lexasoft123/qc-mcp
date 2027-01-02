@@ -31,7 +31,7 @@ NOISE = {"KeepAlive", "CPULoad", "GlobalTempo", "IOMeter", "Tuner", "GridModelMe
 
 def messages(log=LOG):
     """Yield (ts, dir, cmd_id, cmd_name, proto_bytes, gzip_flag) per reassembled msg."""
-    buf = {"OUT": b"", "IN": b""}
+    buf = {"OUT": b"", "IN": b"", "INJECT": b""}
     for line in open(log, encoding="utf-8", errors="replace"):
         if " id=" not in line or " len=" not in line:
             continue

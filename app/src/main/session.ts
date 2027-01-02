@@ -97,7 +97,7 @@ function opsWith(note: (label: string) => void): SessionOps {
       return null
     },
     quitCortex: async () => { await cortex.quit(paths().repo); await state.push() },
-    launchBridge: async () => cortex.launch(paths()),
+    launchBridge: async () => cortex.launch(paths(), state.getPrefs()),
     launchStock: async () => cortex.launchStock(paths()),
     // `await-bridge` only ever follows a `launch-bridge` (the plan pairs them),
     // so the boot-storm settle always applies exactly where the app is new.

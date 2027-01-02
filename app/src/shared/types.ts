@@ -152,6 +152,7 @@ export interface Prefs {
   autoconnect: boolean
   quitApp: boolean
   verbose: boolean
+  logSessions: number
   autoRebuild: boolean
   mode: Mode
   deviceId: string | null

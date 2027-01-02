@@ -34,13 +34,19 @@ async function check(page, app) {
     const snap = {
       platform: 'mac', locale: 'en', version: '0.6.0',
       unseenReleases: [{ version: '0.6.0', highlights: ['realRiffs', 'offlinePlayer', 'benchEdits', 'macAudio'] }],
-      prefs: { mode: 'bridge', bench: [], language: 'system' }, device: { present: true }, checks: [], clients: [],
-      paths: { show: { repo: '/tmp/qc-mcp', cortex: '/Applications/Cortex Control.app' } },
+      prefs: { mode: 'bridge', bench: [], language: 'system', verbose: true, logSessions: 3 }, device: { present: true }, checks: [], clients: [],
+      paths: { show: { logPath: '~/Library/Application Support/patchbay/qc-mcp/interceptor/hid_log.txt', repo: '/tmp/qc-mcp', cortex: '/Applications/Cortex Control.app' } },
       daemon: { state: 'running', session: 'direct', external: true, clients: [] },
       cortex: { installed: true, running: false, instrumented: { built: true } }
     }
     window.patchbay = {
       window: { isMaximized: async () => false, onMaximized: () => () => {} },
+      setPrefs: async patch => ({ ...snap, prefs: Object.assign(snap.prefs, patch) }),
+      readLog: async () => [
+        { t: '14:34:28.552', dir: 'tx', text: 'Read Version · 10 B' },
+        { t: '14:34:28.553', dir: 'rx', text: 'Update Scene C · 12 B' }
+      ],
+      logSize: async () => 5242880,
       cloudCleanup: async () => {},
       leveling: { stop: async () => {} },
       midiRead: async () => ({
@@ -100,9 +106,19 @@ async function check(page, app) {
   await focused('.prefs-card .modal-actions button:last-child')
   await page.keyboard.press('Tab')
   await focused('.prefs-card header button')
+  const retention = page.getByRole('group', { name: 'Sessions to keep' })
+  await retention.getByRole('button', { name: '5' }).click()
+  assert.equal(await retention.locator('[aria-pressed=true]').innerText(), '5')
+  assert.equal(await page.evaluate(async () => (await window.patchbay.snapshot()).prefs.logSessions), 5)
   await page.keyboard.press('Escape')
   await focused(settings)
   assert.equal(await page.locator('.app-content[inert]').count(), 0)
+  await page.getByRole('button', { name: 'Logs', exact: true }).click()
+  await page.waitForSelector('.log-line.rx')
+  assert.ok(await page.locator('.log-bar').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.locator('.log-bar').getByRole('button', { name: 'Sent' }).click()
+  assert.equal(await page.locator('.log-line').count(), 1)
+  assert.equal(await page.locator('.log-line.tx span:last-child').innerText(), 'Read Version · 10 B')
   await page.getByRole('button', { name: 'MIDI', exact: true }).click()
   await resize(980, 716)
   await page.getByRole('button', { name: 'Input channel · 16' }).click()

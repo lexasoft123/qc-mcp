@@ -243,9 +243,53 @@ int main(void) {
     assert(errno == EDOM);
     uint8_t mirrored[131]; assert(read(mirror[0], mirrored, sizeof(mirrored)) == 131);
     assert(mirrored[5] == 77 && received[3] == 99);
+    uint8_t scene[129] = {2, 12, 0xc0, 8, 1, 24, 2, 13};
+    iq_push(scene);
+    iq_flush(device_a);
     rewind(g_log); char line[1024]; assert(fgets(line, sizeof(line), g_log));
     assert(strstr(line, "0101c04d") != NULL);  // captured pre-callback bytes
+    assert(fgets(line, sizeof(line), g_log));
+    assert(strstr(line, " INJECT id=2 len=129 ret=0x00000000 020cc0080118020d"));
+    assert(strlen(strrchr(line, ' ') + 1) == 2 * sizeof(scene) + 1);
     fclose(g_log); g_log = NULL; g_verbose = 0;
+    // Exercise both an unbounded legacy file and normal rollover on the next record.
+    snprintf(g_log_path, sizeof(g_log_path), "%s/hid_log.txt", directory);
+    snprintf(g_backup, sizeof(g_backup), "%s.1", g_log_path);
+    g_log = open_log(); assert(g_log);
+    assert(!fchmod(fileno(g_log), 0644));
+    assert(!ftruncate(fileno(g_log), (off_t)2 * LOG_LIMIT));
+    fputs("partial\nrecent\n", g_log); fflush(g_log);
+    char first[PATH_MAX], second[PATH_MAX];
+    snprintf(first, sizeof(first), "%s.session-1", g_log_path);
+    snprintf(second, sizeof(second), "%s.session-2", g_log_path);
+    assert(start_session(fileno(g_log), 3));
+    struct stat mode;
+    assert(!fstat(fileno(g_log), &mode) && (mode.st_mode & 0777) == 0600);
+    log_line(NULL, 0, "new session");
+    FILE *old = fopen(first, "r"); assert(old);
+    assert(fgets(line, sizeof(line), old) && !strcmp(line, "recent\n"));
+    assert(!fgets(line, sizeof(line), old)); fclose(old);
+    assert(!ftruncate(fileno(g_log), LOG_LIMIT - 2));
+    log_line(NULL, 0, "rotated");
+    old = fopen(g_backup, "r"); assert(old);
+    assert(fgets(line, sizeof(line), old) && !strcmp(line, "new session\n"));
+    fclose(old);
+    rewind(g_log);
+    assert(fgets(line, sizeof(line), g_log) && !strcmp(line, "rotated\n"));
+    assert(start_session(fileno(g_log), 3));
+    assert(access(g_backup, F_OK) != 0);
+    old = fopen(second, "r"); assert(old);
+    assert(fgets(line, sizeof(line), old) && !strcmp(line, "recent\n"));
+    fclose(old);
+    old = fopen(first, "r"); assert(old);
+    assert(!fseek(old, LOG_LIMIT - 2, SEEK_SET));
+    assert(fgets(line, sizeof(line), old) && !strcmp(line, "rotated\n"));
+    fclose(old);
+    assert(start_session(fileno(g_log), 1));
+    assert(access(first, F_OK) != 0 && access(second, F_OK) != 0);
+    fclose(g_log); g_log = NULL;
+    unlink(g_log_path);
+
     // Force backpressure mid-message, then drain the pipe. A LAST alone
     // must not finish the damaged message after the reader catches up.
     assert(fcntl(mirror[1], F_SETFL, O_NONBLOCK) == 0);

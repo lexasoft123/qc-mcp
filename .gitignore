@@ -19,6 +19,7 @@ interceptor/entitlements.plist
 # auth token, and preset data. Never commit these.
 interceptor/*.log
 interceptor/hid_log.txt
+interceptor/hid_log.txt.*
 interceptor/msgs/
 interceptor/target_preset.json
 interceptor/catalog.json

@@ -18,6 +18,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/hid/IOHIDDevice.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -35,6 +36,103 @@ static int g_verbose = 0;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static mach_timebase_info_data_t g_tb;
 static double now_ms(void);
+
+#define LOG_LIMIT (8 * 1024 * 1024)
+static char g_log_path[PATH_MAX], g_backup[PATH_MAX];
+
+static FILE *open_log(void) {
+    int fd = open(g_log_path, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW, 0600);
+    if (fd < 0) return NULL;
+    FILE *file = fdopen(fd, "a+");
+    if (!file) close(fd);
+    return file;
+}
+
+// Archive both pieces of the last session in one file. Read only the tail
+// of oversized logs left by older builds, and never split a line at the cut.
+static int append_tail(int out, int fd, off_t size) {
+    size_t count = size > LOG_LIMIT ? LOG_LIMIT : (size_t)size;
+    if (!count) return 1;
+    char *tail = malloc(count);
+    if (!tail) return 0;
+    int ok = 0;
+    if (pread(fd, tail, count, size - count) == (ssize_t)count) {
+        char *end = size > LOG_LIMIT ? memchr(tail, '\n', count) : NULL;
+        size_t skip = end ? (size_t)(end + 1 - tail) : 0;
+        ok = write(out, tail + skip, count - skip) == (ssize_t)(count - skip);
+    }
+    free(tail);
+    return ok;
+}
+
+// Keep includes the session we're about to start. Only touch our numbered
+// archives, newest first on disk, oldest first when making room.
+static int start_session(int fd, int keep) {
+    struct stat st, part;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) return 0;
+    // Older builds created the active log with the process umask.
+    if ((st.st_mode & 0077) && fchmod(fd, 0600)) return 0;
+    int split = lstat(g_backup, &part) == 0;
+    if (split && !S_ISREG(part.st_mode)) return 0;
+    int previous = st.st_size > 0 || split;
+    char src[PATH_MAX], dst[PATH_MAX];
+    for (int i = 9; i >= 1; --i) {
+        snprintf(src, sizeof(src), "%s.session-%d", g_log_path, i);
+        if (i >= keep || (previous && i == keep - 1)) {
+            if (unlink(src) && errno != ENOENT) return 0;
+        } else if (previous) {
+            snprintf(dst, sizeof(dst), "%s.session-%d", g_log_path, i + 1);
+            if (rename(src, dst) && errno != ENOENT) return 0;
+        }
+    }
+    if (!previous) return 1;
+    if (keep > 1) {
+        int out = open(src, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (out < 0) return 0;
+        int ok = 1;
+        if (split) {
+            int old = open(g_backup, O_RDONLY | O_NOFOLLOW);
+            ok = old >= 0 && append_tail(out, old, part.st_size);
+            if (old >= 0) close(old);
+        }
+        ok = ok && append_tail(out, fd, st.st_size);
+        if (close(out) || !ok) { unlink(src); return 0; }
+    }
+    if (split && unlink(g_backup)) return 0;
+    return ftruncate(fd, 0) == 0;
+}
+
+static void log_line(const uint8_t *bytes, long len, const char *fmt, ...) {
+    char line[2304];  // 1024-byte callback snapshot as hex, plus header
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n < 0 || len < 0 || len > 1024 || (size_t)n + 2 * len >= sizeof(line)) return;
+    const char hex[] = "0123456789abcdef";
+    for (long i = 0; i < len; ++i) {
+        line[n++] = hex[bytes[i] >> 4];
+        line[n++] = hex[bytes[i] & 15];
+    }
+    line[n++] = '\n';
+
+    // Input, app writes and injected writes share one stream and rollover.
+    pthread_mutex_lock(&g_mu);
+    struct stat st;
+    if (g_log && fstat(fileno(g_log), &st) == 0) {
+        if (S_ISREG(st.st_mode) && st.st_size + n > LOG_LIMIT) {
+            if (rename(g_log_path, g_backup)) goto done;
+            fclose(g_log);
+            g_log = open_log();
+        }
+        if (g_log) {
+            fwrite(line, 1, n, g_log);
+            fflush(g_log);
+        }
+    }
+done:
+    pthread_mutex_unlock(&g_mu);
+}
 
 // Version READ is a session operation, not a harmless identity query: it rotates
 // comms_version and breaks Cortex Control's encrypted cloud channel. Publish
@@ -238,10 +336,7 @@ static void iq_push(const uint8_t *frame) {
             // Roll back the entire pending message; committed messages survive.
             g_iq_dropping = 1;
             g_iq_pending_tail = g_iq_tail;
-            if (g_log) {
-                fprintf(g_log, "%.3f INJECT dropped whole message: queue full\n", now_ms());
-                fflush(g_log);
-            }
+            log_line(NULL, 0, "%.3f INJECT dropped whole message: queue full", now_ms());
         } else {
             memcpy(g_iq[g_iq_pending_tail], frame, 129);
             g_iq_pending_tail = nxt;
@@ -260,11 +355,8 @@ static void iq_flush(IOHIDDeviceRef device) {
         g_iq_head = (g_iq_head + 1) % IQ_CAP;
         if (meter_cleanup_conflicts(device, frame, 129, 0)) continue;
         IOReturn r = IOHIDDeviceSetReport(device, 1 /*Output*/, frame[0], frame, 129);
-        if (g_log && g_verbose) {
-            fprintf(g_log, "%.3f INJECT ret=0x%08x %02x%02x%02x\n",
-                    now_ms(), r, frame[0], frame[1], frame[2]);
-            fflush(g_log);
-        }
+        if (g_verbose)
+            log_line(frame, 129, "%.3f INJECT id=%u len=129 ret=0x%08x ", now_ms(), frame[0], r);
     }
 }
 
@@ -303,12 +395,20 @@ static void init_log(void) {
     identity_clear(NULL);
     const char *p = getenv("QC_LOG");
     if (!p) p = "/tmp/qc_hid_log.txt";
-    g_log = fopen(p, "a");
-    g_verbose = getenv("QC_VERBOSE") != NULL;
+    const char *verbose = getenv("QC_VERBOSE");
+    g_verbose = verbose && strcmp(verbose, "0") != 0;
     mach_timebase_info(&g_tb);
-    if (g_log) {
-        fprintf(g_log, "\n===== interpose loaded pid=%d =====\n", getpid());
-        fflush(g_log);
+    if ((!verbose || g_verbose) && strlen(p) + sizeof(".session-9") <= PATH_MAX) {
+        strlcpy(g_log_path, p, sizeof(g_log_path));
+        snprintf(g_backup, sizeof(g_backup), "%s.1", p);
+        const char *sessions = getenv("QC_LOG_SESSIONS");
+        long keep = sessions ? strtol(sessions, NULL, 10) : 3;
+        g_log = open_log();
+        if (g_log && !start_session(fileno(g_log), keep >= 1 && keep <= 10 ? (int)keep : 3)) {
+            fclose(g_log);
+            g_log = NULL;
+        }
+        log_line(NULL, 0, "===== interpose loaded pid=%d =====", getpid());
     }
     pthread_t t1, t2;
     pthread_create(&t1, NULL, inject_thread, NULL);
@@ -320,16 +420,6 @@ static void init_log(void) {
 static double now_ms(void) {
     uint64_t t = mach_absolute_time();
     return (double)t * g_tb.numer / g_tb.denom / 1e6;
-}
-
-static void log_report(const char *dir, long reportID, const uint8_t *buf, long len) {
-    if (!g_log || !g_verbose) return;
-    pthread_mutex_lock(&g_mu);
-    fprintf(g_log, "%.3f %s id=%ld len=%ld ", now_ms(), dir, reportID, len);
-    for (long i = 0; i < len; i++) fprintf(g_log, "%02x", buf[i]);
-    fprintf(g_log, "\n");
-    fflush(g_log);
-    pthread_mutex_unlock(&g_mu);
 }
 
 // ---- injection reader: read 129-byte HID reports from a FIFO, QUEUE them ----
@@ -375,13 +465,9 @@ static void *out_thread(void *arg) {
         unsigned long dropped = g_out_dropped;
         g_out_dropped = 0;
         pthread_mutex_unlock(&g_out_mu);
-        if (dropped && g_log) {
-            pthread_mutex_lock(&g_mu);
-            fprintf(g_log, "%.3f MIRROR dropped %lu reports, waiting for a message start\n",
-                    now_ms(), dropped);
-            fflush(g_log);
-            pthread_mutex_unlock(&g_mu);
-        }
+        if (dropped)
+            log_line(NULL, 0, "%.3f MIRROR dropped %lu reports, waiting for a message start",
+                     now_ms(), dropped);
         if (disconnected) {
             int fd = open(path, O_WRONLY | O_NONBLOCK);  // ENXIO until MCP reads
             if (fd >= 0) {
@@ -430,11 +516,8 @@ static IOReturn my_DeviceOpen(IOHIDDeviceRef device, IOOptionBits options) {
         g_identity_device = device;
         pthread_mutex_unlock(&g_identity_mu);
     }
-    if (g_log) {
-        fprintf(g_log, "%.3f OPEN device=%p options=0x%x -> 0x%08x\n",
-                now_ms(), (void *)device, options, r);
-        fflush(g_log);
-    }
+    log_line(NULL, 0, "%.3f OPEN device=%p options=0x%x -> 0x%08x",
+             now_ms(), (void *)device, options, r);
     return r;
 }
 
@@ -449,15 +532,9 @@ static IOReturn my_SetReport(IOHIDDeviceRef device, IOHIDReportType type,
                              CFIndex reportLength) {
     pthread_mutex_lock(&g_tx_mu);
     IOReturn r = IOHIDDeviceSetReport(device, type, reportID, report, reportLength);
-    if (g_log && g_verbose) {
-        pthread_mutex_lock(&g_mu);
-        fprintf(g_log, "%.3f OUT type=%d id=%ld len=%ld ret=0x%08x ",
-                now_ms(), (int)type, (long)reportID, (long)reportLength, r);
-        for (long i = 0; i < reportLength; i++) fprintf(g_log, "%02x", report[i]);
-        fprintf(g_log, "\n");
-        fflush(g_log);
-        pthread_mutex_unlock(&g_mu);
-    }
+    if (g_verbose)
+        log_line(report, reportLength, "%.3f OUT type=%d id=%ld len=%ld ret=0x%08x ",
+                 now_ms(), (int)type, (long)reportID, (long)reportLength, r);
     if (type == kIOHIDReportTypeOutput && reportLength >= 3 && report[0] == 2) {
         if (!g_tx_device) {
             pthread_mutex_lock(&g_identity_mu);
@@ -529,7 +606,9 @@ static void my_input_trampoline(void *context, IOReturn result, void *sender,
                 }
             }
         }
-        log_report("IN ", (long)reportID, snapshot, (long)reportLength);
+        if (g_verbose)
+            log_line(snapshot, reportLength, "%.3f IN  id=%ld len=%ld ",
+                     now_ms(), (long)reportID, (long)reportLength);
         forward_report(snapshot, (long)reportLength);
     }
     errno = callback_errno;

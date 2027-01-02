@@ -123,12 +123,26 @@ export function Prefs({ snap, onClose }: { snap: Snapshot; onClose: () => void }
               <Toggle {...flag('autoRebuild')} name={t('prefs.autoRebuild')} desc={t('prefs.autoRebuildDesc')} />
             )}
           </div>
+          {mac && (
+            <div className="pref-row">
+              <div className="meta">
+                <div className="n">{t('prefs.logSessions')}</div>
+                <div className="d">{t('prefs.logSessionsDesc')}</div>
+              </div>
+              <SegmentedControl options={[1, 3, 5, 10].map(value => ({ value, label: value }))}
+                value={p.logSessions} onChange={logSessions => set({ logSessions })}
+                aria-label={t('prefs.logSessions')} />
+            </div>
+          )}
           <div className="pref-row">
             <div className="meta">
               <div className="n">{t('prefs.frameLog')}</div>
               <div className="d"><code>{p.verbose ? snap.paths.show.logPath : t('prefs.notWritten')}</code></div>
             </div>
-            <Button size="sm" disabled={!p.verbose} onClick={() => { void window.patchbay.clearLog(); say(t('prefs.cleared')) }}>
+            <Button size="sm" variant="danger" className="clear-logs" onClick={async () => {
+              try { await window.patchbay.clearLog(); say(t('prefs.cleared')) }
+              catch { say(t('prefs.clearFailed'), true) }
+            }}>
               {t('prefs.clear')}
             </Button>
           </div>

@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { closeSync, constants, fstatSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 import schema from '../../../proto/ProductionAutomation.proto?raw'
 import { t } from '../shared/i18n/index.js'
 import type { LogDirection, LogLine } from '../shared/types.js'
@@ -167,9 +167,18 @@ export function size(file: string): number {
 }
 
 export function clear(file: string): void {
-  // Keep the active inode open for the bridge. Never follow a replacement symlink.
+  // Windows rejects O_TRUNC without O_CREAT. Keep the bridge's inode and never create a missing log.
   try {
-    closeSync(openSync(file, constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)))
+    const log = lstatSync(file)
+    if (!log.isFile()) throw new Error('Expected a regular log file')
+    const fd = openSync(file, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0))
+    try {
+      const current = fstatSync(fd)
+      if (current.dev !== log.dev || current.ino !== log.ino) throw new Error('Log changed during cleanup')
+      ftruncateSync(fd, 0)
+    } finally {
+      closeSync(fd)
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }

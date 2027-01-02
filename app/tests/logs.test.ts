@@ -1,5 +1,5 @@
-import { deepEqual, equal, match, ok } from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { deepEqual, equal, match, ok, throws } from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -105,8 +105,19 @@ test('ignores orphan chunks, tolerates truncation, and names compressed or unkno
 test('clear removes the session history and leaves unrelated files alone', () => {
   for (const suffix of ['', '.1', '.session-1', '.session-9', '.other']) writeFileSync(log + suffix, 'test')
   clear(log)
+  ok(existsSync(log))
   equal(size(log), 0)
   deepEqual(read(log, 5), [])
   for (const suffix of ['.1', '.session-1', '.session-9']) ok(!existsSync(log + suffix))
   ok(existsSync(log + '.other'))
+})
+
+test('clear leaves a missing log absent and rejects a symlink', () => {
+  clear(log)
+  ok(!existsSync(log))
+  if (process.platform === 'win32') return // creating symlinks may require elevation
+  writeFileSync(log + '.other', 'test')
+  symlinkSync(log + '.other', log)
+  throws(() => clear(log), /regular log file/)
+  equal(size(log + '.other'), 4)
 })

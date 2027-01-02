@@ -75,6 +75,8 @@ export const snapOf = (): unknown => ({
 })
 export const setRerender = (f: () => void): void => { rerender = f }
 
+const take = { id: 'take1', name: 'New take' }
+let recorded = false
 const leveling = {
   start: async () => undefined, stop: async () => undefined,
   state: async () => presetOf(loaded),
@@ -119,7 +121,10 @@ const leveling = {
              written: !o.dryRun, converged: true, final_delta_db: 0.2, suggested_db: o.dryRun ? -2.1 : undefined }
   },
   cancel: async () => ({ cancelling: true }),
-  riffs: async () => ({ riffs: [{ name: 'chords', seconds: 4.5, why: 'Open chords, sustained.' }, { name: 'chug', seconds: 4.6, why: 'Palm-muted eighths.' }], loaded: null, recorded: true }),
+  riffs: async () => ({
+    riffs: [{ name: 'chords', seconds: 4.5, why: 'Open chords, sustained.' }, { name: 'chug', seconds: 4.6, why: 'Palm-muted eighths.' }],
+    loaded: recorded ? 'di:' + take.id : null, takes: recorded ? [take] : [], recorded: true
+  }),
   useRiff: async () => sample,
   applyTrim: async (o: { db: number; row?: number }) => { await wait(400); return { row: o.row ?? 0, applied_db: o.db, from_db: 0, db: o.db } },
   samplePlay: async () => { setTimeout(() => emit({ event: 'play', done: true }), 2500); return { playing: true, seconds: 6.8 } },
@@ -157,6 +162,7 @@ const leveling = {
 }
 
 ;(window as unknown as { patchbay: unknown }).patchbay = {
+  cloudTake: async () => { recorded = true; return take },
   setMode: async () => null, cortexFocus: async () => null, snapshot: async () => null,
   onSnapshot: () => () => undefined, onProgress: () => () => undefined,
   setPrefs: async (p: Record<string, unknown>) => { prefs = { ...prefs, ...p }; rerender?.(); return snapOf() },

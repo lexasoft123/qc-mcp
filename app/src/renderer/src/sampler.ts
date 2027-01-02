@@ -37,6 +37,7 @@ export interface Sampler {
   /** The requested source, or an empty string while restoring the active reference. */
   loadingRiff: string | null
   error: string | null
+  audioWarning: string | null
   gainDb: number
   setGainDb: (db: number) => void
   actualDb: number | null
@@ -272,6 +273,7 @@ export function useSampler(live: boolean, onTake?: (take: RecordedDI) => Promise
 
   return {
     audio, sample, riffs, state, transitioning, ready, silenceLeft, loadingRiff, error,
+    audioWarning: audio && !audio.available ? `${t('lvl.tp.needsAudio')} ${audio.hint ?? ''}` : null,
     gainDb, setGainDb, actualDb, setActualDb, confirmDb, confirmGain,
     keep, discard, pick, refresh, foot, dismiss: () => setError(null)
   }

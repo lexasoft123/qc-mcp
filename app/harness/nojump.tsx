@@ -1,14 +1,14 @@
 /*
  * The no-jump check: the whole view is walked through its states on a timer
- * while a ResizeObserver watches every band. Any band whose size changes is
+ * while we track the bounds of bands and controls on each frame. Any change is
  * a jump, and is written to #log (and window.__nojump) — which harness/shot.mjs
  * prints, so this runs without a display:
  *
  *   npx electron harness/shot.mjs http://localhost:4173/nojump.html out.png 16000
  *
- * The bench rows may grow (they are the scroller); nothing else may.
+ * The table contents can scroll and change columns when switching modes.
  */
-import { getSample, prefs, setRerender, setSample, snapOf, wait } from './bench-stub'
+import { getSample, height, prefs, setRerender, setSample, snapOf, wait, width } from './bench-stub'
 import '@fontsource-variable/bricolage-grotesque/standard.css'
 import '@fontsource-variable/martian-mono/standard.css'
 import '@singz/ui/kit.css'
@@ -18,7 +18,8 @@ import { createRoot } from 'react-dom/client'
 import type { Snapshot } from '../src/shared/types'
 import type { Leveling as LevelingView } from '../src/renderer/src/views/Leveling'
 
-const BANDS = ['.irail', '.lvl-top', '.xport', '.bt-head', '.bt-foot', '.dock', '.bt-body']
+const fixed = ['.irail', '.lvl-top', '.bt-help', '.xport', '.xport-btn.rec', '.xport-btn.play',
+  '.xport-tape', '.xport-facts', '.bt-head', '.lvl-target button', '.bt-work', '.bt-foot', '.dock']
 const log: string[] = []
 const say = (line: string): void => {
   log.push(line)
@@ -40,33 +41,36 @@ const key = (k: string, mod = false): void =>
 
 void import('../src/renderer/src/views/Leveling').then(async ({ Leveling }) => {
   createRoot(document.getElementById('root')!).render(
-    <div style={{ width: 1078, height: 788, margin: '20px auto', overflow: 'hidden', display: 'grid' }}>
+    <div style={{ width, height, margin: '20px auto', overflow: 'hidden', display: 'grid' }}>
       <Harness Leveling={Leveling} />
     </div>
   )
   await wait(1200)
 
-  // baseline sizes, then watch
-  const size = new Map<string, string>()
   let phase = 'settled'
-  const ro = new ResizeObserver((entries) => {
-    for (const e of entries) {
-      const sel = (e.target as HTMLElement).dataset.band ?? '?'
-      const now = `${Math.round(e.contentRect.width)}x${Math.round(e.contentRect.height)}`
-      const was = size.get(sel)
-      size.set(sel, now)
-      if (was !== undefined && was !== now && sel !== '.bt-body') say(`JUMP ${sel} ${was} -> ${now} during ${phase}`)
+  const boxes = new Map<string, string>()
+  const watch = (): void => {
+    for (const selector of fixed) {
+      const rect = document.querySelector(selector)?.getBoundingClientRect()
+      const now = rect ? [rect.x, rect.y, rect.width, rect.height].join(',') : 'missing'
+      const was = boxes.get(selector)
+      if (was !== now && (was || !rect)) say(`JUMP ${selector} ${was} -> ${now} during ${phase}`)
+      boxes.set(selector, now)
     }
-  })
-  for (const sel of BANDS) {
-    const el = document.querySelector<HTMLElement>(sel)
-    if (!el) { say(`MISSING ${sel}`); continue }
-    el.dataset.band = sel
-    ro.observe(el)
+    frame = requestAnimationFrame(watch)
   }
+  let frame = requestAnimationFrame(watch)
   const step = async (name: string, act: () => void, ms: number): Promise<void> => {
     phase = name; act(); await wait(ms); say(`ok   ${name}`)
   }
+  const recorder = window.patchbay.leveling
+  const arm = recorder.sampleArm
+  recorder.sampleArm = async () => { throw Error('Check the audio input. '.repeat(12)) }
+  await step('recording error', () => key(' '), 250)
+  const dismiss = document.querySelector<HTMLButtonElement>('.bt-foot .gear')
+  if (!dismiss) say('MISSING recording error')
+  await step('dismiss', () => dismiss?.click(), 250)
+  recorder.sampleArm = arm
   const base = getSample()
   await step('arm', () => key(' '), 800)
   await step('recording', () => setSample({ ...base, state: 'recording', seconds_recorded: 2.1, input_dbfs: -8, path: undefined,
@@ -79,5 +83,6 @@ void import('../src/renderer/src/views/Leveling').then(async ({ Leveling }) => {
   await step('cancel', () => document.querySelector<HTMLButtonElement>('.modal-actions button')?.click(), 300)
   await step('manual', () => key('Enter'), 600)
   await step('focus 1', () => key('1'), 1200)
-  say(log.some((l) => l.startsWith('JUMP')) ? 'RESULT: jumps found' : 'RESULT: no jumps')
+  cancelAnimationFrame(frame)
+  say(log.some((l) => l.startsWith('JUMP') || l.startsWith('MISSING')) ? 'RESULT: check failed' : 'RESULT: no jumps')
 })

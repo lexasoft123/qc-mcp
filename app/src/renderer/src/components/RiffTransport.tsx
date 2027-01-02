@@ -119,7 +119,7 @@ export function RiffTransport({
   const verdict = !hasTake || peak === undefined ? null
     : peak === null ? { good: false, text: t('msd.verdict.silent') }
     : { good: true, text: t(bundled ? 'msd.verdict.di' : 'msd.verdict.original', { peak: peak.toFixed(1) }) }
-  const warning = error || (noAudio ? `${t('lvl.tp.needsAudio')} ${audio?.hint ?? ''}` : null)
+  const warning = reference && (error || sampler.audioWarning)
 
   const source = <>
     <span>{t('lvl.tp.source')}</span>
@@ -155,7 +155,7 @@ export function RiffTransport({
         {reference?.header ?? <span className="eyebrow xport-lab">{t('msd.riff')}</span>}
 
         <button type="button"
-                className={`xport-btn rec${armed || recording || primary ? ' hot' : ''}${armed ? ' pulse' : ''}`}
+                className={`xport-btn rec${armed || recording || (primary && !noAudio) ? ' hot' : ''}${armed ? ' pulse' : ''}`}
                 aria-keyshortcuts="Space" title={full ? t('cs.full') : t('lvl.tp.keysHint')} disabled={recDisabled} onClick={record} aria-label={recLabel}>
           <span className="g">{recording ? '■' : '●'}</span>
           <span className="c">{recLabel}</span>

@@ -58,7 +58,7 @@ export function RecordedDIActions({ id, name, disabled, onRename, onDelete }: {
           <input id="di-name" value={draft} required maxLength={48} autoFocus autoComplete="off" disabled={saving}
             onFocus={e => e.target.select()} onChange={e => { setDraft(e.target.value); setError('') }}/>
         </>}
-        {error && <p className="cloud-error" role="alert">{error}</p>}
+        <p className="cloud-error" role="alert">{error}</p>
       </form>
       <ModalActions>
         <Button type="button" disabled={saving} onClick={close}>{t('cloud.cancel')}</Button>

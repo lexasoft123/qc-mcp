@@ -148,7 +148,7 @@ function PresetTools({ target, step, ready, hasRiff, onBusy, onTrimmed }: {
       <Button size="sm" disabled={busy !== null || !ready} onClick={() => void run(false)}>
         {running ? t('msd.levelling') : t('msd.levelTo')}
       </Button>
-      <span className={`drw-out${err ? ' bad' : ''}`} title={line}>{line}</span>
+      <span className={`drw-out${err ? ' bad' : ''}`} role="status" title={line}>{line}</span>
     </div>
   )
 }

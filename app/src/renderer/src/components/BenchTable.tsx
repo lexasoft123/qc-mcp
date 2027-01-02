@@ -146,8 +146,10 @@ export function BenchTable({
     const row = pane.querySelector('.bt-row.now') ?? pane.querySelector('.bt-row.on')
     const bounds = pane.getBoundingClientRect()
     const top = pane.querySelector('.bt-colhead')?.getBoundingClientRect().bottom ?? bounds.top
-    if (row && (row.getBoundingClientRect().bottom > bounds.bottom || row.getBoundingClientRect().top < top)) {
-      row.scrollIntoView({ block: 'start' })
+    const box = row?.getBoundingClientRect()
+    if (box && (box.bottom > bounds.bottom || box.top < top)) {
+      // Following the device must only scroll the list, never the surrounding view.
+      pane.scrollBy(0, box.top - top - 4)
     }
   }, [active, manual, scenes])
 

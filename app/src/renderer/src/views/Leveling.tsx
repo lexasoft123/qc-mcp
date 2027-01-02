@@ -910,8 +910,8 @@ export function Leveling({ snap, onLock, leaveRef }: {
     }
   })
   const issue = items.find(i => i.selected && i.reading?.error)
-  const warning = error || (conflict && !loading && !run ? t('lvl.mismatch', { name: conflict.name, actual: current })
-    : issue ? issue.name + ' · ' + issue.reading?.error : '')
+  const warning = error || sampler.error || (conflict && !loading && !run ? t('lvl.mismatch', { name: conflict.name, actual: current })
+    : issue ? issue.name + ' · ' + issue.reading?.error : sampler.audioWarning)
   const canAddCurrent = loaded && !loading && !slot && !conflict && activeSlot(loaded)
   const addCurrent = canAddCurrent && <Button size="sm" disabled={frozen}
     onClick={() => add([{ name: loaded.name, folderKey: loaded.folderKey, position: loaded.position ?? 0,
@@ -947,8 +947,8 @@ export function Leveling({ snap, onLock, leaveRef }: {
           {bench.length > 0 && !byScene && addCurrent}
           {(!loaded && !loading || conflict) && !run &&
             <Button size="sm" disabled={blocked || loading} onClick={() => {
-              if (conflict) refresh(n => n + 1)
-              else reconcile()
+              if (conflict) { setError(null); refresh(n => n + 1) }
+              else void guard('retry', async () => setLoaded(await window.patchbay.leveling.state()))
             }}>{t('cs.retry')}</Button>}
           <Button size="sm" disabled={blocked} onClick={() => setPreview(true)}>{t('preview.open')}</Button>
           <Button size="sm" className="bt-help" title={t('lvl.howThisWorks')} aria-label={t('lvl.howThisWorks')}
@@ -1009,13 +1009,14 @@ export function Leveling({ snap, onLock, leaveRef }: {
         />
 
         <div className="bt-foot">
-          <div className="bt-copy" role="status">
-            <strong>{headline}</strong>
+          <div className="bt-copy" role={warning ? 'alert' : 'status'}>
+            {(staged || running || !(sampler.error || sampler.audioWarning)) && <strong>{headline}</strong>}
             <span className={'bt-foot-text' + (warning ? ' warn' : '')} title={warning || hint}>
               {warning || (removed && undoRemove ? t('lvl.removed', { name: removed.slot.name }) : hint)}
             </span>
           </div>
-          {error && <Button size="sm" icon aria-label={t('lvl.dismiss')} onClick={() => setError(null)}>×</Button>}
+          {(error || sampler.error) && <Button size="sm" icon aria-label={t('lvl.dismiss')}
+            onClick={error ? () => setError(null) : sampler.dismiss}>×</Button>}
           {undoRemove}
           {canStop ? <Button size="sm" onClick={stopRun}>{t('lvl.stop')}</Button> : staged ? <>
             <Button size="sm" disabled={blocked || loading} onClick={undoAll}>{manual || byScene ? t('lvl.revert') : t('lvl.undo')}</Button>

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   activeSlot, appliedIds, applyPlan, attribute, focusIndex, forget, forgetApplied, isDirty, leave, markSaved, nextStep, note, noteApply,
-  matchesPreset, movedSlots, presetLabel, savePlan, saveTrim, slotId, unsavedIds
+  levelFeedback, matchesPreset, movedSlots, presetLabel, safeTrim, savePlan, saveTrim, slotId, unsavedIds
 } from '../src/renderer/src/bench.ts'
 import type { BenchSlot, PresetState, ReportRow } from '../src/shared/types.ts'
 
@@ -14,6 +14,37 @@ const dl1 = slot({ name: 'Cloud A', folderKey: 'downloads', position: 0, cloudId
 const dl2 = slot({ name: 'Cloud B', folderKey: 'downloads', position: 0, cloudId: 'c-bbb' })
 const s3 = slot({ name: 'Third', position: 3 })
 const s7 = slot({ name: 'Seventh', position: 7 })
+
+test('by-ear edits ignore late reads and settle once after the last lane write', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const feedback = levelFeedback()
+  const events: string[] = []
+  const read = () => { events.push('read') }
+  const save = () => { events.push('save') }
+  let release!: () => void
+  const stale = new Promise<PresetState>(resolve => {
+    release = () => resolve({ ...s3, isFactory: false, scene: 0, sceneLabels: [], lanes: [] })
+  })
+  const before = feedback.read(() => stale, read)
+  await Promise.resolve()
+  let written!: (ok: boolean) => void
+  feedback.writing(new Promise(resolve => { written = resolve }))
+  feedback.settle(null, read)
+  t.mock.timers.tick(100)
+  feedback.settle(save, read)
+  release()
+  await before
+  t.mock.timers.tick(500)
+  assert.deepEqual(events, [])
+  written(true)
+  await Promise.resolve()
+  assert.deepEqual(events, ['save'])
+  feedback.settle(save, read)
+  feedback.cancel()
+  t.mock.timers.tick(500)
+  await Promise.resolve()
+  assert.deepEqual(events, ['save'])
+})
 
 test('a setlist reorder cannot put Surfy Ray Vaughan controls under SOLDANO', () => {
   const soldano = slot({ name: 'SOLDANO', position: 2, scene: 4 })
@@ -52,6 +83,17 @@ test('Apply includes only selected finite corrections and preserves zero overrid
   ])
   assert.deepEqual(applyPlan([dl1], rows, {}), [])
   assert.deepEqual(applyPlan([dl1, dl2], {}, { [slotId(dl1)]: NaN }), [])
+})
+
+test('the review and the write agree at the true peak limit and skip completed or failed rows', () => {
+  const reading = { position: 3, measured: -22, correction_db: 4, true_peak: -2.29 }
+  assert.equal(safeTrim(reading), 1.2)
+  assert.equal(safeTrim(reading, -1.5), -1.5)
+  assert.equal(safeTrim({ ...reading, true_peak: -0.8 }), -0.2)
+  assert.equal(applyPlan([s3], { [slotId(s3)]: reading }, { [slotId(s3)]: 3 })[0].db, 1.2)
+  for (const stage of [{ applied: 0 }, { verified: true }, { error: 'silent' }]) {
+    assert.deepEqual(applyPlan([s3], { [slotId(s3)]: { ...reading, ...stage } }, {}), [])
+  }
 })
 
 test('two Downloads presets are two slots, not one', () => {

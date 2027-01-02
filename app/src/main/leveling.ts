@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import type {
   ApplyResult, AudioState, AutoResult, LevelEvent, Measurement, Paths, PresetFolder, PresetState,
-  ReportResult, RiffList, SampleState, SceneRow, InputLevel, ArmOptions
+  ReportResult, RiffList, SampleState, SceneRow, SceneRequest, SceneResult, InputLevel, ArmOptions
 } from '../shared/types.js'
 import { exists } from './util.js'
 import { t } from '../shared/i18n/index.js'
@@ -298,25 +298,25 @@ export class Leveling extends JsonService {
     presets: { folder_key: string; position: number; name: string; cloud_id?: string; is_factory?: boolean }[],
     o: { target?: number; metric?: string } = {}
   ): Promise<ReportResult> {
-    return (await this.call('measure_many', {
+    const result = await this.call('measure_many', {
       presets, target: o.target ?? -18, metric: o.metric ?? 'lufs'
-    }, 600000)) as unknown as ReportResult
+    }, 600000)
+    if (result.error) throw new Error(String(result.error))
+    return result as unknown as ReportResult
   }
 
   /** Measure every scene of the loaded preset. Writes nothing. */
-  async measureScenes(o: { target?: number; scenes?: number[] } = {}):
-    Promise<{ rows: SceneRow[] }> {
-    return (await this.call('measure_scenes', {
-      target: o.target ?? -18, scenes: o.scenes
-    }, 600000)) as unknown as { rows: SceneRow[] }
+  async measureScenes(o: SceneRequest): Promise<{ rows: SceneRow[] }> {
+    const result = await this.call('measure_scenes', { target: o.target, scenes: o.scenes, preset: o.preset }, 600000)
+    if (result.error) throw new Error(String(result.error))
+    return { rows: result.rows as SceneRow[] }
   }
 
-  /** Write the per-scene trims. Explicit: nothing here happens by default. */
-  async levelScenes(o: { target?: number; scenes?: number[] } = {}): Promise<{ written: boolean }> {
-    const result = await this.call('level_scenes', {
-      target: o.target ?? -18, scenes: o.scenes, dry_run: false
-    }, 600000)
-    return { written: result.written === true }
+  async levelScenes(o: SceneRequest): Promise<SceneResult> {
+    const result = await this.call('level_scenes', { target: o.target, scenes: o.scenes, preset: o.preset,
+      trims: o.trims, dry_run: false }, 600000)
+    if (result.error) throw new Error(String(result.error))
+    return { written: result.written === true, scenes: result.scenes as SceneResult['scenes'] }
   }
 
   /**

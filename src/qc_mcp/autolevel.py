@@ -556,7 +556,8 @@ def level_current(qc, target=DEFAULT_TARGET_LUFS, metric="lufs",
 
 def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
                  tolerance=DEFAULT_TOLERANCE_LU, row=0, di_path=None, dry_run=False,
-                 in_row=None, out_row=None, expected=None, trim="gain", peak_ceiling_dbtp=None):
+                 in_row=None, out_row=None, expected=None, trim="gain", peak_ceiling_dbtp=None,
+                 reviewed=None, cancel=None, on_scene=None):
     """Measure and trim selected scenes with a final Gain block or lane Volume."""
     from . import catalog
 
@@ -571,6 +572,11 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
     perceived = metric == "perceived"
     if not wanted:
         return {"target": target, "metric": metric, "row": row, "scenes": [], "written": False}
+    if reviewed is not None:
+        if (not isinstance(reviewed, dict) or set(reviewed) != {str(i) for i in wanted}
+                or any(type(v) not in (int, float) or not math.isfinite(v) or abs(v) > 12
+                       for v in reviewed.values())):
+            raise LevelingError("expected one reviewed trim within ±12 dB per selected scene")
     expected = require_active(qc, expected)
     try:
         home = qc._active_scene()
@@ -604,6 +610,10 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
     with reamp_routing(qc, in_row=in_row, out_row=out_row, expected=expected):
         try:
             for scene in wanted:
+                if cancel and cancel.is_set():
+                    return out
+                if on_scene:
+                    on_scene(scene)
                 require_active(qc, expected)
                 qc.set_scene(scene)
                 if not qc._await_scene(scene):
@@ -617,7 +627,9 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
                     continue
                 delta = _delta(res, target, metric)
                 tp = res.get("true_peak_dbtp")
-                if peak_ceiling_dbtp is not None and (tp is None or not math.isfinite(tp)):
+                if reviewed is not None:
+                    delta = reviewed[str(scene)]
+                if (reviewed is not None or peak_ceiling_dbtp is not None) and (tp is None or not math.isfinite(tp)):
                     out["scenes"].append({"scene": scene, "skipped": "true peak unavailable"})
                     continue
                 out["scenes"].append({"scene": scene, "measured": _metric(res, metric),
@@ -654,10 +666,14 @@ def level_scenes(qc, scenes=None, target=DEFAULT_TARGET_LUFS, metric="lufs",
             result["trim_db"] = want
             if abs(want - (base + delta)) > 1e-8 and peak_ceiling_dbtp is not None:
                 result["limited_by"] = "trim_range"
-            if abs(base - want) > tolerance or (peak_ceiling_dbtp is not None
+            if reviewed is not None:
+                result["applied_db"] = round(want - base, 2)
+            if abs(base - want) > (0 if reviewed is not None else tolerance) or (peak_ceiling_dbtp is not None
                     and headroom is not None and headroom < 0 and want < base):
                 trims[scene] = catalog.to_norm(model, index, want)
 
+        if cancel and cancel.is_set():
+            return {**out, "scenes": []}
         if trims and not out.get("error"):
             require_active(qc, expected)
             if trim == "lane":

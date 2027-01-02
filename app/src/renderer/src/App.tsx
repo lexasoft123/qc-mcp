@@ -44,6 +44,12 @@ export function App(): React.JSX.Element {
   const toast = useToast()
   const update = useUpdate()
   const [view, setView] = useState<View>('home')
+  const [levelLocked, setLevelLocked] = useState(false)
+  const leaveLeveling = useRef<((next: () => void) => void) | null>(null)
+  const navigate = (next: View) => {
+    if (leaveLeveling.current) leaveLeveling.current(() => setView(next))
+    else setView(next)
+  }
   const [phaseBusy, setPhaseBusy] = useState(false)
   const [phaseOpened, setPhaseOpened] = useState(false)
   useEffect(() => { if (view === 'phasing') setPhaseOpened(true) }, [view])
@@ -98,7 +104,7 @@ export function App(): React.JSX.Element {
       if (phaseBusy || modalCoversApp() || typing(e)) return
       if (matches(e, jump)) {
         e.preventDefault()
-        setView(views()[Number(e.key) - 1].value)
+        navigate(views()[Number(e.key) - 1].value)
       } else if (matches(e, sheet)) {
         e.preventDefault()
         setKeysOpen((v) => !v)
@@ -157,9 +163,9 @@ export function App(): React.JSX.Element {
       <div className="app-content">
         <div className="titlebar" inert={phaseBusy}>
           <span className="logo">Patch<span>bay</span></span>
-          <SegmentedControl options={views()} value={view} onChange={setView} aria-label={t('aria.view')} />
+          <SegmentedControl options={views()} value={view} onChange={navigate} aria-label={t('aria.view')} />
           <span className="grow" />
-          <DeviceSelector snap={snap} />
+          <DeviceSelector locked={levelLocked} snap={snap} />
           <div className="tb-status">
             <StatusDot tone={live ? 'ok' : 'idle'} />
             <span className="tb-session-label">
@@ -190,7 +196,7 @@ export function App(): React.JSX.Element {
 
         {view === 'home' && <Home snap={snap} goto={(v) => setView(v as View)} />}
         {view === 'console' && <Console snap={snap} />}
-        {view === 'leveling' && <Leveling key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
+        {view === 'leveling' && <Leveling onLock={setLevelLocked} leaveRef={leaveLeveling} key={snap.prefs.deviceId ?? snap.daemon.deviceId ?? 'single'} snap={snap} />}
         {(phaseOpened || view === 'phasing') && (
           <div hidden={view !== 'phasing'} style={view === 'phasing' ? { display: 'contents' } : undefined}>
             <Phasing key={[snap.prefs.deviceId, snap.daemon.deviceId, snap.daemon.startedAt].join('/')}

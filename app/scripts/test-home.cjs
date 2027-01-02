@@ -271,9 +271,11 @@ async function check(page, app) {
   await seek.press('End')
   await button('Pause Chords · Les Paul').waitFor()
   await button('Stop all').click()
+  const firstRiff = await rows.first().boundingBox()
   const input = page.locator('.riff-preview input[type=file]')
   await input.setInputFiles({ name: 'bad.wav', mimeType: 'audio/wav', buffer: Buffer.from('not audio') })
   await page.locator('.riff-preview [role=alert]').waitFor()
+  assert.deepEqual(await rows.first().boundingBox(), firstRiff, 'A WAV error must not move playback controls')
   await input.setInputFiles(join(__dirname, '../src/renderer/src/generated-riffs/lead.wav'))
   await button('Play lead.wav').click()
   await button('Remove lead.wav from preview').click()
@@ -297,9 +299,17 @@ async function check(page, app) {
       folderKey: 'f', position, name: 'Preset ' + position, cloudId: '', scene: null
     }))
     window.trims = []
-    let emit
+    const active = snap.prefs.bench[2]
+    let level = 0
+    window.patchbay.setPrefs = async changes => {
+      Object.assign(snap.prefs, changes)
+      return snap
+    }
+    const listeners = new Set()
+    const emit = event => listeners.forEach(fn => fn(event))
     Object.assign(window.patchbay.leveling, {
-      start: async () => {}, meter: async () => {}, onEvent: fn => { emit = fn; return () => {} },
+      start: async () => {}, meter: async () => {}, onEvent: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+      dsp: () => new Promise(resolve => { window.finishDsp = resolve }),
       measureMany: async slots => slots.forEach(({ position, name }) => {
         const result = position === 1 || window.failAll
           ? { error: 'silent' } : { measured: -16, correction_db: -2 }
@@ -310,7 +320,23 @@ async function check(page, app) {
         return { row: 0, from_db: 0, db, applied_db: db }
       },
       inputLevel: async () => ({ db: 0, minDb: -12, maxDb: 60 }),
-      state: async () => ({ ...snap.prefs.bench[2], isFactory: false, scene: 0, sceneLabels: [], lanes: [] }),
+      state: async () => ({ ...active, isFactory: false, scene: 0, sceneLabels: ['Clean', 'Crunch', 'Lead'],
+        lanes: [{ out: 'Multi Out', row: 0, physical: true, active: true, db: level }] }),
+      level: async (_, db) => { level = db },
+      save: async () => ({ name: active.name }),
+      measureScenes: async ({ scenes }) => {
+        for (const scene of scenes) emit({ event: 'scene_measured', row: {
+          scene, measured: -22, true_peak: -3, correction_db: 4
+        } })
+      },
+      levelScenes: async ({ preset, scenes, trims }) => {
+        window.sceneRequest = { preset, scenes, trims }
+        return { written: true, scenes: scenes.map(scene => ({
+          scene, measured: -22, true_peak_dbtp: -3, applied_db: trims[scene]
+        })) }
+      },
+      sampleArm: async () => { throw Error('Cannot record. ' + 'Check the audio input. '.repeat(10)) },
+      measure: async () => ({ error: 'No signal. '.repeat(20) }),
       samplePlay: async () => {},
       sampleStopPlay: async () => emit({ event: 'play' }),
       riffs: async () => ({ riffs: recordings, loaded }),
@@ -362,7 +388,32 @@ async function check(page, app) {
   await page.locator('.bt-row.on').filter({ hasText: 'Preset 2' }).waitFor()
   assert.notEqual(leveling.glow, 'none')
   assert.deepEqual(presets, leveling, 'Match the idle Leveling transport in Presets')
-  await resize(655, 473)
+  // A message can move a button inside a band whose own height never changes.
+  const targets = selectors => page.locator(selectors).evaluateAll(els => els.map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return [x, y, width, height, el.contains(document.elementFromPoint(x + width / 2, y + height / 2))]
+  }))
+  for (const [w, h] of [[1454, 896], [980, 716], [655, 473]]) {
+    await resize(w, h)
+    const buttons = '.bt-add, .lvl-target button, .bt-row.on .bt-remove, .bt-foot button:last-child'
+    const before = await targets(buttons)
+    assert.equal(before.length, 4)
+    await page.locator('.xport-btn.rec').click()
+    await page.locator('.bt-foot-text').filter({ hasText: 'Cannot record' }).waitFor()
+    assert.deepEqual(await targets(buttons), before, 'Recording error at ' + w)
+    await button('Dismiss').click()
+    assert.deepEqual(await targets(buttons), before, 'Dismiss at ' + w)
+  }
+  await button('DSP').click()
+  const dsp = page.locator('.modal-card:has(.dsp-readings)')
+  await dsp.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
+  const dspActions = '.modal-card button'
+  const pending = await targets(dspActions)
+  await page.waitForFunction(() => typeof window.finishDsp === 'function')
+  await page.evaluate(() => window.finishDsp({ cores: [], meters: [] }))
+  await dsp.locator('.modal-actions button:enabled').waitFor()
+  assert.deepEqual(await targets(dspActions), pending, 'DSP readings must not move Close or Measure again')
+  await page.keyboard.press('Escape')
   const source = page.locator('.xport').getByRole('button', { name: 'Source' })
   for (const [name, peak] of [['Chords · Strat', '-19.7'], ['Dynamics · Les Paul', '-5.1']]) {
     await source.click()
@@ -374,7 +425,33 @@ async function check(page, app) {
   await page.locator('.xport.is-playing').waitFor()
   await page.keyboard.press('p')
   await page.locator('.xport.is-recorded').waitFor()
+  await button('Manual').click()
   await page.waitForSelector('.drw')
+  const captureLeveling = async name => {
+    if (process.env.PATCHBAY_TEST_SHOTS) {
+      await page.screenshot({ path: join(process.env.PATCHBAY_TEST_SHOTS, name + '.png'), animations: 'disabled' })
+    }
+  }
+  await captureLeveling('manual-minimum')
+  await page.locator('.drw').evaluate(el => { el.scrollTop = el.scrollHeight })
+  const manualTools = await targets('.drw-tools button')
+  await button('Measure').click()
+  await page.locator('.drw-out.bad').waitFor()
+  assert.deepEqual(await targets('.drw-tools button'), manualTools, 'Keep manual tools under the cursor')
+  await page.locator('.drw-link .chip').last().click()
+  await button('Load Preset 1').click()
+  await page.getByRole('dialog', { name: 'Save before switching?' }).waitFor()
+  await page.keyboard.press('Escape')
+  await button('Home').click()
+  await page.getByRole('dialog', { name: 'Save before switching?' }).waitFor()
+  await page.keyboard.press('Escape')
+  await button('Save preset').click()
+  await button('Remove Preset 0 from Leveling only').click()
+  await button('Undo removal').waitFor()
+  assert.equal(await page.locator('.bt-row').count(), 4)
+  assert.match(await page.locator('.lvl-live').innerText(), /Preset 2/)
+  await button('Undo removal').click()
+  await page.locator('.bt-row').nth(4).waitFor()
   await page.locator('.device-trigger').press('Enter')
   await page.locator('.device-list button').press('Enter')
   await page.waitForSelector('.device-list', { state: 'detached' })
@@ -391,6 +468,22 @@ async function check(page, app) {
   await page.waitForSelector('.riff-preview', { state: 'detached' })
   assert.ok((await source.innerText()).includes('Dynamics · Les Paul'))
   console.log('PASS linked bench preview and dismissal')
+  await button('Auto').click()
+  await button('Scenes · 8').click()
+  await button('Measure 8').click()
+  await page.locator('.prop input').first().waitFor()
+  assert.equal(await page.locator('.prop input').first().inputValue(), '2.0', 'Peak limit')
+  await page.locator('.prop input').first().press('ArrowDown')
+  await button('Apply 8').click()
+  await button('Apply trims').click()
+  await button('Save preset').waitFor()
+  const request = await page.evaluate(() => window.sceneRequest)
+  assert.equal(request.preset.name, 'Preset 2')
+  assert.equal(request.trims[0], 1.5)
+  await button('Save preset').click()
+  await button('Verify 8').click()
+  await page.locator('.bt-copy strong').filter({ hasText: 'Verified' }).waitFor()
+  await button('Presets · 5').click()
   const tableHeight = async h => {
     await resize(655, h)
     return page.locator('.bt-body').evaluate(el => el.getBoundingClientRect().height)
@@ -404,12 +497,13 @@ async function check(page, app) {
   }), 'The compact waveform should fit its track')
   assert.ok(await tableHeight(551) >= compact, 'Taller windows should keep the same preset rows visible')
   await resize(980, 716)
-  const measure = page.locator('.bt-head button').filter({ hasText: 'Measure all' })
+  const measure = button('Measure 5')
   await measure.click()
-  const apply = page.locator('.bt-head button').filter({ hasText: 'Apply' })
+  const apply = page.locator('.bt-foot button').filter({ hasText: 'Apply' })
   await apply.filter({ hasText: 'Apply 4' }).waitFor()
+  await captureLeveling('auto-default')
   assert.match(await page.locator('.bt-foot-text').innerText(), /Preset 1.*silent/)
-  const trim = page.locator('.prop input').nth(2)
+  const trim = page.locator('.prop input').nth(1)
   await trim.focus()
   await resize(655, 473)
   await page.waitForFunction(() => {
@@ -420,13 +514,20 @@ async function check(page, app) {
   })
   await page.keyboard.press('ArrowUp')
   assert.equal(await trim.inputValue(), '-1.5')
+  await captureLeveling('auto-minimum')
   await apply.click()
+  await button('Apply trims').waitFor()
+  assert.equal(await page.evaluate(() => window.trims.length), 0)
+  await button('Apply trims').click()
   await page.waitForFunction(() => window.trims.length === 4)
   assert.deepEqual(await page.evaluate(() => window.trims), [[0, -2], [2, -1.5], [3, -2], [4, -2]])
+  await button('Save 4').waitFor()
+  assert.equal(await apply.count(), 0, 'Do not apply a measured delta twice')
+  await button('Undo').click()
   await page.evaluate(() => { window.failAll = true })
   await measure.click()
-  await apply.filter({ hasText: 'Apply 0' }).waitFor()
-  assert.ok(await apply.isDisabled())
+  await button('Retry').first().waitFor()
+  assert.equal(await apply.count(), 0)
   console.log('PASS focused controls, MIDI and trim resize, partial and failed measurements')
   await page.evaluate(audio => {
     const take = {

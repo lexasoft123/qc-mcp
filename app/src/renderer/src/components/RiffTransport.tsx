@@ -52,9 +52,11 @@ interface Reference {
 }
 
 export function RiffTransport({
-  sampler, playing, onPlay, presetName, running, primary, reference
+  sampler, playing, onPlay, presetName, running, primary, reference, disabled, readOnly
 }: {
   sampler: Sampler
+  disabled?: boolean
+  readOnly?: boolean
   reference?: Reference
   playing: boolean
   onPlay: () => void
@@ -86,8 +88,8 @@ export function RiffTransport({
     running ? 'running' : playing ? 'playing' : recording ? 'recording' : armed ? 'armed'
       : hasTake ? 'recorded' : 'empty'
 
-  const locked = noAudio || running || sampler.transitioning || loadingRiff !== null
-  const recDisabled = locked || playing || (!input && (full || reference?.canRecord === false))
+  const locked = !!disabled || noAudio || running || sampler.transitioning || loadingRiff !== null
+  const recDisabled = locked || readOnly || playing || (!input && (full || reference?.canRecord === false))
   const playDisabled = reference ? reference.playDisabled : locked || !ready
   const record = (): void => sampler.foot()
   const stopping = playing || (!!reference && running)
@@ -117,12 +119,12 @@ export function RiffTransport({
   const verdict = !hasTake || peak === undefined ? null
     : peak === null ? { good: false, text: t('msd.verdict.silent') }
     : { good: true, text: t(bundled ? 'msd.verdict.di' : 'msd.verdict.original', { peak: peak.toFixed(1) }) }
-  const warning = error || (noAudio ? `${t('lvl.tp.needsAudio')} ${audio?.hint ?? ''}` : null)
+  const warning = reference && (error || sampler.audioWarning)
 
   const source = <>
     <span>{t('lvl.tp.source')}</span>
     <LanguageSwitcher className="cs-picker" placement={reference?.placement ?? 'bottom'}
-      aria-label={t('lvl.tp.source')} disabled={locked || input || (reference ? !track : !riffs)}
+      aria-label={t('lvl.tp.source')} disabled={locked || readOnly || input || (reference ? !track : !riffs)}
       value={reference ? String(reference.index) : riffs?.loaded ?? ''}
       options={reference
         ? reference.tracks.map((tr, i) => tr.takeId ? savedOption(String(i), tr.name) : { value: String(i), label: tr.name })
@@ -142,7 +144,7 @@ export function RiffTransport({
         else if (value || riffs?.recorded) void sampler.pick(value)
       }} />
     {selected?.id && <RecordedDIActions key={selected.id} id={selected.id} name={selected.name}
-      disabled={locked || input || playing || !!reference?.editingDisabled}
+      disabled={locked || readOnly || input || playing || !!reference?.editingDisabled}
       onRename={reference ? reference.rename : () => void sampler.refresh()}
       onDelete={reference ? reference.remove : () => void sampler.refresh()} />}
     {reference?.actions}
@@ -153,7 +155,7 @@ export function RiffTransport({
         {reference?.header ?? <span className="eyebrow xport-lab">{t('msd.riff')}</span>}
 
         <button type="button"
-                className={`xport-btn rec${armed || recording || primary ? ' hot' : ''}${armed ? ' pulse' : ''}`}
+                className={`xport-btn rec${armed || recording || (primary && !noAudio) ? ' hot' : ''}${armed ? ' pulse' : ''}`}
                 aria-keyshortcuts="Space" title={full ? t('cs.full') : t('lvl.tp.keysHint')} disabled={recDisabled} onClick={record} aria-label={recLabel}>
           <span className="g">{recording ? '■' : '●'}</span>
           <span className="c">{recLabel}</span>

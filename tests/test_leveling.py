@@ -169,6 +169,22 @@ class TestOpenVerifiesRecall(unittest.TestCase):
 
 
 class TestDeviceDirectory(unittest.TestCase):
+    def test_empty_slots_are_distinct_from_a_failed_directory_read(self):
+        qc = Mock(device_id="fixture")
+        qc.list_directory.side_effect = [
+            {"presets": [{"key": "mine", "files": []}]},
+            {"presets": []},
+            RuntimeError("device offline"),
+        ]
+        bench = leveling.Bench(qc)
+        with patch.object(leveling, "_save_snapshot") as save:
+            self.assertEqual(bench.folders(refresh=True), [])
+            with self.assertRaisesRegex(RuntimeError, "preset directory"):
+                bench.folders(refresh=True)
+            with self.assertRaisesRegex(RuntimeError, "device offline"):
+                bench.folders(refresh=True)
+            save.assert_called_once()
+
     def test_bench_fallback_reads_only_the_selected_devices_catalog(self):
         def device(device_id):
             qc = Mock(device_id=device_id)

@@ -16,6 +16,7 @@ import * as session from './session.js'
 import * as state from './state.js'
 import * as updater from './updater.js'
 import { recordings } from './recordings.js'
+import { saveWindowSize, windowSize } from './window-size.js'
 import { diPayload, JsonService, Leveling } from './leveling.js'
 import { IS_MAC } from './paths.js'
 import { findPython } from './system.js'
@@ -113,11 +114,9 @@ function rendererURL(): string {
 }
 
 function create(hidden = false): void {
+  const sizeFile = join(app.getPath('userData'), 'window-size.json')
   win = new BrowserWindow({
-    width: Math.round(980 * UI_SCALE),
-    height: Math.round(716 * UI_SCALE),
-    minWidth: 720,
-    minHeight: 520,
+    ...windowSize(sizeFile, screen.getPrimaryDisplay().workAreaSize, UI_SCALE),
     show: false,
     // macOS gets an opaque ground under its native frame. Windows is frameless
     // and the KIT draws the window shape itself (`body.win .app`: 12px radius +
@@ -174,7 +173,10 @@ function create(hidden = false): void {
   win.webContents.on('did-start-loading', () => { void releaseGain() })
   win.on('closed', () => { void releaseGain() })
   win.webContents.on('did-start-loading', stopMonitor)
-  win.on('close', (event) => { if (phasing) event.preventDefault() })
+  win.on('close', (event) => {
+    if (phasing) event.preventDefault()
+    else if (win) saveWindowSize(sizeFile, win)
+  })
   win.on('closed', () => { stopMonitor(); win = null })
   // The renderer squares the window's corners off when this is true. Aero Snap
   // never fires 'maximize', but a snapped window is just as flush against the

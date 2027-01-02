@@ -1,3 +1,18 @@
+## Patchbay UI components
+
+Always use an existing component from the SingZ UI kit (`@singz/ui`) when it
+fits the task. If the kit lacks the component, create it in the shared UI kit
+and use it in Patchbay. Run the `ocd-design-review` skill on every new or
+changed component design, including its interactive states and how it fits
+at the minimum, default and larger window sizes.
+
+Follow the [SingZ UI design guide](https://github.com/lexasoft123/singz-ui/blob/main/.design-sync/conventions.md)
+and its [Jumps check](https://github.com/lexasoft123/singz-ui/blob/main/.design-sync/conventions.md#jumps).
+Loading, status messages, errors and retries must keep existing controls under
+the pointer. Check their bounds and hit targets throughout the transition,
+including with keyboard focus and a scrolled panel. Cover English and Simplified
+Chinese. Add a regression test for each jump you fix.
+
 ## Before a Patchbay release
 
 Before tagging any GitHub release, including a prerelease, prepare

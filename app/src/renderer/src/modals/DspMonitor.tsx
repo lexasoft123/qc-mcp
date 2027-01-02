@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@singz/ui'
+import { Button, ModalActions } from '@singz/ui'
 import type { DspReading } from '@shared/types'
 import { Dialog } from '../components/Dialog.js'
 import { t } from '../i18n.js'
@@ -49,13 +49,15 @@ export function DspMonitor({ onClose }: { onClose: () => void }): React.JSX.Elem
             <b>{db === null ? '—' : db.toFixed(1) + ' dB'}</b>
           </div>
         })}
-        {(reading || error) && <Button onClick={() => {
+      </div>
+      <ModalActions>
+        <Button disabled={!reading && !error} onClick={() => {
           setReading(null)
           setLive([])
           setError('')
           setAttempt(attempt + 1)
-        }}>{t('dsp.again')}</Button>}
-      </div>
+        }}>{t('dsp.again')}</Button>
+      </ModalActions>
     </Dialog>
   )
 }

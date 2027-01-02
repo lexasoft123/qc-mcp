@@ -281,6 +281,30 @@ def test_perceived_metric_uses_a_ratio_correction():
 
 
 # ------------------------------------------------------------------ scenes ----
+def test_reviewed_scene_trims_respect_edits_and_fresh_peak_limit():
+    qc = FakeQC()
+    script(m(-25, -5), m(-27, -2))
+    out = leveling.level_scenes(qc, scenes=[0, 3], reviewed={"0": -0.5, "3": 3.0})
+    assert out["written"]
+    assert [s["applied_db"] for s in out["scenes"]] == [-0.5, 1.0]
+    assert out["scenes"][1]["limited_by"] == "true_peak"
+
+
+def test_scene_review_refuses_partial_input_and_cancels_before_write():
+    qc = FakeQC()
+    try:
+        leveling.level_scenes(qc, scenes=[0, 3], reviewed={"0": 0.1})
+    except leveling.LevelingError:
+        pass
+    else:
+        raise AssertionError("an incomplete set of trims must not be applied")
+    cancel = threading.Event()
+    script(m(-24), m(-24))
+    out = leveling.level_scenes(qc, scenes=[0, 3], reviewed={"0": 0.1, "3": 1.0},
+                                cancel=cancel, on_scene=lambda _: cancel.set())
+    assert not out["written"] and not qc.scene_writes
+
+
 def test_scene_leveling_writes_all_eight_values_once():
     qc = FakeQC()
     script(m(-24.9), m(-23.2), m(-21.5), m(-25.4),

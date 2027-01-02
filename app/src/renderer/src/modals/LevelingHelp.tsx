@@ -21,7 +21,7 @@ export function LevelingHelp({ onClose }: { onClose: () => void }): React.JSX.El
   return (
     <Dialog onClose={onClose} cardClassName="help-card" title={t('help.title')}>
       <div className="dialog-body">
-        <p className="fine">{t('help.lede')}</p>
+        <p className="fine"><T k="help.lede" /></p>
 
         <div className="steps">
           {STEPS.map((id, i) => (

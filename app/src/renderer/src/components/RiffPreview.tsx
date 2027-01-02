@@ -172,7 +172,7 @@ export function RiffPreview(): React.JSX.Element {
           <span className="mono">{volume}%</span>
         </label>
       </div>
-      {error && <p role="alert">{error}</p>}
+      <p className="fine" role={error ? 'alert' : undefined}>{error || t('preview.note')}</p>
       <div className="rp-list">
         {tracks.map(({ name, riff, peaks, buffer }, i) => {
           const active = current === i && playing
@@ -206,7 +206,6 @@ export function RiffPreview(): React.JSX.Element {
           )
         })}
       </div>
-      <p className="fine">{t('preview.note')}</p>
     </section>
   )
 }

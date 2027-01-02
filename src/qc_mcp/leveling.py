@@ -197,15 +197,10 @@ class Bench:
         device_id = getattr(self.qc, "device_id", None)
         cat = None if refresh else _snapshot(device_id)
         if not cat or not cat.get("presets"):
-            try:
-                live = self.qc.list_directory(strict=True)
-            except Exception:
-                live = None
-            if live and live.get("presets"):
-                _save_snapshot(live, device_id)
-                cat = live
-        if not cat:
-            cat = {"presets": []}
+            cat = self.qc.list_directory(strict=True)
+            if not cat or not cat.get("presets"):
+                raise RuntimeError("The Quad Cortex did not return a preset directory.")
+            _save_snapshot(cat, device_id)
         out = []
         for folder in cat.get("presets", []):
             files = [{"position": f["index"], "name": f["name"],
@@ -458,6 +453,17 @@ def measure_ops(bench, emit):
                 "cancelled": cancelled.is_set(),
                 "spread": (round(max(vals) - min(vals), 2) if len(vals) > 1 else None)}
 
+    def scene_target(m):
+        expected = autolevel.require_active(bench.qc)
+        state = bench.preset_state()
+        slot = m.get("preset")
+        if slot:
+            active = bench.active_target(slot["folderKey"], slot["position"],
+                                         slot.get("cloudId", ""), bool(slot.get("isFactory")))
+            if active != expected or (not slot.get("cloudId") and slot["name"] != state["name"]):
+                raise ValueError("the active preset changed before scene leveling")
+        return expected, state
+
     def do_measure_scenes(m):
         """Measure confirmed scenes with temporary reamp routing, without trimming."""
         target = float(m.get("target", autolevel.DEFAULT_TARGET_LUFS))
@@ -469,8 +475,7 @@ def measure_ops(bench, emit):
         if not want:
             return {"target": target, "rows": []}
         audio_io.require_unambiguous(device_id)
-        expected = autolevel.require_active(bench.qc)
-        state = bench.preset_state()
+        expected, state = scene_target(m)
         labels = state.get("scene_labels") or []
         cancel = m.get("_cancel", threading.Event())
         before = bench.current_scene(default=None)
@@ -517,8 +522,10 @@ def measure_ops(bench, emit):
     def do_level_scenes(m):
         """Write the per-scene trims. Explicit — nothing here happens by default."""
         audio_io.require_unambiguous(device_id)
+        expected, _ = scene_target(m)
         return autolevel.level_scenes(
-            bench.qc, scenes=m.get("scenes"),
+            bench.qc, scenes=m.get("scenes"), expected=expected, reviewed=m.get("trims"),
+            cancel=m.get("_cancel"), on_scene=lambda sc: emit({"event": "scene_measuring", "scene": sc}),
             target=float(m.get("target", autolevel.DEFAULT_TARGET_LUFS)),
             di_path=m.get("di_path") or selected_path, dry_run=bool(m.get("dry_run", False)))
 
@@ -838,7 +845,7 @@ def _stdin_reader(q, emit):
             emit({"id": message.get("id"), "ok": True, "cancelling": cancel is not None})
             continue
         preparing = op == "cloud_manage" and message.get("action") in ("prepare", "prepareOpen")
-        if preparing or op in ("measure_many", "measure_scenes", "cloud_reamp"):
+        if preparing or op in ("measure_many", "measure_scenes", "level_scenes", "cloud_reamp"):
             cancel = message["_cancel"] = threading.Event()
             if preparing or op == "cloud_reamp":
                 preview = cancel

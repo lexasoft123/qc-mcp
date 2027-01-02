@@ -209,10 +209,10 @@ export class Leveling extends JsonService {
     return (await this.call('scene', { index }, 8000)).scene as number
   }
 
-  async save(name = '', target?: { folderKey: string; position: number }): Promise<{ name: string; position: number }> {
+  async save(name = '', target?: { folderKey: string; position: number; name?: string }): Promise<{ name: string; position: number }> {
     if (!target) throw new Error('No verified preset slot to save')
     return (await this.call('save', {
-      name, folder_key: target.folderKey, position: target.position, overwrite: true
+      name, folder_key: target.folderKey, position: target.position, expected_name: target.name, overwrite: true
     }, 85000)).saved as { name: string; position: number }
   }
 
@@ -359,11 +359,11 @@ export class Leveling extends JsonService {
   }
 
   async applyTrim(o: {
-    folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string
+    folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string; name?: string
     row?: number; db: number; absolute?: boolean
   }): Promise<ApplyResult> {
     return (await this.call('apply_trim', {
-      folder_key: o.folderKey, position: o.position,
+      folder_key: o.folderKey, position: o.position, name: o.name,
       is_factory: o.isFactory ?? false, cloud_id: o.cloudId ?? '',
       row: o.row, db: o.db, absolute: o.absolute
     }, 120000)) as unknown as ApplyResult

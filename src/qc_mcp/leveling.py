@@ -198,7 +198,7 @@ class Bench:
         cat = None if refresh else _snapshot(device_id)
         if not cat or not cat.get("presets"):
             try:
-                live = self.qc.list_directory()
+                live = self.qc.list_directory(strict=True)
             except Exception:
                 live = None
             if live and live.get("presets"):
@@ -257,11 +257,12 @@ class Bench:
     def set_scene(self, index):
         return self.qc.confirm_scene(int(index))
 
-    def save(self, name="", *, folder_key, position, overwrite=False):
+    def save(self, name="", *, folder_key, position, overwrite=False, expected_name=None):
         expected = self.active_target(folder_key, position)
         if expected is None:
             raise ValueError("the intended setlist and slot are no longer active")
-        return self.qc.save_verified(name, overwrite=overwrite, expected=expected)
+        return self.qc.save_verified(name, overwrite=overwrite, expected=expected,
+                                     expected_name=expected_name)
 
     # -- streamed telemetry -------------------------------------------------
 
@@ -396,6 +397,10 @@ def measure_ops(bench, emit):
         audio_io.stop_play()
         return {"playing": False}
 
+    def check_name(target, state):
+        if target.get("name") and not target.get("cloud_id") and target["name"] != state.get("name"):
+            raise ValueError(f"Expected {target['name']!r}, but the slot holds {state.get('name')!r}")
+
     def do_measure_many(m):
         """Measure a list of presets and report what each one needs. Writes nothing.
 
@@ -418,7 +423,7 @@ def measure_ops(bench, emit):
             try:
                 folder, slot, cloud = p["folder_key"], int(p["position"]), p.get("cloud_id", "")
                 factory = bool(p.get("is_factory"))
-                bench.open(folder, slot, factory, cloud)
+                check_name(p, bench.open(folder, slot, factory, cloud))
                 expected = bench.active_target(folder, slot, cloud, factory)
                 if expected is None:
                     raise RuntimeError("could not confirm the preset to measure")
@@ -644,6 +649,7 @@ def measure_ops(bench, emit):
                 if expected is None:
                     return {"error": "could not confirm the preset to trim"}
         state = bench.preset_state() or {}
+        check_name(m, state)
         row = int(m["row"]) if m.get("row") is not None else autolevel.measurement_rows(bench.qc)[1]
         before = next((l["db"] for l in state.get("lanes", []) if l.get("row") == row), None)
         if before is None:
@@ -943,6 +949,7 @@ def serve(socket_path):
         "scene": lambda m: {"scene": bench.set_scene(m["index"])},
         "save": lambda m: {"saved": bench.save(m.get("name", ""),
                                                 folder_key=m["folder_key"], position=m["position"],
+                                                expected_name=m.get("expected_name"),
                                                 overwrite=bool(m.get("overwrite")))},
         "dsp": lambda m: telemetry.sample(qc, meters=True, hold_s=1.5, emit=emit),
         "meter": lambda m: {"metering": _set_metering(bench, qc, m.get("on", True))},

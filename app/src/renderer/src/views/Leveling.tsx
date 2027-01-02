@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@singz/ui'
 import type {
-  AutoStep, BenchSlot, LevelEvent, MeterOutput, PresetState, ReportRow, SceneRow, Snapshot
+  AutoStep, BenchSlot, LevelEvent, MeterOutput, PresetFolder, PresetState, ReportRow, SceneRow, Snapshot
 } from '@shared/types'
 import { cleanError, isLinked } from '../derive.js'
 import {
-  activeSlot, attribute, appliedIds, applyPlan, focusIndex, forget, isDirty, leave, markSaved, nextStep,
-  note, noteApply, savePlan, saveTrim, slotId, unsavedIds
+  activeSlot, attribute, appliedIds, applyPlan, focusIndex, forget, isDirty, leave, markSaved,
+  matchesPreset, movedSlots, nextStep, note, noteApply, presetLabel, savePlan, saveTrim, slotId, unsavedIds
 } from '../bench.js'
 import type { Written, WrittenMap } from '../bench.js'
 import { MOD, matches, shortcut, shortcutBlocked } from '../keys.js'
@@ -62,20 +62,15 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const bench = snap.prefs.bench
   const autoSave = snap.prefs.benchAutoSave
 
-  /** The slot whose preset is loaded on the device; null = none of ours, so no
-   *  column claims to be live. An id, not an index: two Downloads presets share
-   *  position 0 and a dropped column must not hand its focus to a neighbour. */
-  const [focusId, setFocusId] = useState<string | null>(null)
-  const focus = focusIndex(bench, focusId)
-  const focusRef = useRef<string | null>(null)
-  const [preset, setPreset] = useState<PresetState | null>(null)
-  const adopt = useCallback((p: PresetState): void => {
-    const active = activeSlot(p)
-    const id = bench.some((b) => slotId(b) === active) ? active : null
-    focusRef.current = id
-    setFocusId(id)
-    setPreset(id ? p : null)
-  }, [bench])
+  const [loaded, setLoaded] = useState<PresetState | null>(null)
+  const at = loaded ? focusIndex(bench, activeSlot(loaded)) : -1
+  const conflict = at >= 0 && loaded && !matchesPreset(bench[at], loaded) ? bench[at] : null
+  const focus = conflict ? -1 : at
+  const focusId = focus >= 0 ? slotId(bench[focus]) : null
+  const preset = focusId ? loaded : null
+  const focusRef = useRef(focusId)
+  useLayoutEffect(() => { focusRef.current = focusId }, [focusId])
+  const [checking, setChecking] = useState(false)
   const [meter, setMeter] = useState<Record<string, MeterOutput> | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   /**
@@ -137,7 +132,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const [runAt, setRunAt] = useState<{ n: number; total: number } | null>(null)
   /** The one long-running thing, if any. `at` is the slot an audition is on. */
   const [run, setRun] = useState<Run | null>(null)
-  const busyAll = sceneBusy || (run !== null && run.kind !== 'audition')
+  const busyAll = checking || sceneBusy || (run !== null && run.kind !== 'audition')
   const auditing = run?.kind === 'audition' ? run.at ?? null : null
   const [keysOpen, setKeysOpen] = useState(false)
   /**
@@ -174,6 +169,40 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     []
   )
 
+  function clearReadings(id: string): void {
+    setRows(r => forget(r, id))
+    setProposals(p => forget(p, id))
+    setLastLevel(l => forget(l, id))
+  }
+
+  // Use the latest bench when the directory arrives. Its read can take several seconds.
+  const repair = useEffectEvent(async (folders: PresetFolder[]) => {
+    const folder = folders.find(f => f.key === loaded?.folderKey)
+    if (!folder) return
+    const next = movedSlots(bench, folder)
+    if (next === bench) return
+    // Never transfer a correction or undo history to a different preset.
+    const moved = bench.filter((b, i) => b !== next[i])
+    if (moved.some(b => written[slotId(b)])) return
+    moved.forEach(b => clearReadings(slotId(b)))
+    await saveBench(next)
+    if (chosen) setChosen(next.filter((_, i) => chosen.includes(slotId(bench[i]))).map(slotId))
+  })
+  const conflictId = conflict ? slotId(conflict) : null
+  const possibleMove = loaded && !loaded.cloudId && !slot && loaded.name &&
+    bench.some(b => !b.cloudId && b.folderKey === loaded.folderKey && b.name === loaded.name)
+  const checkSlot = loaded && (conflict || possibleMove) ? activeSlot(loaded) : null
+  useEffect(() => {
+    if (!live || !checkSlot || run) return
+    let gone = false
+    setChecking(true)
+    void window.patchbay.leveling.folders(true)
+      .then(folders => { if (!gone) return repair(folders) })
+      .catch((e: Error) => { if (!gone) setError(cleanish(e.message)) })
+      .finally(() => { if (!gone) setChecking(false) })
+    return () => { gone = true; setChecking(false) }
+  }, [live, checkSlot, loaded?.name, run])
+
   // ── the device session ────────────────────────────────────────────────
 
   /**
@@ -185,6 +214,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
    */
   useEffect(() => {
     if (!live) {
+      setLoaded(null)
       void window.patchbay.leveling.stop()
       return
     }
@@ -218,15 +248,8 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       else if ('error' in e && e.error) setError(e.error)
     })
     void window.patchbay.leveling.meter(true).catch(() => undefined)
-    // Adopt the preset the device already has, but only if it is one of ours —
-    // showing the loaded preset's lanes under a different column's name would be
-    // a lie, and silently recalling on open would change the rig underfoot.
-    window.patchbay.leveling
-      .state()
-      .then((p) => {
-        if (gone) return
-        adopt(p)
-      })
+    window.patchbay.leveling.state()
+      .then(p => { if (!gone) setLoaded(p) })
       .catch((e: Error) => { if (!gone) setError(e.message) })
     return () => { gone = true; off() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -269,15 +292,14 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         putWritten(() => left.next)
         say(t('lvl.lostEdit', { name: slot?.name ?? '' }), true)
       }
-      adopt(p)
+      setLoaded(p)
       setMeter(null)
+      if (!matchesPreset(target, p)) return
       // Come back to the scene you left on — but only if you ever left one.
       // A slot you have not visited keeps whatever scene the preset loads with.
       if (target.scene !== null && target.scene !== p.scene) {
         await window.patchbay.leveling.scene(target.scene)
-        setPreset({ ...p, scene: target.scene })
-      } else {
-        setPreset(p)
+        setLoaded({ ...p, scene: target.scene })
       }
     }).finally(() => setPendingId(null))
   }
@@ -286,11 +308,11 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     if (!preset || !slot) return
     void guard('scene', async () => {
       const s = await window.patchbay.leveling.scene(index)
-      setPreset((p) => (p ? { ...p, scene: s } : p))
+      setLoaded((p) => (p ? { ...p, scene: s } : p))
       await saveBench(bench.map((b, i) => (i === focus ? { ...b, scene: s } : b)))
       // scene levels are per-preset, not per-scene, but the lanes may differ
       const fresh = await window.patchbay.leveling.state()
-      setPreset(fresh)
+      setLoaded(fresh)
     })
   }
 
@@ -344,7 +366,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       x.physical ? { ...x, db: Math.round((x.db + delta) * 10) / 10 } : x
     )
     liveLanes.current = moved
-    setPreset((p) => (p ? { ...p, lanes: moved } : p))
+    setLoaded((p) => (p ? { ...p, lanes: moved } : p))
     mark(true)
 
     if (timer.current) { clearTimeout(timer.current); timer.current = null }
@@ -357,7 +379,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     if (!cur) return
     const next = Math.round(clamp(cur.db + delta, MIN_DB, MAX_DB) * 10) / 10
     liveLanes.current = liveLanes.current.map((x) => (x.row === row ? { ...x, db: next } : x))
-    setPreset((p) => (p ? { ...p, lanes: liveLanes.current } : p))
+    setLoaded((p) => (p ? { ...p, lanes: liveLanes.current } : p))
     mark(true)
     void window.patchbay.leveling.level(row, next).catch(() => undefined)
   }
@@ -387,9 +409,9 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const reconcile = useCallback((): void => {
     window.patchbay.leveling
       .state()
-      .then(adopt)
+      .then(setLoaded)
       .catch(() => undefined)
-  }, [adopt])
+  }, [])
 
   /**
    * Follow the device.
@@ -400,14 +422,14 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
    * write is in flight or a gesture is running, so it never fights the user.
    */
   useEffect(() => {
-    if (!live || focus < 0) return
+    if (!live || !bench.length || busyAll || auditing !== null) return
     const t = setInterval(() => {
-      if (busy || dirtyNow() || timer.current) return
+      if (busy || timer.current) return
       if (Date.now() - writeAt.current < 1500) return
       reconcile()
     }, 6000)
     return () => clearInterval(t)
-  }, [live, focus, busy, reconcile])
+  }, [live, bench.length, busy, busyAll, auditing, reconcile])
 
   const commit = (db: number): void => {
     applyLevel(db, true)
@@ -422,6 +444,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     void saveBench(bench.filter((_, i) => i !== index))
     // A dropped focus is no focus: the preset is still loaded, but showing its
     // lanes under a neighbour's name would be a lie.
+    clearReadings(slotId(gone))
     putWritten((w) => forget(w, slotId(gone)))
   }
 
@@ -474,7 +497,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   const selectedIds = selected.map(slotId)
   const trims = applyPlan(selected, rows, proposals)
 
-  const canMeasure = sampler.ready && !playing && run === null && !sceneBusy
+  const canMeasure = sampler.ready && !playing && run === null && !busyAll
   const measureAll = useCallback((): void => {
     if (!canMeasure || !selected.length) return
     abort.current = false
@@ -492,10 +515,10 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       )
       .catch((e: Error) => setError(cleanish(e.message)))
       .finally(async () => {
-        await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
+        await window.patchbay.leveling.state().then(setLoaded).catch(() => undefined)
         setRun(null); setMeasuring(null); setRunAt(null)
       })
-  }, [canMeasure, selected, target, adopt])
+  }, [canMeasure, selected, target])
 
   const applyAll = useCallback((): void => {
     if (!canMeasure || !trims.length) return
@@ -509,7 +532,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         const id = slotId(b)
         try {
           const res = await window.patchbay.leveling.applyTrim({
-            folderKey: b.folderKey, position: b.position,
+            folderKey: b.folderKey, position: b.position, name: b.name,
             isFactory: isFactory(b), cloudId: b.cloudId, row, db
           })
           if (res.error) { rowFail(b, res.error); continue }
@@ -520,10 +543,10 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           }
         } catch (e) { rowFail(b, cleanish((e as Error).message)) }
       }
-      await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
+      await window.patchbay.leveling.state().then(setLoaded).catch(() => undefined)
       setRun(null)
     })()
-  }, [canMeasure, trims, rowFail, putWritten, adopt])
+  }, [canMeasure, trims, rowFail, putWritten])
 
   /**
    * Save every unsaved trim — actually save it.
@@ -541,8 +564,9 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     void (async () => {
       try {
         const active = await window.patchbay.leveling.state()
-        adopt(active)
-        const plan = savePlan(writtenRef.current, activeSlot(active), bench.map(slotId))
+        setLoaded(active)
+        const current = bench.find(b => matchesPreset(b, active))
+        const plan = savePlan(writtenRef.current, current ? slotId(current) : null, bench.map(slotId))
         for (const action of plan) {
           if (abort.current) break
           const b = bench.find((x) => slotId(x) === action.id)
@@ -555,11 +579,11 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
       } catch (e) {
         setError(cleanish((e as Error).message))
       } finally {
-        await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
+        await window.patchbay.leveling.state().then(setLoaded).catch(() => undefined)
         setRun(null)
       }
     })()
-  }, [busyAll, bench, rowFail, putWritten, adopt, saveSlot])
+  }, [busyAll, bench, rowFail, putWritten, saveSlot])
 
   const undo = useCallback((ids: string[]): void => {
     if (busyAll || ids.length === 0) return
@@ -575,7 +599,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           const { row, db, appliedDb } = record.baseline
           try {
             const active = await window.patchbay.leveling.state()
-            if (record.saved || activeSlot(active) === id) {
+            if (record.saved || matchesPreset(b, active)) {
               const res = await window.patchbay.leveling.applyTrim({
                 ...b, isFactory: isFactory(b), row, db, absolute: true
               })
@@ -588,11 +612,11 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           } catch (e) { rowFail(b, cleanish((e as Error).message)) }
         }
       } finally {
-        await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
+        await window.patchbay.leveling.state().then(setLoaded).catch(() => undefined)
         setRun(null)
       }
     })()
-  }, [busyAll, bench, rowFail, putWritten, adopt])
+  }, [busyAll, bench, rowFail, putWritten])
 
   const undoAll = useCallback((): void => undo(appliedIds(writtenRef.current)), [undo])
 
@@ -611,7 +635,9 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         if (abort.current) break
         setRun({ kind: 'audition', at: slotId(b) })
         try {
-          await window.patchbay.leveling.open(b.folderKey, b.position, isFactory(b), b.cloudId)
+          const p = await window.patchbay.leveling.open(b.folderKey, b.position, isFactory(b), b.cloudId)
+          setLoaded(p)
+          if (!matchesPreset(b, p)) break
           // Wait for the riff to END, not for the call to return — do_play
           // answers as soon as its thread is up, so without this the loop
           // recalled the next preset a few hundred ms into each one.
@@ -622,11 +648,11 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           await done
         } catch (e) { rowFail(b, cleanish((e as Error).message)); break }
       }
-      await window.patchbay.leveling.state().then(adopt).catch(() => undefined)
+      await window.patchbay.leveling.state().then(setLoaded).catch(() => undefined)
       setRun(null)
       abort.current = false
     })()
-  }, [auditing, canMeasure, selected, rowFail, adopt])
+  }, [auditing, canMeasure, selected, rowFail])
 
   const stopRun = useCallback((): void => {
     if (!busyAll && auditing === null) return
@@ -643,7 +669,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
   useEffect(() => {
     const key = shortcut
     const onKey = (e: KeyboardEvent): void => {
-      if (!live || preview || shortcutBlocked(e)) return
+      if (!live || checking || preview || shortcutBlocked(e)) return
       if (sceneBusy) {
         if (matches(e, key('keys.stopRun')) && sceneAt !== null) stopRun()
         return
@@ -716,7 +742,11 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
     const message = rows[slotId(b)]?.error
     return message ? [b.name + ' · ' + message] : []
   })
-  const footline = error ?? (rowErrors.length ? rowErrors[rowErrors.length - 1] : null)
+  const footline = error ?? rowErrors.at(-1) ?? null
+  const current = loaded && !run ? presetLabel(loaded, /mini/i.test(snap.device.model ?? '')) : ''
+  const status = checking ? t('pick.readingDir') : conflict && !run
+    ? t('lvl.mismatch', { name: conflict.name, actual: current })
+    : current && !slot ? t('lvl.onDevice', { name: current }) : ''
   const nowDb: Record<string, number> = focusId !== null && preset
     ? { ...lastLevel, [focusId]: level }
     : lastLevel
@@ -762,7 +792,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           sampler={sampler}
           playing={playing}
           onPlay={() => void togglePlay()}
-          presetName={preset?.name ?? slot?.name ?? null}
+          presetName={loaded?.name ?? null}
           running={busyAll || auditing !== null}
           primary={primary === 'rec'}
         />
@@ -782,11 +812,14 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
           focusId={focusId}
           primary={primary}
           pendingId={pendingId}
+          conflictId={conflictId}
+          onRemove={drop}
           drawerOpen={drawerOpen}
           nowDb={nowDb}
           meter={meter}
           autoSave={autoSave}
           footline={footline}
+          status={status}
           onDismissFootline={() => {
             setError(null)
             // a row's error is dismissed off the row too, or it comes straight back
@@ -857,7 +890,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
                         mark(true, 'scenes')
                         setScenes({})
                       }
-                      return window.patchbay.leveling.state().then(setPreset)
+                      return window.patchbay.leveling.state().then(setLoaded)
                     })
                     .catch((e: Error) => setError(e.message))
                     .finally(() => setSceneBusy(false))
@@ -868,7 +901,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
                 onTrimmed: () => {
                   // The run moved the fader on the device; re-read so the bench agrees.
                   setAutoStep(null)
-                  void window.patchbay.leveling.state().then(setPreset).catch(() => undefined)
+                  void window.patchbay.leveling.state().then(setLoaded).catch(() => undefined)
                   mark(true, 'auto')
                 }
               }}
@@ -877,7 +910,7 @@ export function Leveling({ snap }: { snap: Snapshot }): React.JSX.Element {
         />
 
         <Dock outputs={meter} disabled={busyAll || !!run || !!busy || playing || inLive}
-              run={runText && (!sceneBusy || sceneAt !== null) ? { text: runText, onStop: stopRun } : null} />
+              run={!checking && runText && (!sceneBusy || sceneAt !== null) ? { text: runText, onStop: stopRun } : null} />
       </div>
 
       {preview && <Dialog title={t('preview.title')} onClose={() => setPreview(false)} cardClassName="rp-card">

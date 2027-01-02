@@ -672,6 +672,8 @@ export const zhCN: Record<keyof typeof en, string> = {
   'lvl.dismiss': '关闭',
   'lvl.emptyTitle': '工作台上还没有预设',
   'lvl.emptyBody': '添加你想对齐音量的预设。Patchbay 每次只在设备上加载一个 —— 用左右方向键在它们之间切换，不用离开键盘就能 A/B 对比 —— 并且会记住每个预设最后停在哪个场景。',
+  'lvl.onDevice': '设备当前预设 · {name}',
+  'lvl.mismatch': '该位置现在是 {actual}。请从工作台移除 {name}，然后重新添加。',
   'lvl.remove': '把 {name} 从工作台移除',
   'lvl.unsaved': '未保存',
   'lvl.silent': '静音',

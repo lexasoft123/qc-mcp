@@ -153,6 +153,8 @@ export interface BenchTableProps {
   focusId: string | null
   /** A recall in flight towards this slot: its row shows the drawer's skeleton. */
   pendingId: string | null
+  conflictId: string | null
+  onRemove: (index: number) => void
   drawerOpen: boolean
   /** The focused row's drawer, rendered under it by the table. */
   drawer: ReactNode
@@ -164,6 +166,7 @@ export interface BenchTableProps {
   primary: Step
   /** One line of what went wrong, for the band's footline; null when nothing did. */
   footline: string | null
+  status: string
   onDismissFootline: () => void
   canSaveRow: (id: string) => boolean
   onAutoSave: (on: boolean) => void
@@ -185,7 +188,7 @@ export interface BenchTableProps {
 
 export function BenchTable({
   slots, rows, metric, busy, progress, listening, canMeasure, written, proposals, selected, applyCount,
-  focusId, pendingId, drawerOpen, drawer, nowDb, meter, autoSave, primary, footline, onDismissFootline,
+  focusId, pendingId, conflictId, onRemove, drawerOpen, drawer, nowDb, meter, autoSave, primary, footline, status, onDismissFootline,
   canSaveRow, onAutoSave, onToggle, onPropose, onNudge, onResetProposal, onUndoOne, onSaveRow,
   onFocus, onOpen, onMeasure, onListen, onApply, onSave, onRevert, onAdd
 }: BenchTableProps): React.JSX.Element {
@@ -277,8 +280,8 @@ export function BenchTable({
       </div>
       {/* one footline for the band: a fixed track, ellipsised, the whole text in
           the title. It replaces both the row-wrapping error and the page-wide bar. */}
-      <div className={`bt-foot${footline ? ' bad' : ''}`} title={footline ?? ''}>
-        <span className="bt-foot-text">{footline ?? ''}</span>
+      <div className={`bt-foot${footline ? ' bad' : ''}`} title={footline ?? status}>
+        <span className="bt-foot-text" role="status">{footline ?? status}</span>
         <button type="button" className="bt-foot-x" onClick={onDismissFootline}
                 style={{ visibility: footline ? 'visible' : 'hidden' }}
                 aria-label={t('lvl.dismiss')}>×</button>
@@ -374,7 +377,10 @@ export function BenchTable({
                       </Badge>
                     </span>
                     <span className="bt-act">
-                      {isUnsaved && w.db !== null ? (
+                      {id === conflictId ? (
+                        <button type="button" className="rowundo" disabled={busy} onClick={() => onRemove(i)}
+                                aria-label={t('lvl.remove', { name: s.name })}>{t('cs.remove')}</button>
+                      ) : isUnsaved && w.db !== null ? (
                         <button type="button" className="rowundo" title={t('rep.undoOneHint')}
                                 onClick={() => onUndoOne(id)}>{t('rep.undoOne')}</button>
                       ) : (

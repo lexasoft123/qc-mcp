@@ -1,4 +1,4 @@
-import type { BenchSlot, PresetState, ReportRow } from '@shared/types'
+import type { BenchSlot, PresetFolder, PresetState, ReportRow } from '@shared/types'
 
 /**
  * The bench's bookkeeping, without React.
@@ -31,6 +31,28 @@ export const activeSlot = (p: PresetState): string | null =>
 
 export const focusIndex = (bench: BenchSlot[], focusId: string | null): number =>
   focusId === null ? -1 : bench.findIndex((b) => slotId(b) === focusId)
+
+export const matchesPreset = (slot: BenchSlot, preset: PresetState): boolean =>
+  slotId(slot) === activeSlot(preset) && (Boolean(slot.cloudId) || slot.name === preset.name)
+
+export function presetLabel(p: PresetState, mini: boolean): string {
+  if (p.cloudId || p.position === null) return p.name
+  const width = mini ? 4 : 8
+  return `${Math.floor(p.position / width) + 1}${'ABCDEFGH'[p.position % width]} ${p.name}`
+}
+
+/** Reordering a setlist moves several rows at once. Never guess across folders or duplicate names. */
+export function movedSlots(bench: BenchSlot[], folder: PresetFolder): BenchSlot[] {
+  if (folder.isDownloads) return bench
+  const next = bench.map(slot => {
+    if (slot.cloudId || slot.folderKey !== folder.key || !slot.name) return slot
+    const hits = folder.presets.filter(p => p.name === slot.name)
+    if (hits.length !== 1 || hits[0].position === slot.position) return slot
+    return { ...slot, position: hits[0].position }
+  })
+  if (new Set(next.map(slotId)).size !== next.length) return bench
+  return next.some((slot, i) => slot !== bench[i]) ? next : bench
+}
 
 /**
  * Something this session changed on the device that the preset FILE does not
@@ -74,8 +96,8 @@ export function saveTrim(record: Written | undefined): { row: number; db: number
 export const markSaved = (w: WrittenMap, id: string): WrittenMap =>
   w[id] ? { ...w, [id]: { ...w[id], saved: true } } : w
 
-export const forget = (w: WrittenMap, id: string): WrittenMap => {
-  if (!w[id]) return w
+export const forget = <T>(w: Record<string, T>, id: string): Record<string, T> => {
+  if (!Object.hasOwn(w, id)) return w
   const { [id]: _gone, ...rest } = w
   return rest
 }

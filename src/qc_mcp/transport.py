@@ -1686,7 +1686,7 @@ class QuadCortex:
 
     @_serialized
     def save_verified(self, name="", folder_key="", position=None, overwrite=False,
-                      expected=None, *, expected_preset=None):
+                      expected=None, *, expected_preset=None, expected_name=None):
         """Commit the live grid only with a known pointer and live slot record."""
         if getattr(self, "_reamp_incomplete", False):
             raise QCError("cannot save while temporary reamp routing may remain")
@@ -1722,6 +1722,8 @@ class QuadCortex:
         working = self.get_current_preset()
         if working is None or self.get_setlist_position() != active:
             raise QCError("could not verify the working preset before saving")
+        if expected_name is not None and (before["name"] != expected_name or working.name != expected_name):
+            raise QCError(f"the slot or working preset no longer matches {expected_name!r}")
         if expected_preset is not None and working != expected_preset:
             raise QCError("the working preset changed before saving")
         rid = self.write_preset_file(folder, index, name)

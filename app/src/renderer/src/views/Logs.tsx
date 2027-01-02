@@ -69,6 +69,7 @@ export function Logs({ snap }: { snap: Snapshot }): React.JSX.Element {
             <div className={`log-line ${l.dir}`} key={i}>
               <span className="t">{l.t}</span>
               <span className="d">{glyph(l.dir)}</span>
+              <span className="log-source">{l.source}</span>
               <span>{l.text}</span>
             </div>
           ))

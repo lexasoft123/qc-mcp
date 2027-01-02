@@ -577,7 +577,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   'logs.started': 'Cortex Control 桥接已启动',
   'logs.opened': '已打开设备',
   'logs.openFailed': '无法打开设备（{code}）',
-  'logs.writeFailed': '{source} 写入失败（{code}）',
+  'logs.writeFailed': '写入失败（{code}）',
   'logs.sentMessage': '已发送设备消息 · {count} B',
   'logs.empty': '暂无消息。设备通信时，消息会显示在这里。',
 

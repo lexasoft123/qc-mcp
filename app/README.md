@@ -254,9 +254,10 @@ In **Preferences → Diagnostics → Sessions to keep**, choose 1, 3 (default), 
 or 10, including the current session. The next launch with logging enabled
 removes older sessions beyond that count.
 
-Logs shows the newest messages first. **Sent** includes MCP commands, marked
-**MCP**, alongside Cortex Control commands. The bridge records full injected
-reports for decoding. Older logs only contain headers for these commands.
+Logs shows the newest messages first. **Sent** identifies **MCP**, **Patchbay**
+and **Cortex Control** commands. Incoming messages show **Quad Cortex**.
+The bridge records full injected reports for decoding. Older injections
+without a source show **Bridge**, and header-only records have no payload to decode.
 **Reveal in Finder** opens the folder
 with the raw reports. The active file, `hid_log.txt`, rolls over to
 `hid_log.txt.1` at 8 MiB, keeping up to 16 MiB for the session. At the next

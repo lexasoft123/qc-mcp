@@ -43,8 +43,8 @@ async function check(page, app) {
       window: { isMaximized: async () => false, onMaximized: () => () => {} },
       setPrefs: async patch => ({ ...snap, prefs: Object.assign(snap.prefs, patch) }),
       readLog: async () => [
-        { t: '14:34:28.552', dir: 'tx', text: 'Read Version · 10 B' },
-        { t: '14:34:28.553', dir: 'rx', text: 'Update Scene C · 12 B' }
+        { t: '14:34:28.552', dir: 'tx', source: 'Patchbay', text: 'Read Version · 10 B' },
+        { t: '14:34:28.553', dir: 'rx', source: 'Quad Cortex', text: 'Update Scene C · 12 B' }
       ],
       logSize: async () => 5242880,
       cloudCleanup: async () => {},
@@ -118,6 +118,7 @@ async function check(page, app) {
   assert.ok(await page.locator('.log-bar').evaluate(el => el.scrollWidth <= el.clientWidth))
   await page.locator('.log-bar').getByRole('button', { name: 'Sent' }).click()
   assert.equal(await page.locator('.log-line').count(), 1)
+  assert.equal(await page.locator('.log-line.tx .log-source').innerText(), 'Patchbay')
   assert.equal(await page.locator('.log-line.tx span:last-child').innerText(), 'Read Version · 10 B')
   await page.getByRole('button', { name: 'MIDI', exact: true }).click()
   await resize(980, 716)

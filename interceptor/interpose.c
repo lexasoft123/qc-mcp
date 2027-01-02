@@ -8,6 +8,7 @@
 //
 // FIFOs (created on load):
 //   QC_INJECT (default /tmp/qc_inject) : MCP writes 129-byte HID reports -> sent to QC
+//   QC_INJECT.v2 : source byte ('P' Patchbay, 'M' MCP, '?' unknown) + 129-byte report
 //   QC_OUT    (default /tmp/qc_in)     : every device->host report, length-prefixed,
 //                                        forwarded to the MCP  [uint16 LE len][report]
 // The app is unaffected when no MCP is attached (the OUT fifo has no reader, so
@@ -309,54 +310,61 @@ static void identity_publish(void) {
 // Queue operations run under g_tx_mu. An idle app remains at a message
 // boundary until its next FIRST, so we needn't wait for its next heartbeat.
 #define IQ_CAP 128
-static uint8_t g_iq[IQ_CAP][129];
+static struct { uint8_t frame[129]; char source; } g_iq[IQ_CAP];
 // head..tail contains only COMPLETE messages. A producer stages a new message
 // beyond tail and publishes it atomically on LAST. Otherwise the app can drain
 // FIRST, send one of its own messages, then drain the remaining MCP chunks.
 static int g_iq_head = 0, g_iq_tail = 0;
-static int g_iq_pending_tail = 0, g_iq_pending = 0, g_iq_dropping = 0;
+static int g_iq_pending_tail = 0, g_iq_pending_source = 0, g_iq_dropping = 0;
 
 static void iq_clear(void) {
     g_iq_head = g_iq_tail = g_iq_pending_tail = 0;
-    g_iq_pending = g_iq_dropping = 0;
+    g_iq_pending_source = g_iq_dropping = 0;
 }
 
-static void iq_push(const uint8_t *frame) {
+static const char *source_name(char source) {
+    return source == 'P' ? "Patchbay" : source == 'M' ? "MCP" : "Bridge";
+}
+
+static void iq_push(const uint8_t *frame, char source) {
     int first = frame[2] & 0x40, last = frame[2] & 0x80;
     if (first) {
         // A new FIRST also abandons any interrupted writer's partial message.
         g_iq_pending_tail = g_iq_tail;
-        g_iq_pending = 1;
+        g_iq_pending_source = source;
         g_iq_dropping = 0;
     }
-    if (!g_iq_pending) return;  // orphan middle/LAST
+    if (!g_iq_pending_source || g_iq_pending_source != source) return;  // never splice two writers
     if (!g_iq_dropping) {
         int nxt = (g_iq_pending_tail + 1) % IQ_CAP;
         if (nxt == g_iq_head) {
             // Roll back the entire pending message; committed messages survive.
             g_iq_dropping = 1;
             g_iq_pending_tail = g_iq_tail;
-            log_line(NULL, 0, "%.3f INJECT dropped whole message: queue full", now_ms());
+            log_line(NULL, 0, "%.3f %s dropped whole message: queue full", now_ms(), source_name(source));
         } else {
-            memcpy(g_iq[g_iq_pending_tail], frame, 129);
+            memcpy(g_iq[g_iq_pending_tail].frame, frame, 129);
+            g_iq[g_iq_pending_tail].source = source;
             g_iq_pending_tail = nxt;
         }
     }
     if (last) {
         if (!g_iq_dropping) g_iq_tail = g_iq_pending_tail;
-        g_iq_pending = 0;
+        g_iq_pending_source = 0;
     }
 }
 
 // Keep the writer lock through the LAST of every injected message.
 static void iq_flush(IOHIDDeviceRef device) {
     while (g_iq_head != g_iq_tail) {
-        const uint8_t *frame = g_iq[g_iq_head];
+        const uint8_t *frame = g_iq[g_iq_head].frame;
+        char source = g_iq[g_iq_head].source;
         g_iq_head = (g_iq_head + 1) % IQ_CAP;
         if (meter_cleanup_conflicts(device, frame, 129, 0)) continue;
         IOReturn r = IOHIDDeviceSetReport(device, 1 /*Output*/, frame[0], frame, 129);
         if (g_verbose)
-            log_line(frame, 129, "%.3f INJECT id=%u len=129 ret=0x%08x ", now_ms(), frame[0], r);
+            log_line(frame, 129, "%.3f INJECT source=%s id=%u len=129 ret=0x%08x ",
+                     now_ms(), source_name(source), frame[0], r);
     }
 }
 
@@ -366,10 +374,10 @@ static pthread_mutex_t g_out_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long g_out_dropped;
 static int g_out_resync;
 
-static void iq_receive(const uint8_t *frame) {
+static void iq_receive(const uint8_t *frame, char source) {
     pthread_mutex_lock(&g_tx_mu);
     if (g_tx_device) {
-        iq_push(frame);
+        iq_push(frame, source);
         if (g_at_boundary && g_iq_head != g_iq_tail) {
             // The forwarder can take 200 ms to connect on first attach.
             // Keep the normal app-boundary flush until replies can be mirrored.
@@ -410,7 +418,8 @@ static void init_log(void) {
         }
         log_line(NULL, 0, "===== interpose loaded pid=%d =====", getpid());
     }
-    pthread_t t1, t2;
+    pthread_t t1, t2, tagged;
+    if (!pthread_create(&tagged, NULL, inject_thread, (void *)"v2")) pthread_detach(tagged);
     pthread_create(&t1, NULL, inject_thread, NULL);
     pthread_detach(t1);
     pthread_create(&t2, NULL, out_thread, NULL);
@@ -422,25 +431,33 @@ static double now_ms(void) {
     return (double)t * g_tb.numer / g_tb.denom / 1e6;
 }
 
-// ---- injection reader: read 129-byte HID reports from a FIFO, QUEUE them ----
+// Keep legacy writers on their own FIFO. Only the original 129 bytes reach USB.
 static void *inject_thread(void *arg) {
     const char *path = getenv("QC_INJECT");
     if (!path) path = "/tmp/qc_inject";
-    mkfifo(path, 0666);  // ok if it already exists
-    uint8_t buf[129];
+    char tagged[PATH_MAX];
+    if (arg) {
+        if ((size_t)snprintf(tagged, sizeof(tagged), "%s.v2", path) >= sizeof(tagged)) return NULL;
+        path = tagged;
+    }
+    if (mkfifo(path, 0600) && errno != EEXIST) return NULL;
+    struct stat st;
+    if (lstat(path, &st) || !S_ISFIFO(st.st_mode) || st.st_uid != geteuid()) return NULL;
+    uint8_t buf[130];
+    size_t size = arg ? 130 : 129;
     for (;;) {
-        int fd = open(path, O_RDONLY);          // blocks until a writer opens
+        int fd = open(path, O_RDONLY | O_NOFOLLOW);  // blocks until a writer opens
         if (fd < 0) { sleep(1); continue; }
         for (;;) {
             size_t got = 0;
             int eof = 0;
-            while (got < sizeof(buf)) {
-                ssize_t n = read(fd, buf + got, sizeof(buf) - got);
+            while (got < size) {
+                ssize_t n = read(fd, buf + got, size - got);
                 if (n <= 0) { eof = 1; break; }
                 got += (size_t)n;
             }
-            if (got == sizeof(buf))
-                iq_receive(buf);
+            if (got == size && (!arg || buf[0] == 'M' || buf[0] == 'P' || buf[0] == '?'))
+                iq_receive(arg ? buf + 1 : buf, arg ? buf[0] : '?');
             if (eof) break;         // writer closed; reopen and wait for next
         }
         close(fd);

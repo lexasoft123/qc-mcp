@@ -63,7 +63,7 @@ static void *send_pairs(void *sender) {
         frame[2] = (i % 2) ? 0x80 : 0x40;
         frame[3] = (sender ? 128 : 0) + i;
         if (sender) my_SetReport(sender, kIOHIDReportTypeOutput, 2, frame, sizeof(frame));
-        else iq_receive(frame);
+        else iq_receive(frame, 'M');
         sched_yield();
     }
     return NULL;
@@ -105,7 +105,7 @@ int main(void) {
     assert(callbacks_a == 2 && callbacks_b == 1);
     uint8_t injected[129] = {2, 1, 0xc0, 42};
     uint8_t app[129] = {2, 1, 0x40, 24};
-    iq_push(injected);
+    iq_push(injected, 'M');
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     assert(writes == 1);  // no injection inside the app's multi-report message
     app[2] = 0x80;
@@ -117,15 +117,15 @@ int main(void) {
     writes = 0;
     app[2] = 0xc0;
     injected[2] = 0x40; injected[3] = 10;
-    iq_push(injected);
+    iq_push(injected, 'M');
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     assert(writes == 1 && written_values[0] == 24);
     injected[2] = 0; injected[3] = 11;
-    iq_push(injected);
+    iq_push(injected, 'M');
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     assert(writes == 2 && written_values[1] == 24);
     injected[2] = 0x80; injected[3] = 12;
-    iq_push(injected);
+    iq_push(injected, 'M');
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     assert(writes == 6);
     assert(written_values[2] == 24 && written_values[3] == 10);
@@ -133,26 +133,26 @@ int main(void) {
 
     // Overflow must discard a whole pending message, never publish a prefix/tail.
     writes = 0;
-    injected[2] = 0xc0; injected[3] = 30; iq_push(injected);
-    injected[2] = 0x40; injected[3] = 40; iq_push(injected);
+    injected[2] = 0xc0; injected[3] = 30; iq_push(injected, 'M');
+    injected[2] = 0x40; injected[3] = 40; iq_push(injected, 'M');
     injected[2] = 0;
-    for (int i = 0; i < IQ_CAP; i++) iq_push(injected);
-    injected[2] = 0x80; iq_push(injected);
+    for (int i = 0; i < IQ_CAP; i++) iq_push(injected, 'M');
+    injected[2] = 0x80; iq_push(injected, 'M');
     iq_flush(device_a);
     assert(writes == 1 && written_values[0] == 30);
     // Orphan continuation/tail after a failed sender cannot become a message.
-    injected[2] = 0; iq_push(injected);
-    injected[2] = 0x80; iq_push(injected);
+    injected[2] = 0; iq_push(injected, 'M');
+    injected[2] = 0x80; iq_push(injected, 'M');
     iq_flush(device_a);
     assert(writes == 1);
-    injected[2] = 0xc0; injected[3] = 50; iq_push(injected);
+    injected[2] = 0xc0; injected[3] = 50; iq_push(injected, 'M');
     iq_flush(device_a);
     assert(writes == 2 && written_values[1] == 50);
 
     // Repeated complete messages exercise ring wrap and keep their order.
     writes = 0;
     for (int i = 0; i < IQ_CAP * 2; i++) {
-        injected[2] = 0xc0; injected[3] = (uint8_t)i; iq_push(injected);
+        injected[2] = 0xc0; injected[3] = (uint8_t)i; iq_push(injected, 'M');
         iq_flush(device_a);
         assert(written_values[i] == (uint8_t)i);
     }
@@ -163,8 +163,8 @@ int main(void) {
     g_identity_device = device_a;
     uint8_t meter[129] = {2, 16, 0xc0, 8, 2, 16, 42, 24, 0, 32, 0, 37};
     writes = 0;
-    iq_push(meter);
-    meter[10] = 1; iq_push(meter);
+    iq_push(meter, 'M');
+    meter[10] = 1; iq_push(meter, 'M');
     meter[10] = 0; meter[4] = 0;
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, meter, sizeof(meter));
     assert(writes == 2 && g_app_meters == 1);
@@ -173,7 +173,7 @@ int main(void) {
     assert(!meter_cleanup_conflicts(device_b, meter, sizeof(meter), 0));
     assert(!meter_cleanup_conflicts(device_a, meter, 12, 0));
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, meter, sizeof(meter));
-    iq_push(meter); iq_flush(device_a);
+    iq_push(meter, 'M'); iq_flush(device_a);
     assert(writes == 4 && !g_app_meters);
 
     // The idle writer must not need a heartbeat. It still waits for both
@@ -181,12 +181,12 @@ int main(void) {
     writes = 0;
     assert(retained == 1);
     injected[2] = 0xc0; injected[3] = 51;
-    iq_receive(injected);
+    iq_receive(injected, 'M');
     assert(writes == 0); // mirror not up yet
     g_out_fd = 10;
     app[2] = 0x40;
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
-    injected[3] = 52; iq_receive(injected);
+    injected[3] = 52; iq_receive(injected, 'M');
     app[2] = 0xc0;
     my_SetReport(device_b, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     assert(writes == 2);
@@ -194,11 +194,11 @@ int main(void) {
     write_result = (IOReturn)0xe0005000;
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     assert(writes == 5 && written_values[3] == 51 && written_values[4] == 52);
-    injected[2] = 0x40; injected[3] = 53; iq_receive(injected);
+    injected[2] = 0x40; injected[3] = 53; iq_receive(injected, 'M');
     assert(writes == 5);
-    injected[2] = 0x80; injected[3] = 54; iq_receive(injected);
+    injected[2] = 0x80; injected[3] = 54; iq_receive(injected, 'M');
     assert(writes == 7 && written_values[5] == 53 && written_values[6] == 54);
-    injected[2] = 0xc0; injected[3] = 55; iq_receive(injected);
+    injected[2] = 0xc0; injected[3] = 55; iq_receive(injected, 'M');
     assert(writes == 8 && written_values[7] == 55 && written_devices[7] == device_a);
 
     // Both producers yield between chunks. Whichever wins, every pair
@@ -220,11 +220,11 @@ int main(void) {
     write_result = kIOReturnError;
     my_SetReport(device_a, kIOHIDReportTypeOutput, 2, app, sizeof(app));
     write_result = kIOReturnSuccess;
-    iq_receive(injected);
+    iq_receive(injected, 'M');
     assert(writes == 1 && g_iq_head != g_iq_tail);
     identity_clear(device_a);
     assert(!retained && !g_tx_device && g_iq_head == g_iq_tail);
-    iq_receive(injected);
+    iq_receive(injected, 'M');
     assert(writes == 1 && g_iq_head == g_iq_tail);
     g_out_fd = -1;
 
@@ -244,12 +244,15 @@ int main(void) {
     uint8_t mirrored[131]; assert(read(mirror[0], mirrored, sizeof(mirrored)) == 131);
     assert(mirrored[5] == 77 && received[3] == 99);
     uint8_t scene[129] = {2, 12, 0xc0, 8, 1, 24, 2, 13};
-    iq_push(scene);
+    iq_push(scene, 'P');
+    iq_push(scene, 'M');
     iq_flush(device_a);
     rewind(g_log); char line[1024]; assert(fgets(line, sizeof(line), g_log));
     assert(strstr(line, "0101c04d") != NULL);  // captured pre-callback bytes
     assert(fgets(line, sizeof(line), g_log));
-    assert(strstr(line, " INJECT id=2 len=129 ret=0x00000000 020cc0080118020d"));
+    assert(strstr(line, " INJECT source=Patchbay id=2 len=129 ret=0x00000000 020cc0080118020d"));
+    assert(fgets(line, sizeof(line), g_log));
+    assert(strstr(line, " INJECT source=MCP id=2 len=129 ret=0x00000000 020cc0080118020d"));
     assert(strlen(strrchr(line, ' ') + 1) == 2 * sizeof(scene) + 1);
     fclose(g_log); g_log = NULL; g_verbose = 0;
     // Exercise both an unbounded legacy file and normal rollover on the next record.

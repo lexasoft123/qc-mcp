@@ -137,6 +137,38 @@ class DaemonTest(unittest.TestCase):
         finally:
             io.close()
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS injection FIFOs")
+    def test_patchbay_and_mcp_share_a_bridge_without_changing_reports(self):
+        from qc_mcp.bridge import FifoBridge
+        path = os.path.join(self.dir, "inject")
+        os.mkfifo(path, 0o600)
+        os.mkfifo(path + ".v2", 0o600)
+        legacy = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, legacy)
+        tagged = os.open(path + ".v2", os.O_RDONLY | os.O_NONBLOCK)
+        bridge = FifoBridge(inject_path=path)
+        self.addCleanup(bridge.close)
+        self.daemon.mode = "bridge"
+        self.qc.io.set_report = bridge.set_report
+        patchbay = SocketTransport(self.path, source="patchbay").open()
+        mcp = SocketTransport(self.path).open()
+        self.addCleanup(patchbay.close)
+        self.addCleanup(mcp.close)
+        first, last = P.message_to_reports(b"a" * 140)
+        single = P.message_to_reports(b"b" * 20)[0]
+        with patch("qc_mcp.bridge.list_devices", return_value=[]):
+            try:
+                self.assertTrue(bridge._open_inject())
+                patchbay.set_report(2, first[1:], True)
+                mcp.set_report(2, single[1:], True)
+                patchbay.set_report(2, last[1:], True)
+                self.assertEqual(os.read(tagged, 390), b"M" + single + b"P" + first + b"P" + last)
+            finally:
+                os.close(tagged)
+            self.assertTrue(bridge._open_inject())
+            patchbay.set_report(2, single[1:], True)
+            self.assertEqual(os.read(legacy, 130), single)
+
     def test_clients_flush_whole_messages_under_the_heartbeat_lock(self):
         a = SocketTransport(self.path).open()
         b = SocketTransport(self.path).open()

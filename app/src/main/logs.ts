@@ -91,7 +91,7 @@ function tail(file: string, budget: number): { lines: string[]; mtime: number } 
   }
 }
 
-const FRAME = /^(\d+(?:\.\d+)?)\s+(IN|OUT|INJECT)\s+(?:type=\d+\s+)?(?:id=\d+\s+len=(\d+)\s+)?(?:ret=(0x[\da-f]+)\s+)?(?:cmd=(\d+)\s+)?([\da-f]+)$/i
+const FRAME = /^(\d+(?:\.\d+)?)\s+(IN|OUT|INJECT)\s+(?:source=(Patchbay|MCP|Bridge)\s+)?(?:type=\d+\s+)?(?:id=\d+\s+len=(\d+)\s+)?(?:ret=(0x[\da-f]+)\s+)?(?:cmd=(\d+)\s+)?([\da-f]+)$/i
 const STAMP = /^(\d+(?:\.\d+)?)\s+/
 
 // The interposer clock is monotonic. Anchor the latest stamp to the file mtime.
@@ -106,7 +106,7 @@ export function read(file: string, limit: number): LogLine[] {
   const { lines, mtime } = tail(file, 512 * 1024)
   const out: LogLine[] = []
   // OUT and INJECT both appear under Sent, but have independent message boundaries.
-  const pending = new Map<string, Buffer[]>()
+  const pending = new Map<LogLine['source'], Buffer[]>()
   let newest = 0
   for (let i = lines.length - 1; i >= 0 && !newest; i--) newest = Number(STAMP.exec(lines[i])?.[1] ?? 0)
   for (const raw of lines) {
@@ -122,40 +122,41 @@ export function read(file: string, limit: number): LogLine[] {
       const error = open ? Number(open[1]) !== 0 : /failed|dropped|gave up/i.test(note)
       const text = open ? (error ? t('logs.openFailed', { code: open[1] }) : t('logs.opened'))
         : line.includes('interpose loaded') ? t('logs.started') : note.slice(0, 160)
-      out.push({ t: time, dir: error ? 'err' : 'sys', text })
+      const source = note.startsWith('Patchbay ') ? 'Patchbay' : note.startsWith('MCP ') ? 'MCP' : 'Bridge'
+      out.push({ t: time, source, dir: error ? 'err' : 'sys', text })
       continue
     }
-    const [, , direction, length, ret, cmd, hex] = frame
+    const [, , direction, tag, length, ret, cmd, hex] = frame
     const kind = direction.toUpperCase()
     const dir = kind === 'IN' ? 'rx' : 'tx'
-    const prefix = kind === 'INJECT' ? 'MCP · ' : ''
+    const source = kind === 'OUT' ? 'Cortex Control' : kind === 'IN' ? 'Quad Cortex'
+      : tag === 'Patchbay' || tag === 'MCP' ? tag : 'Bridge'
     if (ret && Number(ret) !== 0 && Number(ret) !== 0xe0005000) {
-      pending.delete(kind)
-      out.push({ t: time, dir: 'err', text: t('logs.writeFailed', { source: kind === 'INJECT' ? 'MCP' : 'Cortex Control', code: ret }) })
+      pending.delete(source)
+      out.push({ t: time, source, dir: 'err', text: t('logs.writeFailed', { code: ret }) })
       continue
     }
     const report = Buffer.from(hex, 'hex')
     const [, count, flags] = report
     if (kind === 'INJECT' && !length && report.length === 3) {
       // Older bridges recorded only the three-byte report header.
-      pending.delete(kind)
-      if (flags & 0x80) out.push({ t: time, dir, text: prefix + (cmd ? command(Number(cmd)) : t('logs.sentMessage', { count })) })
+      pending.delete(source)
+      if (flags & 0x80) out.push({ t: time, source, dir, text: cmd ? command(Number(cmd)) : t('logs.sentMessage', { count }) })
       continue
     }
     if (report.length < 3 || count > 126 || count + 3 > report.length ||
         report.length !== Number(length) || report.length * 2 !== hex.length) {
-      pending.delete(kind)
-      out.push({ t: time, dir, text: prefix + t('logs.incomplete') })
+      pending.delete(source)
+      out.push({ t: time, source, dir, text: t('logs.incomplete') })
       continue
     }
-    if (flags & 0x40) pending.set(kind, [])
-    const chunks = pending.get(kind)
+    if (flags & 0x40) pending.set(source, [])
+    const chunks = pending.get(source)
     if (!chunks) continue // tail starts inside a message
     chunks.push(report.subarray(3, 3 + count))
     if (flags & 0x80) {
-      const message = describe(Buffer.concat(chunks), dir)
-      out.push({ t: time, dir: message.dir, text: prefix + message.text })
-      pending.delete(kind)
+      out.push({ t: time, source, ...describe(Buffer.concat(chunks), dir) })
+      pending.delete(source)
     }
   }
   return out.slice(-limit)

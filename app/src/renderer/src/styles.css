@@ -533,7 +533,8 @@ body::after {
 .logs::-webkit-scrollbar { width: 10px; }
 .logs:focus-visible { outline: 2px solid var(--sz-focus-ring); }
 .logs::-webkit-scrollbar-thumb { background: var(--sz-scroll-thumb); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
-.log-line { display: grid; grid-template-columns: 94px 30px minmax(0, 1fr); gap: 8px; color: var(--secondary); overflow-wrap: anywhere; }
+.log-line { display: grid; grid-template-columns: 94px 30px 15ch minmax(0, 1fr); gap: 8px; color: var(--secondary); overflow-wrap: anywhere; }
+.log-line .log-source { color: var(--sz-dim); white-space: nowrap; }
 .log-line .t { color: var(--sz-faint); font-variant-numeric: tabular-nums; }
 .log-line .d { font-weight: 700; letter-spacing: 0.06em; }
 .log-line.tx .d { color: var(--sz-accent); }

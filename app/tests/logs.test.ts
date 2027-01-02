@@ -32,8 +32,9 @@ test('interleaved messages span rotation, including a split trailer and benign m
   ].join('\n'))
   const rows = read(log, 400)
   deepEqual(rows.map(row => row.dir), ['tx', 'tx', 'rx', 'tx'])
+  deepEqual(rows.map(row => row.source), ['Cortex Control', 'Bridge', 'Quad Cortex', 'Bridge'])
   deepEqual(rows.map(row => row.text), [
-    'Update Heartbeat · 14 B', 'MCP · Sent device message · 16 B', 'Update Scene C · 12 B', 'MCP · Block levels'
+    'Update Heartbeat · 14 B', 'Sent device message · 16 B', 'Update Scene C · 12 B', 'Block levels'
   ])
   for (const row of rows) match(row.t, /^\d\d:\d\d:\d\d\.\d{3}$/)
   equal(rate(log), 3)
@@ -42,7 +43,7 @@ test('interleaved messages span rotation, including a split trailer and benign m
 })
 
 test('MCP payloads decode independently of Cortex Control across rotation and failed writes', () => {
-  const inject = ' INJECT id=2 len=129 ret=0xe0005000 '
+  const inject = ' INJECT source=MCP id=2 len=129 ret=0xe0005000 '
   const app = ' OUT type=1 id=2 len=129 ret=0x00000000 '
   writeFileSync(log + '.1', [
     '100' + inject + report('020740080118020d0000'),
@@ -51,18 +52,19 @@ test('MCP payloads decode independently of Cortex Control across rotation and fa
   ].join('\n'))
   writeFileSync(log, [
     '102' + inject + report('0205800000000000'),
-    '103' + inject + report('0211c010dbc08317180120042500'),
+    '103 INJECT source=Patchbay id=2 len=129 ret=0x00000000 ' + report('0211c010dbc08317180120042500'),
     '104' + inject + report('02044008011805'),
-    '105 INJECT id=2 len=129 ret=0xe000000a ' + report('020080'),
+    '105 INJECT source=MCP id=2 len=129 ret=0xe000000a ' + report('020080'),
     '106' + inject + report('0208800d00'),
     '107' + app + report('0208800e00')
   ].join('\n'))
   const rows = read(log, 400)
   deepEqual(rows.map(row => row.dir), ['tx', 'tx', 'err', 'tx'])
+  deepEqual(rows.map(row => row.source), ['MCP', 'Patchbay', 'MCP', 'Cortex Control'])
   deepEqual(rows.map(row => row.text), [
-    'MCP · Update Scene C · 12 B',
-    'MCP · Start monitoring · Block levels · Row 2, column 5 · 17 B',
-    'MCP write failed (0xe000000a)',
+    'Update Scene C · 12 B',
+    'Start monitoring · Block levels · Row 2, column 5 · 17 B',
+    'Write failed (0xe000000a)',
     'Update Footswitch mode · Scene · 12 B'
   ])
   equal(rate(log), 4)

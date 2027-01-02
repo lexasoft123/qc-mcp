@@ -578,7 +578,7 @@ export const en = {
   'logs.started': 'Cortex Control bridge started',
   'logs.opened': 'Device opened',
   'logs.openFailed': 'Could not open device ({code})',
-  'logs.writeFailed': '{source} write failed ({code})',
+  'logs.writeFailed': 'Write failed ({code})',
   'logs.sentMessage': 'Sent device message · {count} B',
   'logs.empty': 'No messages yet. Device traffic will appear here.',
 

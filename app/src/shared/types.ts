@@ -486,6 +486,7 @@ export type LogDirection = 'tx' | 'rx' | 'sys' | 'err'
 
 export interface LogLine {
   t: string
+  source: 'MCP' | 'Patchbay' | 'Cortex Control' | 'Quad Cortex' | 'Bridge'
   dir: LogDirection
   text: string
 }

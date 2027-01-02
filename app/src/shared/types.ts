@@ -668,7 +668,7 @@ export interface Api {
     level(row: number, db: number): Promise<number>
     toggle(row: number, which: 'mute' | 'solo', on: boolean): Promise<boolean>
     scene(index: number): Promise<number>
-    save(name?: string, target?: { folderKey: string; position: number }): Promise<{ name: string; position: number }>
+    save(name?: string, target?: { folderKey: string; position: number; name?: string }): Promise<{ name: string; position: number }>
     dsp(): Promise<DspReading>
     meter(on: boolean): Promise<boolean>
     onEvent(cb: (e: LevelEvent) => void): () => void
@@ -691,7 +691,7 @@ export interface Api {
     /** Make one of them the reference every measurement plays. */
     useRiff(name: string): Promise<SampleState & { loaded?: string; why?: string }>
     applyTrim(o: {
-      folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string
+      folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string; name?: string
       row?: number; db: number; absolute?: boolean
     }): Promise<ApplyResult>
     samplePlay(): Promise<{ playing: boolean; seconds: number }>

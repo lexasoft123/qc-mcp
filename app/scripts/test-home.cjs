@@ -293,7 +293,7 @@ async function check(page, app) {
         return { row: 0, from_db: 0, db, applied_db: db }
       },
       inputLevel: async () => ({ db: 0, minDb: -12, maxDb: 60 }),
-      state: async () => ({ folderKey: 'f', position: 2, lanes: [] }),
+      state: async () => ({ ...snap.prefs.bench[2], isFactory: false, scene: 0, sceneLabels: [], lanes: [] }),
       samplePlay: async () => {},
       sampleStopPlay: async () => emit({ event: 'play' }),
       riffs: async () => ({ riffs: recordings, loaded }),
@@ -342,6 +342,7 @@ async function check(page, app) {
   }
   const presets = await transport('Presets')
   const leveling = await transport('Leveling')
+  await page.locator('.bt-row.on').filter({ hasText: 'Preset 2' }).waitFor()
   assert.notEqual(leveling.glow, 'none')
   assert.deepEqual(presets, leveling, 'Match the idle Leveling transport in Presets')
   await resize(655, 473)

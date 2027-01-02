@@ -114,6 +114,27 @@ class OfflineDevice(QuadCortex):
 
 
 class SaveTests(unittest.TestCase):
+    def test_leveling_rejects_replaced_preset_at_same_slot(self):
+        qc = OfflineDevice()
+        bench = leveling.Bench(qc)
+        qc.file_name = qc.bp.name = "Surfy Ray Vaughan"
+        target = dict(folder_key=FOLDER, position=0, name="SOLDANO")
+        ops = leveling.measure_ops(bench, lambda _: None)
+        with patch.object(audio_io, "require_unambiguous"), patch.object(bench, "set_db") as write, \
+                patch.object(autolevel, "reamp_routing") as route:
+            row = ops["measure_many"]({"presets": [target]})["rows"][0]
+            self.assertIn("Surfy Ray Vaughan", row["error"])
+            self.assertIn("Surfy Ray Vaughan", ops["apply_trim"]({**target, "row": 0, "db": 1})["error"])
+            route.assert_not_called()
+            write.assert_not_called()
+        for qc.file_name, qc.bp.name in (("SOLDANO", "Surfy Ray Vaughan"), ("Surfy Ray Vaughan", "SOLDANO")):
+            with self.assertRaisesRegex(QCError, "SOLDANO"):
+                bench.save(folder_key=FOLDER, position=0, overwrite=True, expected_name="SOLDANO")
+        self.assertFalse(qc.creates())
+        qc.file_name = qc.bp.name = "SOLDANO"
+        bench.save(folder_key=FOLDER, position=0, overwrite=True, expected_name="SOLDANO")
+        self.assertEqual(len(qc.creates()), 1)
+
     def test_delayed_directory_retries_the_read_only(self):
         qc = OfflineDevice()
         stale = qc._read_save_folder(FOLDER)

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   activeSlot, appliedIds, applyPlan, attribute, focusIndex, forget, forgetApplied, isDirty, leave, markSaved, nextStep, note, noteApply,
-  savePlan, saveTrim, slotId, unsavedIds
+  matchesPreset, movedSlots, presetLabel, savePlan, saveTrim, slotId, unsavedIds
 } from '../src/renderer/src/bench.ts'
 import type { BenchSlot, PresetState, ReportRow } from '../src/shared/types.ts'
 
@@ -14,6 +14,31 @@ const dl1 = slot({ name: 'Cloud A', folderKey: 'downloads', position: 0, cloudId
 const dl2 = slot({ name: 'Cloud B', folderKey: 'downloads', position: 0, cloudId: 'c-bbb' })
 const s3 = slot({ name: 'Third', position: 3 })
 const s7 = slot({ name: 'Seventh', position: 7 })
+
+test('a setlist reorder cannot put Surfy Ray Vaughan controls under SOLDANO', () => {
+  const soldano = slot({ name: 'SOLDANO', position: 2, scene: 4 })
+  const bench = [slot({ name: 'LONESTAR COOL' }), soldano, dl1]
+  const live: PresetState = {
+    name: 'Surfy Ray Vaughan', folderKey: 'f1', position: 2, isFactory: false,
+    scene: 0, sceneLabels: ['SURF', 'SRV'], lanes: []
+  }
+  assert.equal(matchesPreset(soldano, live), false)
+  assert.equal(presetLabel(live, true), '1C Surfy Ray Vaughan')
+  const folder = { key: 'f1', name: 'My Presets', isFactory: false, isDownloads: false,
+    presets: [{ ...bench[0], position: 1 }, { ...soldano, name: live.name }, { ...soldano, position: 3 }] }
+  const fixed = movedSlots(bench, folder)
+  assert.deepEqual(fixed, [{ ...bench[0], position: 1 }, { ...soldano, position: 3 }, dl1])
+  assert.equal(focusIndex(fixed, activeSlot(live)), -1)
+  assert.ok(matchesPreset(fixed[1], { ...live, name: 'SOLDANO', position: 3 }))
+  assert.equal(movedSlots(fixed, folder), fixed)
+  assert.equal(movedSlots(bench, { ...folder, key: 'other' }), bench)
+  assert.equal(movedSlots([soldano], { ...folder, presets: [...folder.presets, soldano] })[0], soldano)
+  assert.equal(movedSlots([soldano, s3], folder)[0], soldano, 'never collide with an unresolved row')
+  assert.equal(matchesPreset(dl1, { ...live, cloudId: dl1.cloudId, position: null }), true)
+  assert.equal(matchesPreset(dl2, { ...live, cloudId: dl1.cloudId, position: null }), false)
+  assert.equal(presetLabel({ ...live, position: 5 }, true), '2B Surfy Ray Vaughan')
+  assert.equal(presetLabel({ ...live, position: 5 }, false), '1F Surfy Ray Vaughan')
+})
 
 test('Apply includes only selected finite corrections and preserves zero overrides', () => {
   const rows = {
@@ -54,6 +79,7 @@ test('one written record: noted, saved, forgotten', () => {
   w = forget(w, 'b')
   assert.deepEqual(Object.keys(w), ['a'])
   assert.equal(forget(w, 'ghost'), w)
+  assert.deepEqual(forget({ a: 0 }, 'a'), {})
 })
 
 test('a fresh note on a saved id makes it unsaved again', () => {

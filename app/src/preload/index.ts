@@ -110,7 +110,7 @@ const api: Api = {
     toggle: (row: number, which: 'mute' | 'solo', on: boolean) =>
       ipcRenderer.invoke('leveling:toggle', row, which, on) as Promise<boolean>,
     scene: (index: number) => ipcRenderer.invoke('leveling:scene', index) as Promise<number>,
-    save: (name?: string, target?: { folderKey: string; position: number }) =>
+    save: (name?: string, target?: { folderKey: string; position: number; name?: string }) =>
       ipcRenderer.invoke('leveling:save', name, target) as Promise<{ name: string; position: number }>,
     dsp: () => ipcRenderer.invoke('leveling:dsp'),
     meter: (on: boolean) => ipcRenderer.invoke('leveling:meter', on) as Promise<boolean>,
@@ -128,7 +128,7 @@ const api: Api = {
     riffs: includeLegacy => ipcRenderer.invoke('leveling:riffs', includeLegacy) as Promise<RiffList>,
     useRiff: (name: string) => ipcRenderer.invoke('leveling:useRiff', name),
     applyTrim: (o: {
-      folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string
+      folderKey?: string; position?: number; isFactory?: boolean; cloudId?: string; name?: string
       row?: number; db: number; absolute?: boolean
     }) => ipcRenderer.invoke('leveling:applyTrim', o) as Promise<ApplyResult>,
     autolevel: (o?: { target?: number; tolerance?: number; dryRun?: boolean }) =>

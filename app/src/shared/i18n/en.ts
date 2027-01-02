@@ -673,6 +673,8 @@ export const en = {
   'lvl.dismiss': 'Dismiss',
   'lvl.emptyTitle': 'Nothing on the bench yet',
   'lvl.emptyBody': 'Add the presets you want to balance. Patchbay loads one at a time on the device — arrow keys walk the row, so you can A/B them without leaving the keyboard — and remembers the scene each was left on.',
+  'lvl.onDevice': 'On device · {name}',
+  'lvl.mismatch': 'This slot now holds {actual}. Remove {name} from the bench and add it again.',
   'lvl.remove': 'Remove {name} from the bench',
   'lvl.unsaved': 'unsaved',
   'lvl.silent': 'silent',

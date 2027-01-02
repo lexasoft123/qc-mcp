@@ -125,6 +125,10 @@ class SaveTests(unittest.TestCase):
             row = ops["measure_many"]({"presets": [target]})["rows"][0]
             self.assertIn("Surfy Ray Vaughan", row["error"])
             self.assertIn("Surfy Ray Vaughan", ops["apply_trim"]({**target, "row": 0, "db": 1})["error"])
+            for op in ("measure_scenes", "level_scenes"):
+                reply = ops[op]({"preset": dict(folderKey=FOLDER, position=0, name="SOLDANO"),
+                                 "scenes": [0]})
+                self.assertIn("active preset changed", reply["error"])
             route.assert_not_called()
             write.assert_not_called()
         for qc.file_name, qc.bp.name in (("SOLDANO", "Surfy Ray Vaughan"), ("Surfy Ray Vaughan", "SOLDANO")):

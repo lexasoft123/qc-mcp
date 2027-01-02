@@ -4,7 +4,7 @@ import { deviceIssue } from '@shared/session'
 import { t } from '../i18n.js'
 import { act, say } from '../store.js'
 
-function DeviceIcon({ model }: { model?: string | null }): React.JSX.Element {
+export function DeviceIcon({ model }: { model?: string | null }): React.JSX.Element {
   const mini = model?.toLowerCase().includes('mini')
   return (
     <svg className="device-icon" viewBox="0 0 32 24" fill="none"
@@ -39,7 +39,7 @@ function DeviceIcon({ model }: { model?: string | null }): React.JSX.Element {
   )
 }
 
-export function DeviceSelector({ snap }: { snap: Snapshot }): React.JSX.Element {
+export function DeviceSelector({ snap, locked }: { snap: Snapshot; locked?: boolean }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -93,7 +93,7 @@ export function DeviceSelector({ snap }: { snap: Snapshot }): React.JSX.Element 
         <div className="device-list" id="header-devices" data-sz-popover="" role="group" aria-label={t('device.select')}>
           {devices.map((d, index) => (
             <button type="button" key={d.id} aria-current={d.id === selected ? 'true' : undefined}
-              disabled={changing || snap.daemon.state === 'starting'} onClick={() => void choose(d.id)}>
+              disabled={locked || changing || snap.daemon.state === 'starting'} onClick={() => void choose(d.id)}>
               <DeviceIcon model={d.model} />
               <span>
                 <b>{d.model}</b>

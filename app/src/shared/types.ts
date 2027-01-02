@@ -282,6 +282,18 @@ export interface DspReading {
 }
 
 /** One scene's line in the per-scene report. */
+export interface SceneRequest {
+  target: number
+  scenes: number[]
+  preset: BenchSlot
+  trims?: Record<string, number>
+}
+
+export interface SceneResult {
+  written: boolean
+  scenes: { scene: number; skipped?: string; measured?: number; true_peak_dbtp?: number; applied_db?: number }[]
+}
+
 export interface SceneRow {
   scene: number
   name?: string | null
@@ -701,8 +713,8 @@ export interface Api {
       presets: { folder_key: string; position: number; name: string; cloud_id?: string; is_factory?: boolean }[],
       o?: { target?: number; metric?: string; }
     ): Promise<ReportResult>
-    measureScenes(o?: { target?: number; scenes?: number[] }): Promise<{ rows: SceneRow[] }>
-    levelScenes(o?: { target?: number; scenes?: number[] }): Promise<{ written: boolean }>
+    measureScenes(o: SceneRequest): Promise<{ rows: SceneRow[] }>
+    levelScenes(o: SceneRequest): Promise<SceneResult>
     /** The Quad Cortex's own IN 1/IN 2 LEVEL — a hardware preamp trim, GLOBAL,
      *  in no preset. -12..+60 dB, calibrated against Cortex Control. */
     inputLevel(port?: number): Promise<InputLevel>

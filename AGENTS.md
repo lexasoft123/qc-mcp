@@ -1,3 +1,11 @@
+## Patchbay UI components
+
+Always use an existing component from the SingZ UI kit (`@singz/ui`) when it
+fits the task. If the kit lacks the component, create it in the shared UI kit
+and use it in Patchbay. Run the `ocd-design-review` skill on every new or
+changed component design, including its interactive states and how it fits
+at the minimum, default and larger window sizes.
+
 ## Before a Patchbay release
 
 Before tagging any GitHub release, including a prerelease, prepare

@@ -35,10 +35,53 @@ export const focusIndex = (bench: BenchSlot[], focusId: string | null): number =
 export const matchesPreset = (slot: BenchSlot, preset: PresetState): boolean =>
   slotId(slot) === activeSlot(preset) && (Boolean(slot.cloudId) || slot.name === preset.name)
 
-export function presetLabel(p: PresetState, mini: boolean): string {
-  if (p.cloudId || p.position === null) return p.name
+export function slotCode(p: PresetState | BenchSlot, mini: boolean): string {
+  if (p.cloudId || p.position === null) return ''
   const width = mini ? 4 : 8
-  return `${Math.floor(p.position / width) + 1}${'ABCDEFGH'[p.position % width]} ${p.name}`
+  return `${Math.floor(p.position / width) + 1}${'ABCDEFGH'[p.position % width]}`
+}
+
+export function presetLabel(p: PresetState, mini: boolean): string {
+  return [slotCode(p, mini), p.name].filter(Boolean).join(' ')
+}
+
+/** Only the latest edit may publish a QC readback or start an automatic save. */
+export function levelFeedback() {
+  let version = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let writes = Promise.resolve(true)
+  function cancel(): void {
+    version++
+    clearTimeout(timer)
+    timer = undefined
+  }
+  return {
+    cancel,
+    finished: () => writes,
+    writing(pending: Promise<boolean>) {
+      cancel()
+      writes = pending
+    },
+    async read(get: () => Promise<PresetState>, publish: (state: PresetState) => void) {
+      if (timer !== undefined) return
+      const request = ++version
+      await writes
+      if (request !== version) return
+      const state = await get()
+      if (request === version) publish(state)
+    },
+    settle(save: (() => void) | null, read: () => void) {
+      cancel()
+      const edit = version
+      timer = setTimeout(async () => {
+        const ok = await writes
+        if (edit !== version) return
+        timer = undefined
+        if (save && ok) save()
+        else read()
+      }, save ? 250 : 350)
+    }
+  }
 }
 
 /** Reordering a setlist moves several rows at once. Never guess across folders or duplicate names. */
@@ -148,12 +191,27 @@ export function attribute(sent: BenchSlot[], index: number | null, row: ReportRo
   return byPos.length === 1 ? slotId(byPos[0]) : null
 }
 
-/** The Apply count and the writes must describe the same selected presets. */
-export function applyPlan(selected: BenchSlot[], rows: Record<string, ReportRow>, proposals: Record<string, number>) {
+/** Display and write the same tenth of a dB. Never round up through the peak limit. */
+export function safeTrim(row: Pick<ReportRow, 'correction_db' | 'true_peak'>, proposal?: number): number | undefined {
+  const db = proposal ?? row.correction_db
+  if (db == null || !Number.isFinite(db)) return undefined
+  const headroom = row.true_peak == null ? 12 : Math.floor((-1 - row.true_peak) * 10 + 1e-8) / 10
+  return Math.min(headroom, 12, Math.max(-12, Math.round(db * 10) / 10))
+}
+
+export type Reading = ReportRow & {
+  applied?: number
+  verified?: boolean
+  before?: number
+}
+
+export function applyPlan(selected: BenchSlot[], rows: Record<string, Reading>, proposals: Record<string, number>) {
   return selected.flatMap((slot) => {
     const id = slotId(slot)
-    const db = proposals[id] ?? rows[id]?.correction_db
-    return db != null && Number.isFinite(db) ? [{ slot, db, row: rows[id]?.row }] : []
+    const row = rows[id]
+    if (!row || row.error || row.applied != null || row.verified) return []
+    const db = safeTrim(row, proposals[id])
+    return db != null ? [{ slot, db, row: row.row }] : []
   })
 }
 

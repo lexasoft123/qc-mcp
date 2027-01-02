@@ -6,8 +6,7 @@
  * The stub (bench-stub.ts, imported FIRST) answers every call the view makes
  * and streams a meter, so the rail, the rows and the dock move. `measured`
  * presses M for you and the stub emits a measurement per preset; `applied`
- * then presses ⌘↵; `error` fails one preset; `closed` presses ↵ to shut the
- * focused row's drawer (it opens by default).
+ * then confirms Apply; `error` fails one preset; `closed` presses ↵ to show Manual.
  * Nothing here is typechecked by `npm run typecheck` — build it
  * (`npx vite build -c harness/vite.config.ts`) and look.
  */
@@ -50,7 +49,7 @@ setTimeout(() => {
     if (['measured', 'applied', 'error'].includes(scenario)) {
       key('m')
       await wait(500 * (prefs.bench.length + 1) + 400)
-      if (scenario === 'applied') { key('Enter', true); await wait(3000) }
+      if (scenario === 'applied') { key('Enter', true); await wait(100); document.querySelector<HTMLButtonElement>('.modal-actions .primary')?.click() }
     }
     if (scenario === 'closed') key('Enter')
   })()

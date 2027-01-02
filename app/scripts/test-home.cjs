@@ -280,6 +280,12 @@ async function check(page, app) {
       folderKey: 'f', position, name: 'Preset ' + position, cloudId: '', scene: null
     }))
     window.trims = []
+    const active = snap.prefs.bench[2]
+    let level = 0
+    window.patchbay.setPrefs = async changes => {
+      Object.assign(snap.prefs, changes)
+      return snap
+    }
     let emit
     Object.assign(window.patchbay.leveling, {
       start: async () => {}, meter: async () => {}, onEvent: fn => { emit = fn; return () => {} },
@@ -293,7 +299,21 @@ async function check(page, app) {
         return { row: 0, from_db: 0, db, applied_db: db }
       },
       inputLevel: async () => ({ db: 0, minDb: -12, maxDb: 60 }),
-      state: async () => ({ ...snap.prefs.bench[2], isFactory: false, scene: 0, sceneLabels: [], lanes: [] }),
+      state: async () => ({ ...active, isFactory: false, scene: 0, sceneLabels: ['Clean', 'Crunch', 'Lead'],
+        lanes: [{ out: 'Multi Out', row: 0, physical: true, active: true, db: level }] }),
+      level: async (_, db) => { level = db },
+      save: async () => ({ name: active.name }),
+      measureScenes: async ({ scenes }) => {
+        for (const scene of scenes) emit({ event: 'scene_measured', row: {
+          scene, measured: -22, true_peak: -3, correction_db: 4
+        } })
+      },
+      levelScenes: async ({ preset, scenes, trims }) => {
+        window.sceneRequest = { preset, scenes, trims }
+        return { written: true, scenes: scenes.map(scene => ({
+          scene, measured: -22, true_peak_dbtp: -3, applied_db: trims[scene]
+        })) }
+      },
       samplePlay: async () => {},
       sampleStopPlay: async () => emit({ event: 'play' }),
       riffs: async () => ({ riffs: recordings, loaded }),
@@ -357,7 +377,28 @@ async function check(page, app) {
   await page.locator('.xport.is-playing').waitFor()
   await page.keyboard.press('p')
   await page.locator('.xport.is-recorded').waitFor()
+  await button('Manual').click()
   await page.waitForSelector('.drw')
+  const captureLeveling = async name => {
+    if (process.env.PATCHBAY_TEST_SHOTS) {
+      await page.screenshot({ path: join(process.env.PATCHBAY_TEST_SHOTS, name + '.png'), animations: 'disabled' })
+    }
+  }
+  await captureLeveling('manual-minimum')
+  await page.locator('.drw-link .chip').last().click()
+  await button('Load Preset 1').click()
+  await page.getByRole('dialog', { name: 'Save before switching?' }).waitFor()
+  await page.keyboard.press('Escape')
+  await button('Home').click()
+  await page.getByRole('dialog', { name: 'Save before switching?' }).waitFor()
+  await page.keyboard.press('Escape')
+  await button('Save preset').click()
+  await button('Remove Preset 0 from Leveling only').click()
+  await button('Undo removal').waitFor()
+  assert.equal(await page.locator('.bt-row').count(), 4)
+  assert.match(await page.locator('.lvl-live').innerText(), /Preset 2/)
+  await button('Undo removal').click()
+  await page.locator('.bt-row').nth(4).waitFor()
   await page.locator('.device-trigger').press('Enter')
   await page.locator('.device-list button').press('Enter')
   await page.waitForSelector('.device-list', { state: 'detached' })
@@ -374,6 +415,22 @@ async function check(page, app) {
   await page.waitForSelector('.riff-preview', { state: 'detached' })
   assert.ok((await source.innerText()).includes('Dynamics · Les Paul'))
   console.log('PASS linked bench preview and dismissal')
+  await button('Auto').click()
+  await button('Scenes · 8').click()
+  await button('Measure 8').click()
+  await page.locator('.prop input').first().waitFor()
+  assert.equal(await page.locator('.prop input').first().inputValue(), '2.0', 'Peak limit')
+  await page.locator('.prop input').first().press('ArrowDown')
+  await button('Apply 8').click()
+  await button('Apply trims').click()
+  await button('Save preset').waitFor()
+  const request = await page.evaluate(() => window.sceneRequest)
+  assert.equal(request.preset.name, 'Preset 2')
+  assert.equal(request.trims[0], 1.5)
+  await button('Save preset').click()
+  await button('Verify 8').click()
+  await page.locator('.bt-copy strong').filter({ hasText: 'Verified' }).waitFor()
+  await button('Presets · 5').click()
   const tableHeight = async h => {
     await resize(655, h)
     return page.locator('.bt-body').evaluate(el => el.getBoundingClientRect().height)
@@ -387,12 +444,13 @@ async function check(page, app) {
   }), 'The compact waveform should fit its track')
   assert.ok(await tableHeight(551) >= compact, 'Taller windows should keep the same preset rows visible')
   await resize(980, 716)
-  const measure = page.locator('.bt-head button').filter({ hasText: 'Measure all' })
+  const measure = button('Measure 5')
   await measure.click()
-  const apply = page.locator('.bt-head button').filter({ hasText: 'Apply' })
+  const apply = page.locator('.bt-foot button').filter({ hasText: 'Apply' })
   await apply.filter({ hasText: 'Apply 4' }).waitFor()
+  await captureLeveling('auto-default')
   assert.match(await page.locator('.bt-foot-text').innerText(), /Preset 1.*silent/)
-  const trim = page.locator('.prop input').nth(2)
+  const trim = page.locator('.prop input').nth(1)
   await trim.focus()
   await resize(655, 473)
   await page.waitForFunction(() => {
@@ -403,13 +461,20 @@ async function check(page, app) {
   })
   await page.keyboard.press('ArrowUp')
   assert.equal(await trim.inputValue(), '-1.5')
+  await captureLeveling('auto-minimum')
   await apply.click()
+  await button('Apply trims').waitFor()
+  assert.equal(await page.evaluate(() => window.trims.length), 0)
+  await button('Apply trims').click()
   await page.waitForFunction(() => window.trims.length === 4)
   assert.deepEqual(await page.evaluate(() => window.trims), [[0, -2], [2, -1.5], [3, -2], [4, -2]])
+  await button('Save 4').waitFor()
+  assert.equal(await apply.count(), 0, 'Do not apply a measured delta twice')
+  await button('Undo').click()
   await page.evaluate(() => { window.failAll = true })
   await measure.click()
-  await apply.filter({ hasText: 'Apply 0' }).waitFor()
-  assert.ok(await apply.isDisabled())
+  await button('Retry').first().waitFor()
+  assert.equal(await apply.count(), 0)
   console.log('PASS focused controls, MIDI and trim resize, partial and failed measurements')
   await page.evaluate(audio => {
     const take = {

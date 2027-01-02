@@ -12,6 +12,7 @@
 /* The fake bench behind harness/bench.tsx. Its own module because the renderer
    store subscribes to `window.patchbay` at import time, so this has to have run
    before the view is imported — a static import from bench.tsx, listed first. */
+import { setLocale } from '../src/shared/i18n'
 import type { BenchSlot, LevelEvent, PresetState, ReportRow, SampleState } from '../src/shared/types'
 
 const q = new URLSearchParams(location.search)
@@ -19,6 +20,9 @@ export const scenario = q.get('s') ?? 'fresh'
 export const height = Number(q.get('h') ?? 788)
 export const width = Number(q.get('w') ?? 1078)
 
+const locale = q.get('locale') === 'zh-CN' ? 'zh-CN' : 'en'
+setLocale(locale)
+document.documentElement.lang = locale
 const SLOTS: BenchSlot[] = [
   { folderKey: 'f', position: 0, name: 'LONESTAR COOL', cloudId: '', scene: null },
   { folderKey: 'f', position: 2, name: 'SOLDANO', cloudId: '', scene: null },
@@ -26,10 +30,11 @@ const SLOTS: BenchSlot[] = [
   { folderKey: 'f', position: 25, name: 'The Shadows', cloudId: '', scene: null },
   { folderKey: 'downloads', position: 0, name: 'Blackmore', cloudId: 'c-blackmore', scene: null }
 ]
-const LEVELS: Record<string, number> = { 'f:0': -3.0, 'f:2': 1.5, 'f:6': 0.0, 'f:25': -1.0, 'c-blackmore': -0.5 }
+const LEVELS: Record<string, number> = { 'f:1': -1, 'f:0': -3.0, 'f:2': 1.5, 'f:6': 0.0, 'f:25': -1.0, 'c-blackmore': -0.5 }
 const MEASURED: Record<string, Partial<ReportRow>> = {
-  'f:0': { measured: -21.4, true_peak: -0.8, correction_db: 3.4 },
-  'f:2': { measured: -18.2, true_peak: -1.2, correction_db: -0.2 },
+  'f:1': { measured: -20, true_peak: -6, correction_db: 2 },
+  'f:0': { measured: -21.4, true_peak: -7.2, correction_db: 3.4 },
+  'f:2': { measured: -17.8, true_peak: -3.2, correction_db: -0.2 },
   'f:6': { measured: -15.9, true_peak: -0.3, correction_db: -2.1 },
   'f:25': { measured: -24.0, true_peak: -3.1, correction_db: 6.0 },
   'c-blackmore': { measured: -19.6, true_peak: -1.9, correction_db: 1.6 }
@@ -37,9 +42,10 @@ const MEASURED: Record<string, Partial<ReportRow>> = {
 const id = (b: { folderKey: string; position: number; cloudId: string }): string =>
   b.cloudId || `${b.folderKey}:${b.position}`
 
+const library = [...SLOTS, { folderKey: 'f', position: 1, name: 'Clean lead', cloudId: '', scene: null }]
 let loaded = SLOTS[2]
 const presetOf = (b: BenchSlot): PresetState => ({
-  name: b.name, folderKey: b.folderKey, position: b.cloudId ? null : b.position, isFactory: false,
+  name: b.name, cloudId: b.cloudId, folderKey: b.folderKey, position: b.cloudId ? null : b.position, isFactory: false,
   scene: b.scene ?? 0,
   sceneLabels: b.name === 'NOLLY' ? ['Clean', 'Crunch', 'Lead', '', '', '', '', ''] : ['', '', '', '', '', '', '', ''],
   lanes: [
@@ -64,23 +70,27 @@ export let prefs = { bench: scenario === 'empty' ? [] : SLOTS, benchAutoSave: fa
 let rerender: (() => void) | null = null
 /** What the main process would push: enough Snapshot for the Leveling view. */
 export const snapOf = (): unknown => ({
-  platform: 'mac', locale: 'en', daemon: { state: 'running', session: 'direct' },
-  device: { present: true }, prefs, checks: [], cortex: { running: false }
+  platform: 'mac', locale, daemon: { state: 'running', session: 'direct' },
+  device: { present: true, model: 'Quad Cortex Mini' }, prefs, checks: [], cortex: { running: false }
 })
 export const setRerender = (f: () => void): void => { rerender = f }
 
 const leveling = {
   start: async () => undefined, stop: async () => undefined,
   state: async () => presetOf(loaded),
-  folders: async () => [],
+  folders: async () => {
+    await wait(600)
+    return [{ key: 'f', name: 'My Presets', isFactory: false, isDownloads: false,
+      presets: library.filter(s => !s.cloudId) }]
+  },
   open: async (folderKey: string, position: number, _f: boolean, cloudId: string) => {
     await wait(700)
-    loaded = SLOTS.find((b) => id(b) === id({ folderKey, position, cloudId })) ?? loaded
+    loaded = library.find((b) => id(b) === id({ folderKey, position, cloudId })) ?? loaded
     return presetOf(loaded)
   },
   level: async (_row: number, db: number) => db,
   toggle: async () => true,
-  scene: async (i: number) => i,
+  scene: async (i: number) => { loaded = { ...loaded, scene: i }; return i },
   save: async (name = '') => ({ name: name || loaded.name, position: loaded.position }),
   dsp: async () => {
     const meters = [{ row: 0, col: 2, name: 'Legendary 87 (M)', peak_reduction_db: 13.05, last_reduction_db: 8.3 }]
@@ -137,7 +147,10 @@ const leveling = {
     }
     return { rows }
   },
-  levelScenes: async () => ({ written: false }),
+  levelScenes: async ({ scenes, trims }) => ({
+    written: true, scenes: scenes.map(scene => ({ scene, measured: -21 + scene,
+      true_peak_dbtp: -2 - scene, applied_db: trims[scene] }))
+  }),
   inputLevel: async () => ({ port: 1, db: 0, minDb: -12, maxDb: 60 }),
   setInputLevel: async (db: number) => { await wait(900); return { port: 1, db, minDb: -12, maxDb: 60 } },
   onEvent: (cb: (e: LevelEvent) => void) => { listeners.push(cb); return () => { listeners = listeners.filter((f) => f !== cb) } }

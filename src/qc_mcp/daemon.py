@@ -252,12 +252,15 @@ class Daemon:
             return
 
         benign = getattr(self.qc.io, "BENIGN_WRITE_CODES", {0})
-        # Source is diagnostic metadata only. Direct HID transports never receive it.
-        metadata = {"source": msg.get("source")} if self.mode == "bridge" else {}
+        # Only the macOS FIFO bridge supports local source metadata.
+        tagged = getattr(self.qc.io, "set_tagged_report", None)
         # QuadCortex.send() takes this same lock for KeepAlive.
         with self.qc._send_lock:
             for i, (rid, payload, include) in enumerate(pending, 1):
-                rc = self.qc.io.set_report(rid, payload, include_id=include, **metadata)
+                if tagged:
+                    rc = tagged(rid, payload, include, source=msg.get("source"))
+                else:
+                    rc = self.qc.io.set_report(rid, payload, include_id=include)
                 if rc is not None and rc not in benign:
                     raise BridgeError(f"HID write failed (status {rc:#x}, report {i} of "
                                       f"{len(pending)}). Inspect the device before retrying.")

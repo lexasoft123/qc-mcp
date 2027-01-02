@@ -253,7 +253,10 @@ class FifoBridge:
                 report_id = report[0] if report else 0
                 self._rx.append(report_id, report)
 
-    def set_report(self, report_id, data, include_id=False, *, source="mcp"):
+    def set_report(self, report_id, data, include_id=False):
+        return self.set_tagged_report(report_id, data, include_id, source="mcp")
+
+    def set_tagged_report(self, report_id, data, include_id, *, source):
         buf = bytes(data)
         if include_id:
             buf = bytes([report_id]) + buf

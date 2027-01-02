@@ -149,7 +149,7 @@ class DaemonTest(unittest.TestCase):
         bridge = FifoBridge(inject_path=path)
         self.addCleanup(bridge.close)
         self.daemon.mode = "bridge"
-        self.qc.io.set_report = bridge.set_report
+        self.qc.io.set_tagged_report = bridge.set_tagged_report
         patchbay = SocketTransport(self.path, source="patchbay").open()
         mcp = SocketTransport(self.path).open()
         self.addCleanup(patchbay.close)

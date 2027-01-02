@@ -14,7 +14,7 @@ const filters = (): { value: Filter; label: string }[] => [
   { value: 'err', label: t('logs.errors') }
 ]
 
-const mb = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`
+const mb = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MiB`
 
 export function Logs({ snap }: { snap: Snapshot }): React.JSX.Element {
   const [filter, setFilter] = useState<Filter>('all')
@@ -59,16 +59,17 @@ export function Logs({ snap }: { snap: Snapshot }): React.JSX.Element {
         </Button>
       </div>
 
-      <div className="logs">
+      <div className="logs" tabIndex={0} role="region" aria-label={t('view.logs')}>
         {!snap.prefs.verbose ? (
           <div className="log-empty"><T k="logs.offBody" /></div>
         ) : rows.length === 0 ? (
-          <div className="log-empty">{t('logs.empty')}</div>
+          <div className="log-empty">{t(lines.length ? 'logs.noMatch' : 'logs.empty')}</div>
         ) : (
-          rows.map((l, i) => (
+          rows.reverse().map((l, i) => (
             <div className={`log-line ${l.dir}`} key={i}>
               <span className="t">{l.t}</span>
               <span className="d">{glyph(l.dir)}</span>
+              <span className="log-source">{l.source}</span>
               <span>{l.text}</span>
             </div>
           ))

@@ -15,6 +15,7 @@ export const DEFAULTS: Prefs = {
   autoconnect: false,
   quitApp: false,
   verbose: true,
+  logSessions: 3,
   autoRebuild: false,
   // Bridge, because Direct's plan QUITS Cortex Control when it is running and
   // no default should close somebody's app. The old objection to bridge — that
@@ -48,6 +49,7 @@ export function load(version: string): SavedPrefs {
     // its behaviour that leaves Cortex Control alone.
     if ((saved.mode as string) === 'auto') saved.mode = 'bridge'
     if (typeof saved.deviceId !== 'string' || !saved.deviceId) saved.deviceId = null
+    if (![1, 3, 5, 10].includes(saved.logSessions ?? 0)) delete saved.logSessions
     return { ...DEFAULTS, ...saved }
   } catch (error) {
     // Only a missing file is a first install. Never overwrite unreadable preferences.

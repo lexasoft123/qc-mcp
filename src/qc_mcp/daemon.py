@@ -252,10 +252,15 @@ class Daemon:
             return
 
         benign = getattr(self.qc.io, "BENIGN_WRITE_CODES", {0})
+        # Only the macOS FIFO bridge supports local source metadata.
+        tagged = getattr(self.qc.io, "set_tagged_report", None)
         # QuadCortex.send() takes this same lock for KeepAlive.
         with self.qc._send_lock:
             for i, (rid, payload, include) in enumerate(pending, 1):
-                rc = self.qc.io.set_report(rid, payload, include_id=include)
+                if tagged:
+                    rc = tagged(rid, payload, include, source=msg.get("source"))
+                else:
+                    rc = self.qc.io.set_report(rid, payload, include_id=include)
                 if rc is not None and rc not in benign:
                     raise BridgeError(f"HID write failed (status {rc:#x}, report {i} of "
                                       f"{len(pending)}). Inspect the device before retrying.")
@@ -372,8 +377,9 @@ class SocketTransport:
 
     BENIGN_WRITE_CODES = frozenset({0})
 
-    def __init__(self, socket_path: str, *, device_id: str | None = None):
+    def __init__(self, socket_path: str, *, device_id: str | None = None, source="mcp"):
         self.path = socket_path
+        self.source = source
         self.expected_device_id = device_id
         self.device_id = None
         self.link = None
@@ -458,7 +464,7 @@ class SocketTransport:
         raise BridgeError("daemon identity unavailable; reconnect after the device is ready")
 
     def set_report(self, report_id, data, include_id=False):
-        self._rpc({"op": "write", "report_id": report_id,
+        self._rpc({"op": "write", "report_id": report_id, "source": self.source,
                    "data": bytes(data).hex(), "include_id": bool(include_id)})
 
     def read_reports(self, timeout=0.1):
@@ -486,11 +492,11 @@ class SocketTransport:
         self.link = None
 
 
-def attach(socket_path: str, *, device_id: str | None = None):
+def attach(socket_path: str, *, device_id: str | None = None, source="mcp"):
     """A `QuadCortex` that shares the daemon's session. Raises if none is running."""
     from .backend import list_devices
     from .transport import QuadCortex
-    io = SocketTransport(socket_path, device_id=device_id).open()
+    io = SocketTransport(socket_path, device_id=device_id, source=source).open()
     if io.device_id is None and len(list_devices()) > 1:
         io.close()
         raise BridgeError("The daemon has no device ID and multiple Quad Cortex units are connected. "

@@ -531,12 +531,14 @@ body::after {
   font-variation-settings: 'wdth' 87.5;
 }
 .logs::-webkit-scrollbar { width: 10px; }
-.logs::-webkit-scrollbar-thumb { background: rgba(255, 240, 214, 0.1); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
-.log-line { display: grid; grid-template-columns: 94px 30px minmax(0, 1fr); gap: 8px; color: var(--secondary); overflow-wrap: anywhere; }
+.logs:focus-visible { outline: 2px solid var(--sz-focus-ring); }
+.logs::-webkit-scrollbar-thumb { background: var(--sz-scroll-thumb); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
+.log-line { display: grid; grid-template-columns: 94px 30px 15ch minmax(0, 1fr); gap: 8px; color: var(--secondary); overflow-wrap: anywhere; }
+.log-line .log-source { color: var(--sz-dim); white-space: nowrap; }
 .log-line .t { color: var(--sz-faint); font-variant-numeric: tabular-nums; }
 .log-line .d { font-weight: 700; letter-spacing: 0.06em; }
 .log-line.tx .d { color: var(--sz-accent); }
-.log-line.rx .d { color: #7fc7f0; }
+.log-line.rx .d { color: var(--route-direct); }
 .log-line.sys .d { color: var(--sz-faint); }
 .log-line.err { color: var(--sz-danger-surface-text); }
 .log-line.err .d { color: var(--sz-danger); }
@@ -715,7 +717,7 @@ body::after {
 /* The kit's .mode-seg is overflow:hidden for its pill radius, so a flex item
    allowed to shrink loses its last segment silently — "Direct" simply vanished
    in the 560px Preferences card while the wider Console row showed all three. */
-.pref-row .mode-seg, .pref-row .lang { flex: none; }
+.pref-row .mode-seg, .pref-row .lang, .pref-row .clear-logs { flex: none; }
 .pref-row .n { font-size: 12.5px; font-weight: 600; }
 .pref-row .d { font-size: 10.5px; color: var(--sz-faint); margin-top: 3px; line-height: 1.55; overflow-wrap: anywhere; }
 .pref-row .d code { font-family: var(--sz-font-mono); font-size: 9.5px; font-variation-settings: 'wdth' 87.5; }

@@ -209,10 +209,10 @@ def key(name):
 def _log_counts(path=LOG):
     """Cheap mark: byte offset + line count of the interposer log."""
     try:
-        st = os.stat(path)
         with open(path, "rb") as f:
+            st = os.fstat(f.fileno())
             lines = sum(1 for _ in f)
-        return {"bytes": st.st_size, "lines": lines}
+        return {"bytes": st.st_size, "lines": lines, "inode": st.st_ino}
     except FileNotFoundError:
         return {"bytes": 0, "lines": 0}
 
@@ -221,8 +221,20 @@ def log_since(mark, path=LOG):
     """Return raw log text appended since a mark (from _log_counts)."""
     try:
         with open(path, "rb") as f:
-            f.seek(mark.get("bytes", 0))
-            return f.read().decode("utf-8", "replace")
+            offset = mark.get("bytes", 0)
+            st = os.fstat(f.fileno())
+            before = b""
+            if mark.get("inode", st.st_ino) != st.st_ino:
+                try:
+                    with open(f"{path}.1", "rb") as old:
+                        if os.fstat(old.fileno()).st_ino == mark["inode"]:
+                            old.seek(offset)
+                            before = old.read()
+                except FileNotFoundError:
+                    pass
+            elif offset <= st.st_size:
+                f.seek(offset)
+            return (before + f.read()).decode("utf-8", "replace")
     except FileNotFoundError:
         return ""
 
@@ -233,7 +245,7 @@ def decode_delta(text):
     footprint of whatever GUI action produced this delta."""
     import struct as _s
     from qc_mcp.protocol import COMMANDS
-    buf = {"OUT": b"", "IN": b""}
+    buf = {"OUT": b"", "IN": b"", "INJECT": b""}
     out = []
     for line in text.splitlines():
         if " id=" not in line or " len=" not in line:

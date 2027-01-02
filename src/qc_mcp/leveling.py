@@ -928,7 +928,7 @@ def serve(socket_path):
             sys.stdout.flush()
 
     try:
-        qc = attach(socket_path)
+        qc = attach(socket_path, source="patchbay")
     except Exception as exc:
         emit({"event": "fatal", "error": f"{type(exc).__name__}: {exc}"})
         return 1

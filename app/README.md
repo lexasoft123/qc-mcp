@@ -87,8 +87,8 @@ the [MCP tool list](../README.md#mcp-tools).
 - **Setup that actually checks** — seven probes on macOS, five on Windows, each
   one a real measurement rather than a stored flag, with a fix for the ones
   Patchbay can perform. It never asks for your password.
-- **The wire, live** — the Logs view parses the interposer's frame log as it is
-  written: direction, report size, hex, and a filter for errors.
+- **Live device messages** — Logs groups HID reports by command and lets you
+  filter sent messages, replies and errors.
 - **Your installed Cortex Control is never touched.** The instrumented build is
   a *local copy*, re-signed ad-hoc with the app's own entitlements carried over.
 
@@ -247,7 +247,24 @@ selector switches auto / bridge / direct on a running daemon.
 
 ![The Setup view with all seven checks green: bundled Python, the virtual environment, command line tools, Cortex Control 4.1.0, the instrumented copy, client registration and the Quad Cortex on USB](../docs/patchbay/setup.png)
 
-### Logs — the interposer's frame log
+### Logs — device messages
+
+On macOS, each launch of the instrumented Cortex Control starts a session.
+In **Preferences → Diagnostics → Sessions to keep**, choose 1, 3 (default), 5
+or 10, including the current session. The next launch with logging enabled
+removes older sessions beyond that count.
+
+Logs shows the newest messages first. **Sent** identifies **MCP**, **Patchbay**
+and **Cortex Control** commands. Incoming messages show **Quad Cortex**.
+The bridge records full injected reports for decoding. Older injections
+without a source show **Bridge**, and header-only records have no payload to decode.
+**Reveal in Finder** opens the folder
+with the raw reports. The active file, `hid_log.txt`, rolls over to
+`hid_log.txt.1` at 8 MiB, keeping up to 16 MiB for the session. At the next
+launch those parts become one archive, `hid_log.txt.session-1`. Higher
+numbers are older. A legacy oversized file contributes its last 8 MiB.
+**Clear all logs** clears the current session and removes the archives.
+Review raw logs before sharing them, as they can contain account and preset data.
 
 ![The Logs view streaming HID reports with timestamps, direction, byte counts and hex, with failed writes highlighted](../docs/patchbay/logs.png)
 

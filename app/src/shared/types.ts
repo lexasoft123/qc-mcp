@@ -152,6 +152,7 @@ export interface Prefs {
   autoconnect: boolean
   quitApp: boolean
   verbose: boolean
+  logSessions: number
   autoRebuild: boolean
   mode: Mode
   deviceId: string | null
@@ -485,6 +486,7 @@ export type LogDirection = 'tx' | 'rx' | 'sys' | 'err'
 
 export interface LogLine {
   t: string
+  source: 'MCP' | 'Patchbay' | 'Cortex Control' | 'Quad Cortex' | 'Bridge'
   dir: LogDirection
   text: string
 }

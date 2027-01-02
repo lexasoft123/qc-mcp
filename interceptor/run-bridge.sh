@@ -32,7 +32,7 @@ if [[ ! -f "$DYLIB" || "$HERE/interpose.c" -nt "$DYLIB" ]]; then
 fi
 
 echo "Launching instrumented Cortex Control (bridge FIFOs: /tmp/qc_inject, /tmp/qc_in)"
-echo "Frame log: $HERE/hid_log.txt (QC_VERBOSE=1 — needed by tools/gui correlation)"
+echo "Frame log: $HERE/hid_log.txt (QC_VERBOSE=${QC_VERBOSE:-1})"
 QC_INJECT=/tmp/qc_inject QC_OUT=/tmp/qc_in \
-  QC_VERBOSE=1 QC_LOG="$HERE/hid_log.txt" \
+  QC_VERBOSE="${QC_VERBOSE:-1}" QC_LOG="$HERE/hid_log.txt" \
   DYLD_INSERT_LIBRARIES="$DYLIB" "$APP" "$@"

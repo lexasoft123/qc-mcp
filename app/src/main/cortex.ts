@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { Paths } from '../shared/types.js'
+import type { Paths, Prefs } from '../shared/types.js'
 import { BRIDGE_FIFOS, IS_MAC, bridgeScript, instrumentedApp } from './paths.js'
 import { cortexPid } from './system.js'
 import { exists, ps, run, sleep } from './util.js'
@@ -13,7 +13,7 @@ import { t } from '../shared/i18n/index.js'
  * interposer at all, so the stock app is launched as-is and the daemon opens
  * its own non-exclusive handle beside it.
  */
-export async function launch(paths: Paths): Promise<string | null> {
+export async function launch(paths: Paths, { verbose, logSessions }: Pick<Prefs, 'verbose' | 'logSessions'>): Promise<string | null> {
   if (IS_MAC) {
     const script = bridgeScript(paths.repo)
     if (exists(instrumentedApp(paths.repo)) && exists(script)) {
@@ -21,7 +21,10 @@ export async function launch(paths: Paths): Promise<string | null> {
       // too, but Patchbay is usually the one that just killed the old instance,
       // and it is the one that knows to wait for it to actually be gone.
       await quit(paths.repo)
-      spawn(script, [], { cwd: paths.repo, detached: true, stdio: 'ignore' }).unref()
+      spawn(script, [], {
+        cwd: paths.repo, detached: true, stdio: 'ignore',
+        env: { ...process.env, QC_VERBOSE: verbose ? '1' : '0', QC_LOG_SESSIONS: String(logSessions) }
+      }).unref()
       return null
     }
     if (!exists(paths.cortex)) return t('cortex.notInstalled')

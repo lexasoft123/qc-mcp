@@ -2,8 +2,9 @@
 seizing the device, so the app and the MCP can run at the same time.
 
 Requires the instrumented Cortex Control (interceptor/) to be running — its
-injected dylib exposes two FIFOs:
-  QC_INJECT (/tmp/qc_inject) : we write 129-byte HID reports -> sent to the QC
+injected dylib exposes these FIFOs:
+  QC_INJECT (/tmp/qc_inject) : 129-byte HID reports (legacy)
+  QC_INJECT.v2 : a local source byte followed by the same 129-byte report
   QC_OUT    (/tmp/qc_in)     : every device->host report, [uint16 LE len][report]
 
 Drop-in for iohid.IOHIDTransport (same open/close/set_report/read_reports API), so
@@ -50,6 +51,7 @@ class FifoBridge:
         self.inject_path = inject_path
         self.out_path = out_path
         self._inject_fd = -1
+        self._tagged = False
         self._out_fd = -1
         self._reader_lock = -1
         self._rx = HIDReportBuffer()
@@ -126,11 +128,20 @@ class FifoBridge:
                 except OSError:
                     pass
                 self._inject_fd = -1
+            # A separate endpoint keeps source bytes out of legacy bridges.
+            self._tagged = False
             try:
-                fd = os.open(self.inject_path, os.O_WRONLY | os.O_NONBLOCK)
+                fd = os.open(os.fspath(self.inject_path) + ".v2", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                info = os.fstat(fd)
+                if not stat.S_ISFIFO(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                    os.close(fd)
+                    raise OSError("invalid tagged injection FIFO")
+                self._tagged = True
             except OSError:
-                self._inject_fd = -1
-                return False
+                try:
+                    fd = os.open(self.inject_path, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError:
+                    return False
             flags = fcntl.fcntl(fd, fcntl.F_GETFL)      # clear non-block for reliable writes
             fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
             self._inject_fd = fd
@@ -243,6 +254,9 @@ class FifoBridge:
                 self._rx.append(report_id, report)
 
     def set_report(self, report_id, data, include_id=False):
+        return self.set_tagged_report(report_id, data, include_id, source="mcp")
+
+    def set_tagged_report(self, report_id, data, include_id, *, source):
         buf = bytes(data)
         if include_id:
             buf = bytes([report_id]) + buf
@@ -257,11 +271,12 @@ class FifoBridge:
                 raise BridgeError("Version requests rekey Cortex Control's cloud session; "
                                   "use cached_version() in bridge mode")
         self._check_device()
+        tag = b"P" if source == "patchbay" else b"M" if source == "mcp" else b"?"
         for attempt in (0, 1):            # reopen + retry once if the pipe went stale
             if self._inject_fd < 0 and not self._reopen_inject_briefly():
                 continue
             try:
-                os.write(self._inject_fd, buf)
+                os.write(self._inject_fd, tag + buf if self._tagged else buf)
                 return 0
             except OSError as e:
                 if attempt == 0:

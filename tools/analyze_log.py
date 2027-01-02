@@ -13,20 +13,19 @@ def parse(path):
         if " id=" not in line or " len=" not in line:
             continue
         try:
-            ts, dir_, idp, lenp, hexs = line.split(None, 4)
+            ts, dir_, *_, hexs = line.split()
+            frames.append((float(ts), dir_, bytes.fromhex(hexs)))
         except ValueError:
             continue
-        b = bytes.fromhex(hexs)
-        frames.append((float(ts), dir_.strip(), b))
     return frames
 
 
 def reassemble(frames):
     """Group frames into messages per direction using the flags byte."""
     msgs = []
-    buf = {"OUT": b"", "IN": b""}
+    buf = {"OUT": b"", "IN": b"", "INJECT": b""}
     for ts, d, b in frames:
-        if len(b) < 3:
+        if d not in buf or len(b) < 3:
             continue
         report_id = b[0]
         chunk_len = b[1]
